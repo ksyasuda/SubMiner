@@ -164,7 +164,8 @@ function matchEpisodeFromName(name: string): {
     };
   }
 
-  const epOnly = name.match(/(?:^|[\s._-])E(?:P)?(\d{1,3})(?:\b|[\s._-])/i);
+  // E05, EP05, Ep 5 (dots are already spaces), Episode 5
+  const epOnly = name.match(/(?:^|[\s._-])(?:EPISODE\s*|EP\s*|E)(\d{1,3})(?:\b|[\s._-])/i);
   if (epOnly && epOnly.index !== undefined) {
     return {
       season: null,
