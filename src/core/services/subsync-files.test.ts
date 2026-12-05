@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { cleanupTemporaryFile, pruneRetainedSubsyncTempDirs } from './subsync-files';
+import {
+  cleanupTemporaryFile,
+  extractSubtitleTrackToFile,
+  pruneRetainedSubsyncTempDirs,
+  resolveRemoteSubtitleUrl,
+} from './subsync-files';
 
 test('synced embedded-track temp dirs keep only the loaded file and go away once mpv drops it', () => {
   const isolatedTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'subsync-files-test-'));
@@ -48,4 +53,59 @@ test('cleanupTemporaryFile removes a reference extraction and its dir entirely',
 
   cleanupTemporaryFile({ path: extractedPath, temporary: true });
   assert.equal(fs.existsSync(dir), false);
+});
+
+const SUBTITLE_URL = 'https://subs.example.test/abc/abc_und_2.ass';
+// What mpv's ytdl_hook passes to sub-add for a yt-dlp subtitle.
+const YTDL_SUBTITLE_EDL = `edl://!no_clip;!delay_open,media_type=sub,codec=ass;%${SUBTITLE_URL.length}%${SUBTITLE_URL}`;
+
+test('resolveRemoteSubtitleUrl unwraps yt-dlp edl subtitles and plain URLs only', () => {
+  assert.equal(resolveRemoteSubtitleUrl(YTDL_SUBTITLE_EDL), SUBTITLE_URL);
+  assert.equal(resolveRemoteSubtitleUrl(SUBTITLE_URL), SUBTITLE_URL);
+  assert.equal(resolveRemoteSubtitleUrl('/media/ep01.ja.srt'), null);
+  assert.equal(
+    resolveRemoteSubtitleUrl(
+      `edl://%${SUBTITLE_URL.length}%${SUBTITLE_URL};%${SUBTITLE_URL.length}%${SUBTITLE_URL}`,
+    ),
+    null,
+    'a multi-file EDL is not one subtitle',
+  );
+});
+
+test('extractSubtitleTrackToFile downloads a streamed external subtitle to a temp file', async () => {
+  const body = '[Script Info]\nScriptType: v4.00+\n';
+  const requested: string[] = [];
+  const extraction = await extractSubtitleTrackToFile(
+    'ffmpeg',
+    'https://reanime.example.test/watch/show?ep=4',
+    { id: 3, type: 'sub', external: true, codec: 'ass', 'external-filename': YTDL_SUBTITLE_EDL },
+    null,
+    {
+      fetchImpl: (async (url: string | URL | Request) => {
+        requested.push(String(url));
+        return new Response(body);
+      }) as typeof fetch,
+    },
+  );
+  try {
+    assert.deepEqual(requested, [SUBTITLE_URL]);
+    assert.equal(extraction.temporary, true);
+    assert.equal(path.basename(extraction.path), 'track_3.ass');
+    assert.equal(fs.readFileSync(extraction.path, 'utf8'), body);
+  } finally {
+    cleanupTemporaryFile(extraction);
+  }
+});
+
+test('extractSubtitleTrackToFile reports a failed subtitle download without its URL', async () => {
+  await assert.rejects(
+    extractSubtitleTrackToFile(
+      'ffmpeg',
+      'https://reanime.example.test/watch/show?ep=4',
+      { id: 3, type: 'sub', external: true, codec: 'ass', 'external-filename': YTDL_SUBTITLE_EDL },
+      null,
+      { fetchImpl: (async () => new Response('', { status: 403 })) as typeof fetch },
+    ),
+    (error: Error) => !error.message.includes(SUBTITLE_URL),
+  );
 });
