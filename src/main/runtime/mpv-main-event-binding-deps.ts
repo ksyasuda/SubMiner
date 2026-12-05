@@ -84,6 +84,7 @@ export function createMpvMainEventBindingDeps(deps: {
   signalAutoplayReadyIfWarm?: (path: string) => void;
   handleJellyfinMediaPathLoaded?: (path: string) => void;
   scheduleCharacterDictionarySync?: () => void;
+  getCharacterDictionarySyncTarget?: () => string | null;
   updateCurrentMediaTitle: (title: string) => void;
   resetAnilistMediaGuessState: () => void;
   reportJellyfinRemoteProgress: (forceImmediate: boolean) => void;
@@ -331,6 +332,7 @@ export function createMpvMainEventBindingDeps(deps: {
     signalAutoplayReadyIfWarm: (path: string) => deps.signalAutoplayReadyIfWarm?.(path),
     handleJellyfinMediaPathLoaded: (path: string) => deps.handleJellyfinMediaPathLoaded?.(path),
     scheduleCharacterDictionarySync: () => deps.scheduleCharacterDictionarySync?.(),
+    getCharacterDictionarySyncTarget: () => deps.getCharacterDictionarySyncTarget?.() ?? null,
     updateCurrentMediaTitle: (title: string) => deps.updateCurrentMediaTitle(title),
     resetAnilistMediaGuessState: () => deps.resetAnilistMediaGuessState(),
     notifyImmersionTitleUpdate: (title: string) => {

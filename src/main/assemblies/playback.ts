@@ -124,7 +124,7 @@ export interface PlaybackAssemblyDeps {
   >;
   mediaRuntime: Pick<
     ReturnType<typeof createMediaRuntimeService>,
-    'updateCurrentMediaPath' | 'updateCurrentMediaTitle'
+    'updateCurrentMediaPath' | 'updateCurrentMediaTitle' | 'resolveMediaPathForJimaku'
   >;
   overlayNotificationsRuntime: Pick<
     OverlayNotificationsRuntime,
@@ -850,6 +850,9 @@ export function createPlaybackAssembly(deps: PlaybackAssemblyDeps) {
         }
         characterDictionary.autoSync.scheduleSync();
       },
+      // A stream resolves to its media title, which arrives after the path.
+      getCharacterDictionarySyncTarget: () =>
+        mediaRuntime.resolveMediaPathForJimaku(appState.currentMediaPath?.trim() || null),
       updateCurrentMediaTitle: (title) => {
         mediaRuntime.updateCurrentMediaTitle(title);
       },

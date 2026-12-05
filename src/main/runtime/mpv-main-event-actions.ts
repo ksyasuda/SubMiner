@@ -57,6 +57,36 @@ export function createHandleMpvSecondarySubtitleChangeHandler(deps: {
   };
 }
 
+/**
+ * Schedules a character dictionary sync once per media identity. The identity is what the
+ * dictionary guesses the anime from: a local file's path, or a stream's media title. mpv reports
+ * a stream's title only after yt-dlp, Jellyfin or the anime browser resolves it, so the path
+ * change finds no identity yet and the title change schedules the sync instead.
+ */
+export function createCharacterDictionarySyncTrigger(deps: {
+  /** Null while the current media has no usable identity (a stream still on its URL). */
+  getSyncTarget: () => string | null;
+  scheduleSync: () => void;
+}) {
+  let lastTarget: string | null = null;
+  return {
+    /** Forgets the last identity, so replaying the same media syncs again. */
+    reset: (): void => {
+      lastTarget = null;
+    },
+    maybeSchedule: (): void => {
+      const target = deps.getSyncTarget();
+      if (!target || target === lastTarget) return;
+      lastTarget = target;
+      deps.scheduleSync();
+    },
+  };
+}
+
+export type CharacterDictionarySyncTrigger = ReturnType<
+  typeof createCharacterDictionarySyncTrigger
+>;
+
 export function createHandleMpvMediaPathChangeHandler(deps: {
   updateCurrentMediaPath: (path: string) => void;
   reportJellyfinRemoteStopped: () => void;
@@ -67,19 +97,17 @@ export function createHandleMpvMediaPathChangeHandler(deps: {
   maybeProbeAnilistDuration: (mediaKey: string) => void;
   ensureAnilistMediaGuess: (mediaKey: string) => void;
   syncImmersionMediaState: () => void;
-  scheduleCharacterDictionarySync?: () => void;
+  characterDictionarySync?: CharacterDictionarySyncTrigger;
   signalAutoplayReadyIfWarm?: (path: string) => void;
   handleJellyfinMediaPathLoaded?: (path: string) => void;
   flushPlaybackPositionOnMediaPathClear?: (mediaPath: string) => void;
   refreshDiscordPresence: () => void;
 }) {
-  let lastCharacterDictionarySyncMediaPath: string | null = null;
-
   return ({ path }: { path: string | null }): void => {
     const normalizedPath = typeof path === 'string' ? path : '';
     const trimmedPath = normalizedPath.trim();
     if (!trimmedPath) {
-      lastCharacterDictionarySyncMediaPath = null;
+      deps.characterDictionarySync?.reset();
       deps.flushPlaybackPositionOnMediaPathClear?.(normalizedPath);
     }
     deps.updateCurrentMediaPath(normalizedPath);
@@ -101,10 +129,7 @@ export function createHandleMpvMediaPathChangeHandler(deps: {
     }
     deps.syncImmersionMediaState();
     if (trimmedPath.length > 0) {
-      if (trimmedPath !== lastCharacterDictionarySyncMediaPath) {
-        lastCharacterDictionarySyncMediaPath = trimmedPath;
-        deps.scheduleCharacterDictionarySync?.();
-      }
+      deps.characterDictionarySync?.maybeSchedule();
       deps.signalAutoplayReadyIfWarm?.(normalizedPath);
     }
     deps.refreshDiscordPresence();
@@ -116,6 +141,7 @@ export function createHandleMpvMediaTitleChangeHandler(deps: {
   resetAnilistMediaGuessState: () => void;
   notifyImmersionTitleUpdate: (title: string) => void;
   syncImmersionMediaState: () => void;
+  characterDictionarySync?: Pick<CharacterDictionarySyncTrigger, 'maybeSchedule'>;
   refreshDiscordPresence: () => void;
 }) {
   return ({ title }: { title: string | null }): void => {
@@ -124,6 +150,7 @@ export function createHandleMpvMediaTitleChangeHandler(deps: {
     deps.resetAnilistMediaGuessState();
     deps.notifyImmersionTitleUpdate(normalizedTitle);
     deps.syncImmersionMediaState();
+    deps.characterDictionarySync?.maybeSchedule();
     deps.refreshDiscordPresence();
   };
 }

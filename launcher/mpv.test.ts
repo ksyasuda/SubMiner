@@ -13,6 +13,7 @@ import { withProcessExitIntercept } from './test-support/exit-intercept.js';
 import {
   buildConfiguredMpvDefaultArgs,
   buildRuntimeExtraScriptOptParts,
+  buildYtdlSubtitleLangArgs,
   buildMpvBackendArgs,
   buildMpvEnv,
   cleanupPlaybackSession,
@@ -378,6 +379,37 @@ test('buildConfiguredMpvDefaultArgs disables macOS menu shortcuts so SubMiner bi
       true,
     );
   });
+});
+
+test('buildYtdlSubtitleLangArgs requests primary and secondary languages with suffixed variants', () => {
+  const [arg] = buildYtdlSubtitleLangArgs(
+    makeArgs({ youtubePrimarySubLangs: ['ja', 'JPN'], youtubeSecondarySubLangs: ['en', 'ja'] }),
+  );
+  assert.equal(
+    arg,
+    '--ytdl-raw-options-append=sub-langs=ja(?:[-_].*)?,jpn(?:[-_].*)?,en(?:[-_].*)?',
+  );
+
+  // yt-dlp full-matches each entry as a case-insensitive regex
+  const patterns = arg!
+    .split('=')
+    .slice(2)
+    .join('=')
+    .split(',')
+    .map((p) => new RegExp(`^(?:${p})$`, 'i'));
+  const fetched = ['ja', 'ja-JP', 'en', 'en-2', 'en-dub', 'es', 'jav'].filter((key) =>
+    patterns.some((re) => re.test(key)),
+  );
+  assert.deepEqual(fetched, ['ja', 'ja-JP', 'en', 'en-2', 'en-dub']);
+});
+
+test('buildYtdlSubtitleLangArgs leaves yt-dlp defaults alone without configured languages', () => {
+  assert.deepEqual(
+    buildYtdlSubtitleLangArgs(
+      makeArgs({ youtubePrimarySubLangs: [], youtubeSecondarySubLangs: [] }),
+    ),
+    [],
+  );
 });
 
 test('resolveLauncherRuntimePluginPath finds bundled plugin from explicit environment path', () => {
