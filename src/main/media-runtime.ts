@@ -26,7 +26,15 @@ export interface MediaRuntimeService {
 export function createMediaRuntimeService(deps: MediaRuntimeDeps): MediaRuntimeService {
   return {
     updateCurrentMediaPath(mediaPath: unknown): void {
-      if (typeof mediaPath !== 'string' || !deps.isRemoteMediaPath(mediaPath)) {
+      // A remote path keeps a title set before mpv loaded it (Jellyfin sets one ahead), but a
+      // title that outlived a different path belongs to the media before it. mpv usually reports
+      // an empty path between files, which clears it too, but that update can be coalesced away.
+      const previousPath = deps.getCurrentMediaPath();
+      if (
+        typeof mediaPath !== 'string' ||
+        !deps.isRemoteMediaPath(mediaPath) ||
+        (previousPath !== null && previousPath !== mediaPath)
+      ) {
         deps.setCurrentMediaTitle(null);
       }
 

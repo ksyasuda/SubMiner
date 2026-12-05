@@ -76,7 +76,12 @@ export function createCharacterDictionarySyncTrigger(deps: {
     },
     maybeSchedule: (): void => {
       const target = deps.getSyncTarget();
-      if (!target || target === lastTarget) return;
+      if (!target) {
+        // A file switch whose empty path mpv coalesced away still forgets the previous identity.
+        lastTarget = null;
+        return;
+      }
+      if (target === lastTarget) return;
       lastTarget = target;
       deps.scheduleSync();
     },

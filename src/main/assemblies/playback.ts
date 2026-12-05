@@ -11,6 +11,7 @@ import {
 } from '../../core/services';
 import { parseSubtitleCues } from '../../core/services/subtitle-cue-parser';
 import { filterSubtitleCues } from '../../shared/subtitle-text-filter';
+import { sanitizeMediaTitle } from '../../shared/media-identity';
 import { resolveAniSkipMetadataForFile } from '../runtime/aniskip-metadata';
 import { createAniSkipRuntime } from '../runtime/aniskip-runtime';
 import { resolveCurrentSubtitleForRenderer } from '../runtime/current-subtitle-snapshot';
@@ -850,9 +851,11 @@ export function createPlaybackAssembly(deps: PlaybackAssemblyDeps) {
         }
         characterDictionary.autoSync.scheduleSync();
       },
-      // A stream resolves to its media title, which arrives after the path.
+      // A stream resolves to its media title, which arrives after the path. A local path the
+      // resolver rejects (a credential-looking directory) falls back to the title too.
       getCharacterDictionarySyncTarget: () =>
-        mediaRuntime.resolveMediaPathForJimaku(appState.currentMediaPath?.trim() || null),
+        mediaRuntime.resolveMediaPathForJimaku(appState.currentMediaPath?.trim() || null) ??
+        sanitizeMediaTitle(appState.currentMediaTitle),
       updateCurrentMediaTitle: (title) => {
         mediaRuntime.updateCurrentMediaTitle(title);
       },

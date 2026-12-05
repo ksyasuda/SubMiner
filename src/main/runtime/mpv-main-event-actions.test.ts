@@ -279,6 +279,17 @@ test('character dictionary waits for a stream title instead of syncing against i
   assert.deepEqual(syncedTargets, ['Pokémon - Episode 3', 'Pokémon - Episode 4']);
 });
 
+test('character dictionary resyncs a file revisited through an unresolved stream', () => {
+  const { syncedTargets, onPath } = createDictionarySyncHarness();
+
+  // No empty path between files: mpv coalesced it away.
+  onPath({ path: '/tmp/video.mkv' });
+  onPath({ path: 'https://stream.example/watch/pokemon?ep=3' });
+  onPath({ path: '/tmp/video.mkv' });
+
+  assert.deepEqual(syncedTargets, ['/tmp/video.mkv', '/tmp/video.mkv']);
+});
+
 test('media path change handler hands the path to Jellyfin before the immersion sync', () => {
   const calls: string[] = [];
   const handler = createHandleMpvMediaPathChangeHandler(
