@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { pathToFileURL } from 'url';
 import {
   cleanupTemporaryFile,
   extractSubtitleTrackToFile,
@@ -94,6 +95,24 @@ test('extractSubtitleTrackToFile downloads a streamed external subtitle to a tem
     assert.equal(fs.readFileSync(extraction.path, 'utf8'), body);
   } finally {
     cleanupTemporaryFile(extraction);
+  }
+});
+
+test('extractSubtitleTrackToFile resolves a file:// external subtitle to the file in place', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subsync-file-url-'));
+  try {
+    const subtitlePath = path.join(dir, 'ep01.srt');
+    fs.writeFileSync(subtitlePath, '1\n00:00:01,000 --> 00:00:02,000\nhi\n');
+    const extraction = await extractSubtitleTrackToFile('ffmpeg', path.join(dir, 'ep01.mkv'), {
+      id: 2,
+      type: 'sub',
+      external: true,
+      codec: 'subrip',
+      'external-filename': pathToFileURL(subtitlePath).href,
+    });
+    assert.deepEqual(extraction, { path: subtitlePath, temporary: false });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

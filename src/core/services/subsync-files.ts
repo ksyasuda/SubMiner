@@ -130,7 +130,7 @@ export async function extractSubtitleTrackToFile(
     }
     const remoteUrl = resolveRemoteSubtitleUrl(externalPath);
     if (remoteUrl) return downloadRemoteSubtitleTrack(remoteUrl, track, io);
-    if (isRemoteMediaPath(externalPath)) {
+    if (isRemoteMediaPath(externalPath) && !/^file:\/\//i.test(externalPath)) {
       throw new Error('This streamed subtitle track cannot be downloaded for syncing');
     }
     const localPath = resolveLocalSubtitlePath(externalPath, workingDirectory) ?? externalPath;

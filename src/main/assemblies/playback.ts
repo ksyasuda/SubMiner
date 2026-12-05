@@ -11,7 +11,6 @@ import {
 } from '../../core/services';
 import { parseSubtitleCues } from '../../core/services/subtitle-cue-parser';
 import { filterSubtitleCues } from '../../shared/subtitle-text-filter';
-import { sanitizeMediaTitle } from '../../shared/media-identity';
 import { resolveAniSkipMetadataForFile } from '../runtime/aniskip-metadata';
 import { createAniSkipRuntime } from '../runtime/aniskip-runtime';
 import { resolveCurrentSubtitleForRenderer } from '../runtime/current-subtitle-snapshot';
@@ -125,7 +124,7 @@ export interface PlaybackAssemblyDeps {
   >;
   mediaRuntime: Pick<
     ReturnType<typeof createMediaRuntimeService>,
-    'updateCurrentMediaPath' | 'updateCurrentMediaTitle' | 'resolveMediaPathForJimaku'
+    'updateCurrentMediaPath' | 'updateCurrentMediaTitle' | 'resolveCurrentMediaIdentity'
   >;
   overlayNotificationsRuntime: Pick<
     OverlayNotificationsRuntime,
@@ -851,11 +850,7 @@ export function createPlaybackAssembly(deps: PlaybackAssemblyDeps) {
         }
         characterDictionary.autoSync.scheduleSync();
       },
-      // A stream resolves to its media title, which arrives after the path. A local path the
-      // resolver rejects (a credential-looking directory) falls back to the title too.
-      getCharacterDictionarySyncTarget: () =>
-        mediaRuntime.resolveMediaPathForJimaku(appState.currentMediaPath?.trim() || null) ??
-        sanitizeMediaTitle(appState.currentMediaTitle),
+      getCharacterDictionarySyncTarget: () => mediaRuntime.resolveCurrentMediaIdentity(),
       updateCurrentMediaTitle: (title) => {
         mediaRuntime.updateCurrentMediaTitle(title);
       },

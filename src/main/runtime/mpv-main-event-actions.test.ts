@@ -8,6 +8,7 @@ import {
   createHandleMpvSubtitleChangeHandler,
   createHandleMpvTimePosChangeHandler,
 } from './mpv-main-event-actions';
+import { createMediaRuntimeService } from '../media-runtime';
 
 test('subtitle change handler updates state and forwards uncached text without raw broadcast', () => {
   const calls: string[] = [];
@@ -210,36 +211,42 @@ test('media path change handler signals autoplay readiness from warm media path'
 });
 
 /**
- * Drives the path and title handlers the way mpv does, with a sync target that follows the
- * media runtime: a local path is its own identity, a stream is identified by its title.
+ * Drives the path and title handlers the way mpv does, against the production media runtime
+ * and its sync target rule: a local path is its own identity, a stream is identified by its title.
  */
 function createDictionarySyncHarness() {
   const syncedTargets: string[] = [];
-  let currentPath = '';
-  let currentTitle = '';
-  const isStream = (path: string) => /^[a-z]+:\/\//i.test(path);
-  const getSyncTarget = () => {
-    if (!currentPath) return null;
-    if (!isStream(currentPath)) return currentPath;
-    return currentTitle && !currentTitle.includes('?') ? currentTitle : null;
-  };
+  let currentPath: string | null = null;
+  let currentTitle: string | null = null;
+  const mediaRuntime = createMediaRuntimeService({
+    isRemoteMediaPath: (path) => /^[a-z]+:\/\//i.test(path),
+    loadSubtitlePosition: () => null,
+    getCurrentMediaPath: () => currentPath,
+    getPendingSubtitlePosition: () => null,
+    getSubtitlePositionsDir: () => '/tmp/subtitle-positions',
+    setCurrentMediaPath: (path) => {
+      currentPath = path;
+    },
+    clearPendingSubtitlePosition: () => {},
+    setSubtitlePosition: () => {},
+    broadcastSubtitlePosition: () => {},
+    getCurrentMediaTitle: () => currentTitle,
+    setCurrentMediaTitle: (title) => {
+      currentTitle = title;
+    },
+  });
   const characterDictionarySync = createCharacterDictionarySyncTrigger({
-    getSyncTarget,
-    scheduleSync: () => syncedTargets.push(getSyncTarget() ?? '<none>'),
+    getSyncTarget: () => mediaRuntime.resolveCurrentMediaIdentity(),
+    scheduleSync: () => syncedTargets.push(mediaRuntime.resolveCurrentMediaIdentity() ?? '<none>'),
   });
   const onPath = createHandleMpvMediaPathChangeHandler(
     createMediaPathDeps([], {
-      updateCurrentMediaPath: (path) => {
-        currentPath = path;
-        if (!isStream(path)) currentTitle = '';
-      },
+      updateCurrentMediaPath: (path) => mediaRuntime.updateCurrentMediaPath(path),
       characterDictionarySync,
     }),
   );
   const onTitle = createHandleMpvMediaTitleChangeHandler({
-    updateCurrentMediaTitle: (title) => {
-      currentTitle = title;
-    },
+    updateCurrentMediaTitle: (title) => mediaRuntime.updateCurrentMediaTitle(title),
     resetAnilistMediaGuessState: () => {},
     notifyImmersionTitleUpdate: () => {},
     syncImmersionMediaState: () => {},
@@ -288,6 +295,19 @@ test('character dictionary resyncs a file revisited through an unresolved stream
   onPath({ path: '/tmp/video.mkv' });
 
   assert.deepEqual(syncedTargets, ['/tmp/video.mkv', '/tmp/video.mkv']);
+});
+
+test('character dictionary does not sync a stream against the previous file title', () => {
+  const { syncedTargets, onPath, onTitle } = createDictionarySyncHarness();
+
+  // No empty path between files: mpv coalesced it away.
+  onPath({ path: '/tmp/video.mkv' });
+  onTitle({ title: 'Show A - Episode 1' });
+  onPath({ path: 'https://stream.example/watch/pokemon?ep=3' });
+  assert.deepEqual(syncedTargets, ['/tmp/video.mkv']);
+
+  onTitle({ title: 'Pokémon - Episode 3' });
+  assert.deepEqual(syncedTargets, ['/tmp/video.mkv', 'Pokémon - Episode 3']);
 });
 
 test('media path change handler hands the path to Jellyfin before the immersion sync', () => {
