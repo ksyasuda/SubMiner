@@ -2426,19 +2426,22 @@ export class ImmersionTrackerService {
   ): void {
     // Chain behind an in-flight parse so the map always holds the latest one.
     const previousUpdate = this.pendingAnimeMetadataUpdates.get(videoId);
+    const isLinked = (): boolean => {
+      const row = this.db
+        .prepare('SELECT anime_id AS animeId FROM imm_videos WHERE video_id = ?')
+        .get(videoId) as { animeId: number | null } | null;
+      return row?.animeId != null;
+    };
     const updatePromise = (async () => {
       try {
         await previousUpdate;
-        if (options.onlyIfUnlinked) {
-          const row = this.db
-            .prepare('SELECT anime_id AS animeId FROM imm_videos WHERE video_id = ?')
-            .get(videoId) as { animeId: number | null } | null;
-          if (row?.animeId != null) return;
-        }
+        if (options.onlyIfUnlinked && isLinked()) return;
         const parsed = await guessAnimeVideoMetadata(mediaPath, mediaTitle);
         if (this.isDestroyed || !parsed?.parsedTitle.trim()) {
           return;
         }
+        // A link made while the parse ran (a Jellyfin playback of the same item) wins.
+        if (options.onlyIfUnlinked && isLinked()) return;
 
         const animeId =
           getManualAnimeAssignment(this.db, videoId) ??
@@ -2471,6 +2474,14 @@ export class ImmersionTrackerService {
           parserConfidence: parsed.parserConfidence,
           parseMetadataJson: parsed.parseMetadataJson,
         });
+        // A session that ended before this late link left its playback out of the
+        // anime summary, which the library requires, so rebuild it from the media ledger.
+        if (
+          options.onlyIfUnlinked &&
+          this.db.prepare('SELECT 1 FROM imm_lifetime_media WHERE video_id = ?').get(videoId)
+        ) {
+          recomputeLifetimeAnimeFromMedia(this.db, [animeId]);
+        }
       } catch (error) {
         this.logger.warn('Unable to capture anime metadata', (error as Error).message);
       }

@@ -3012,6 +3012,41 @@ test('a URL stream links its anime once mpv reports the media title', async () =
   }
 });
 
+test('a URL stream that ends before its late link still reaches the anime library', async () => {
+  const dbPath = makeDbPath();
+  let tracker: ImmersionTrackerService | null = null;
+
+  try {
+    const Ctor = await loadTrackerCtor();
+    tracker = new Ctor({ dbPath });
+    const privateApi = tracker as unknown as {
+      db: DatabaseSync;
+      pendingAnimeMetadataUpdates: Map<number, Promise<void>>;
+    };
+    tracker.handleMediaChange('https://example.test/watch/pok-mon-dnb3ea', null);
+    await waitForPendingAnimeMetadata(tracker);
+    tracker.handleMediaTitleUpdate('Pocket Monsters - Episode 6 - Clefairy and the Moon Stone');
+    // The session finalizes while the title parse is still running.
+    tracker.handleMediaChange(null, null);
+    await Promise.all(privateApi.pendingAnimeMetadataUpdates.values());
+
+    const row = privateApi.db
+      .prepare(
+        `
+          SELECT v.anime_id AS animeId, la.total_sessions AS totalSessions
+          FROM imm_videos v
+          LEFT JOIN imm_lifetime_anime la ON la.anime_id = v.anime_id
+        `,
+      )
+      .get() as { animeId: number | null; totalSessions: number | null };
+    assert.ok(row.animeId);
+    assert.equal(row.totalSessions, 1);
+  } finally {
+    tracker?.destroy();
+    cleanupDbPath(dbPath);
+  }
+});
+
 test('a stale mpv title on the first media change keeps the Jellyfin video title', async () => {
   const dbPath = makeDbPath();
   let tracker: ImmersionTrackerService | null = null;
