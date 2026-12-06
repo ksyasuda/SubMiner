@@ -5,6 +5,7 @@ import {
   createHandleMpvSubtitleTimingHandler,
 } from './mpv-client-event-bindings';
 import {
+  createCharacterDictionarySyncTrigger,
   createHandleMpvMediaPathChangeHandler,
   createHandleMpvMediaTitleChangeHandler,
   createHandleMpvPauseChangeHandler,
@@ -27,6 +28,8 @@ export function createBindMpvMainEventHandlersHandler(deps: {
   onMpvConnected?: () => void;
   resetSubtitleSidebarEmbeddedLayout: () => void;
   scheduleCharacterDictionarySync?: () => void;
+  /** What the character dictionary would guess from; null while a stream has no usable title. */
+  getCharacterDictionarySyncTarget?: () => string | null;
   hasInitialPlaybackQuitOnDisconnectArg: () => boolean;
   isOverlayRuntimeInitialized: () => boolean;
   shouldQuitOnDisconnectWhenOverlayRuntimeInitialized: () => boolean;
@@ -135,6 +138,10 @@ export function createBindMpvMainEventHandlersHandler(deps: {
     const handleMpvSecondarySubtitleChange = createHandleMpvSecondarySubtitleChangeHandler({
       broadcastSecondarySubtitle: (text) => deps.broadcastSecondarySubtitle(text),
     });
+    const characterDictionarySync = createCharacterDictionarySyncTrigger({
+      getSyncTarget: () => deps.getCharacterDictionarySyncTarget?.() ?? null,
+      scheduleSync: () => deps.scheduleCharacterDictionarySync?.(),
+    });
     const handleMpvMediaPathChange = createHandleMpvMediaPathChangeHandler({
       updateCurrentMediaPath: (path) => deps.updateCurrentMediaPath(path),
       reportJellyfinRemoteStopped: () => deps.reportJellyfinRemoteStopped(),
@@ -149,7 +156,7 @@ export function createBindMpvMainEventHandlersHandler(deps: {
         deps.flushPlaybackPositionOnMediaPathClear?.(mediaPath),
       signalAutoplayReadyIfWarm: (path) => deps.signalAutoplayReadyIfWarm?.(path),
       handleJellyfinMediaPathLoaded: (path) => deps.handleJellyfinMediaPathLoaded?.(path),
-      scheduleCharacterDictionarySync: () => deps.scheduleCharacterDictionarySync?.(),
+      characterDictionarySync,
       refreshDiscordPresence: () => deps.refreshDiscordPresence(),
     });
     const handleMpvMediaTitleChange = createHandleMpvMediaTitleChangeHandler({
@@ -157,6 +164,7 @@ export function createBindMpvMainEventHandlersHandler(deps: {
       resetAnilistMediaGuessState: () => deps.resetAnilistMediaGuessState(),
       notifyImmersionTitleUpdate: (title) => deps.notifyImmersionTitleUpdate(title),
       syncImmersionMediaState: () => deps.syncImmersionMediaState(),
+      characterDictionarySync,
       refreshDiscordPresence: () => deps.refreshDiscordPresence(),
     });
     const handleMpvTimePosChange = createHandleMpvTimePosChangeHandler({

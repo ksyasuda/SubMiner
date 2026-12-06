@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
@@ -8,8 +10,23 @@ import {
   buildFfmpegSubtitleExtractionArgs,
   createCachedInternalSubtitleTrackExtractor,
   extractInternalSubtitleTrackToTempFile,
+  loadSubtitleSourceText,
   parseTrackId,
 } from './internal-subtitle-extraction';
+
+test('loadSubtitleSourceText downloads a yt-dlp subtitle wrapped in edl://', async () => {
+  const body = '1\n00:00:01,000 --> 00:00:02,000\nこんにちは\n';
+  const server = http.createServer((_request, response) => response.end(body));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const { port } = server.address() as AddressInfo;
+    const url = `http://127.0.0.1:${port}/subtitles/abc.srt`;
+    const source = `edl://!no_clip;!delay_open,media_type=sub,codec=subrip;%${url.length}%${url}`;
+    assert.equal(await loadSubtitleSourceText(source), body);
+  } finally {
+    server.close();
+  }
+});
 
 test('buildFfmpegSubtitleExtractionArgs rejects output paths without an extension', () => {
   assert.throws(

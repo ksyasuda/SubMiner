@@ -19,6 +19,7 @@ import {
   type ParsedSubtitleFile,
 } from '../../subsync/subtitle-lines';
 import { isRemoteMediaPath } from '../../jimaku/utils';
+import { resolveRemoteSubtitleUrl } from '../../anki-integration/mpv-edl';
 import {
   normalizeSubtitlePathForCompare,
   normalizeTrackIds,
@@ -26,17 +27,35 @@ import {
 } from './subsync-context';
 import {
   type FileExtractionResult,
-  JELLYFIN_SUBTITLE_FETCH_TIMEOUT_MS,
   MIN_REFERENCE_DIALOGUE_LINES,
   type MpvClientLike,
   SYNCED_TRACK_LOOKUP_ATTEMPTS,
   SYNCED_TRACK_LOOKUP_RETRY_MS,
+  SUBTITLE_FETCH_TIMEOUT_MS,
   type SubsyncIo,
   type SubtitleSlot,
   delay,
   ensureExecutablePath,
   summarizeCommandFailure,
 } from './subsync-shared';
+
+/** Download a subtitle over HTTP; null on a timeout, non-2xx reply, empty body, or abort. */
+async function fetchSubtitleBytes(url: string, io: SubsyncIo): Promise<Uint8Array | null> {
+  const fetchImpl = io.fetchImpl ?? globalThis.fetch;
+  if (typeof fetchImpl !== 'function') return null;
+
+  const timeoutSignal = AbortSignal.timeout(SUBTITLE_FETCH_TIMEOUT_MS);
+  const signal = io.signal ? AbortSignal.any([timeoutSignal, io.signal]) : timeoutSignal;
+  try {
+    const response = await fetchImpl(url, { signal });
+    if (!response.ok) return null;
+    const buffer = await response.arrayBuffer();
+    if (buffer.byteLength === 0) return null;
+    return new Uint8Array(buffer);
+  } catch {
+    return null;
+  }
+}
 
 export async function tryFetchJellyfinSubtitleBytes(
   videoPath: string,
@@ -45,20 +64,45 @@ export async function tryFetchJellyfinSubtitleBytes(
   io: SubsyncIo = {},
 ): Promise<Uint8Array | null> {
   const subtitleUrl = buildJellyfinEmbeddedSubtitleUrl(videoPath, ffIndex, extension);
-  const fetchImpl = io.fetchImpl ?? globalThis.fetch;
-  if (!subtitleUrl || typeof fetchImpl !== 'function') return null;
+  return subtitleUrl ? fetchSubtitleBytes(subtitleUrl, io) : null;
+}
 
-  const timeoutSignal = AbortSignal.timeout(JELLYFIN_SUBTITLE_FETCH_TIMEOUT_MS);
-  const signal = io.signal ? AbortSignal.any([timeoutSignal, io.signal]) : timeoutSignal;
+function subtitleExtensionFromUrl(url: string): string | null {
   try {
-    const response = await fetchImpl(subtitleUrl, { signal });
-    if (!response.ok) return null;
-    const buffer = await response.arrayBuffer();
-    if (buffer.byteLength === 0) return null;
-    return new Uint8Array(buffer);
+    return codecToExtension(path.extname(new URL(url).pathname).slice(1));
   } catch {
     return null;
   }
+}
+
+/** Write fetched subtitle bytes into a fresh subsync temp dir (cleaned by `cleanupTemporaryFile`). */
+function writeTemporarySubtitle(bytes: Uint8Array, fileName: string): FileExtractionResult {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subminer-subsync-'));
+  const outputPath = path.join(tempDir, fileName);
+  try {
+    fs.writeFileSync(outputPath, bytes);
+    return { path: outputPath, temporary: true };
+  } catch (error) {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+/**
+ * Download a streamed external subtitle (yt-dlp, Jellyfin external) to a temp file, so it
+ * syncs like a fetched Jellyfin track: the retimed copy is loaded from the temp dir.
+ */
+async function downloadRemoteSubtitleTrack(
+  url: string,
+  track: MpvTrack,
+  io: SubsyncIo,
+): Promise<FileExtractionResult> {
+  const extension = codecToExtension(track.codec) ?? subtitleExtensionFromUrl(url) ?? 'srt';
+  const bytes = await fetchSubtitleBytes(url, io);
+  io.signal?.throwIfAborted();
+  // The URL is left out of the message: stream URLs often carry tokens.
+  if (!bytes) throw new Error('Could not download the streamed subtitle track');
+  return writeTemporarySubtitle(bytes, `track_${track.id ?? 'external'}.${extension}`);
 }
 
 export async function extractSubtitleTrackToFile(
@@ -72,6 +116,11 @@ export async function extractSubtitleTrackToFile(
     const externalPath = track['external-filename'];
     if (typeof externalPath !== 'string' || externalPath.length === 0) {
       throw new Error('External subtitle track has no file path');
+    }
+    const remoteUrl = resolveRemoteSubtitleUrl(externalPath);
+    if (remoteUrl) return downloadRemoteSubtitleTrack(remoteUrl, track, io);
+    if (isRemoteMediaPath(externalPath) && !/^file:\/\//i.test(externalPath)) {
+      throw new Error('This streamed subtitle track cannot be downloaded for syncing');
     }
     const localPath = resolveLocalSubtitlePath(externalPath, workingDirectory) ?? externalPath;
     if (!fileExists(localPath)) {
@@ -95,15 +144,7 @@ export async function extractSubtitleTrackToFile(
       const decoded = decodeSubtitleBytesWithStatus(fetchedBytes);
       const parsed = parseSubtitleFileContent(decoded.text, `track_${ffIndex}.${extension}`);
       if (parsed.events.length > 0) {
-        const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subminer-subsync-'));
-        const outputPath = path.join(tempDir, `track_${ffIndex}.${extension}`);
-        try {
-          fs.writeFileSync(outputPath, fetchedBytes);
-          return { path: outputPath, temporary: true };
-        } catch (error) {
-          fs.rmSync(tempDir, { recursive: true, force: true });
-          throw error;
-        }
+        return writeTemporarySubtitle(fetchedBytes, `track_${ffIndex}.${extension}`);
       }
     }
   }

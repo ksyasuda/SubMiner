@@ -124,7 +124,7 @@ export interface PlaybackAssemblyDeps {
   >;
   mediaRuntime: Pick<
     ReturnType<typeof createMediaRuntimeService>,
-    'updateCurrentMediaPath' | 'updateCurrentMediaTitle'
+    'updateCurrentMediaPath' | 'updateCurrentMediaTitle' | 'resolveCurrentMediaIdentity'
   >;
   overlayNotificationsRuntime: Pick<
     OverlayNotificationsRuntime,
@@ -850,6 +850,7 @@ export function createPlaybackAssembly(deps: PlaybackAssemblyDeps) {
         }
         characterDictionary.autoSync.scheduleSync();
       },
+      getCharacterDictionarySyncTarget: () => mediaRuntime.resolveCurrentMediaIdentity(),
       updateCurrentMediaTitle: (title) => {
         mediaRuntime.updateCurrentMediaTitle(title);
       },

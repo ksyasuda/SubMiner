@@ -5,13 +5,16 @@ import * as path from 'path';
 
 import { resolveSubtitleSourcePath } from './subtitle-prefetch-source';
 import { codecToExtension } from '../../subsync/utils';
+import { resolveRemoteSubtitleUrl } from '../../anki-integration/mpv-edl';
 
+/** Read a subtitle source mpv reports: a local/file:// path, an http(s) URL, or a yt-dlp edl:// wrapper. */
 export async function loadSubtitleSourceText(source: string): Promise<string> {
-  if (/^https?:\/\//i.test(source)) {
+  const remoteUrl = resolveRemoteSubtitleUrl(source);
+  if (remoteUrl) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 4000);
     try {
-      const response = await fetch(source, { signal: controller.signal });
+      const response = await fetch(remoteUrl, { signal: controller.signal });
       if (!response.ok) {
         throw new Error(`Failed to download subtitle source (${response.status})`);
       }

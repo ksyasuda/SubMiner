@@ -71,7 +71,7 @@ If the subtitles are out of sync, press `Ctrl+Alt+S` or click **Sync** in the [s
 
 When it cannot sync confidently, it opens the guided sync modal instead (`Shift+click` **Sync** opens it directly, and `subsync.mode: "manual"` always opens it). There you can pick another reference, browse for a subtitle file, try external [alass](https://github.com/kaegi/alass) or [ffsubsync](https://github.com/smacke/ffsubsync) if installed, or apply a manual offset.
 
-Audio-based sync and ffsubsync need a local video file, so remote streams such as Jellyfin can only sync against a subtitle reference. See [Troubleshooting](/troubleshooting#subtitle-sync-subsync) if a sync keeps falling back to the modal.
+Audio-based sync and ffsubsync need a local video file, so remote streams such as Jellyfin or yt-dlp URLs can only sync against a subtitle reference. Their streamed subtitle tracks are downloaded for the sync, and the retimed copy loads from a temp file. See [Troubleshooting](/troubleshooting#subtitle-sync-subsync) if a sync keeps falling back to the modal.
 
 ## Texthooker
 

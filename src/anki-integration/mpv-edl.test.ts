@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { extractFileUrlsFromMpvEdlSource } from './mpv-edl';
+import { extractFileUrlsFromMpvEdlSource, resolveRemoteSubtitleUrl } from './mpv-edl';
 import { toMpvEdlValue } from './mpv-edl-test-utils';
 
 test('extractFileUrlsFromMpvEdlSource honors length-guarded file values', () => {
@@ -34,4 +34,21 @@ test('extractFileUrlsFromMpvEdlSource aggregates file URLs across entries', () =
   ].join(';');
 
   assert.deepEqual(extractFileUrlsFromMpvEdlSource(source), [audioUrl, videoUrl]);
+});
+
+const SUBTITLE_URL = 'https://subs.example.test/abc/abc_und_2.ass';
+// What mpv's ytdl_hook passes to sub-add for a yt-dlp subtitle.
+const YTDL_SUBTITLE_EDL = `edl://!no_clip;!delay_open,media_type=sub,codec=ass;%${SUBTITLE_URL.length}%${SUBTITLE_URL}`;
+
+test('resolveRemoteSubtitleUrl unwraps yt-dlp edl subtitles and plain URLs only', () => {
+  assert.equal(resolveRemoteSubtitleUrl(YTDL_SUBTITLE_EDL), SUBTITLE_URL);
+  assert.equal(resolveRemoteSubtitleUrl(SUBTITLE_URL), SUBTITLE_URL);
+  assert.equal(resolveRemoteSubtitleUrl('/media/ep01.ja.srt'), null);
+  assert.equal(
+    resolveRemoteSubtitleUrl(
+      `edl://%${SUBTITLE_URL.length}%${SUBTITLE_URL};%${SUBTITLE_URL.length}%${SUBTITLE_URL}`,
+    ),
+    null,
+    'a multi-file EDL is not one subtitle',
+  );
 });
