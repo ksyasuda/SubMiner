@@ -19,7 +19,7 @@ import {
   type ParsedSubtitleFile,
 } from '../../subsync/subtitle-lines';
 import { isRemoteMediaPath } from '../../jimaku/utils';
-import { extractFileUrlsFromMpvEdlSource } from '../../anki-integration/mpv-edl';
+import { resolveRemoteSubtitleUrl } from '../../anki-integration/mpv-edl';
 import {
   normalizeSubtitlePathForCompare,
   normalizeTrackIds,
@@ -65,17 +65,6 @@ export async function tryFetchJellyfinSubtitleBytes(
 ): Promise<Uint8Array | null> {
   const subtitleUrl = buildJellyfinEmbeddedSubtitleUrl(videoPath, ffIndex, extension);
   return subtitleUrl ? fetchSubtitleBytes(subtitleUrl, io) : null;
-}
-
-/**
- * The URL behind an external subtitle mpv loaded from the network: a plain http(s) URL, or the
- * single-file `edl://` wrapper mpv's ytdl_hook puts around each yt-dlp subtitle. Null otherwise.
- */
-export function resolveRemoteSubtitleUrl(externalFilename: string): string | null {
-  if (/^https?:\/\//i.test(externalFilename)) return externalFilename;
-  if (!externalFilename.startsWith('edl://')) return null;
-  const urls = extractFileUrlsFromMpvEdlSource(externalFilename);
-  return urls.length === 1 ? (urls[0] ?? null) : null;
 }
 
 function subtitleExtensionFromUrl(url: string): string | null {
