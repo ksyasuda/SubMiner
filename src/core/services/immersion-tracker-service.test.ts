@@ -2981,6 +2981,37 @@ test('mpv media-title updates do not overwrite a Jellyfin video title', async ()
   }
 });
 
+test('a URL stream links its anime once mpv reports the media title', async () => {
+  const dbPath = makeDbPath();
+  let tracker: ImmersionTrackerService | null = null;
+
+  try {
+    const Ctor = await loadTrackerCtor();
+    tracker = new Ctor({ dbPath });
+    // yt-dlp streams change path before media-title resolves.
+    tracker.handleMediaChange('https://example.test/watch/pok-mon-dnb3ea', null);
+    await waitForPendingAnimeMetadata(tracker);
+    tracker.handleMediaTitleUpdate('Pocket Monsters - Episode 6 - Clefairy and the Moon Stone');
+    await waitForPendingAnimeMetadata(tracker);
+
+    const row = (tracker as unknown as { db: DatabaseSync }).db
+      .prepare(
+        `
+          SELECT v.anime_id AS animeId, v.parsed_episode AS episode, a.canonical_title AS anime
+          FROM imm_videos v
+          LEFT JOIN imm_anime a ON a.anime_id = v.anime_id
+        `,
+      )
+      .get() as { animeId: number | null; episode: number | null; anime: string | null };
+    assert.ok(row.animeId);
+    assert.equal(row.anime, 'Pocket Monsters');
+    assert.equal(row.episode, 6);
+  } finally {
+    tracker?.destroy();
+    cleanupDbPath(dbPath);
+  }
+});
+
 test('a stale mpv title on the first media change keeps the Jellyfin video title', async () => {
   const dbPath = makeDbPath();
   let tracker: ImmersionTrackerService | null = null;

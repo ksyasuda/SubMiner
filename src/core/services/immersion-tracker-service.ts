@@ -1791,6 +1791,7 @@ export class ImmersionTrackerService {
       if (normalizedTitle && normalizedTitle !== this.currentVideoKey) {
         this.currentVideoKey = normalizedTitle;
         this.updateVideoTitleForActiveSession(normalizedTitle);
+        this.captureLateAnimeMetadata(normalizedTitle);
         this.logger.debug('Media title updated for existing session');
       } else {
         this.logger.debug('Media change ignored; path unchanged');
@@ -1850,6 +1851,7 @@ export class ImmersionTrackerService {
     if (!normalizedTitle) return;
     this.currentVideoKey = normalizedTitle;
     this.updateVideoTitleForActiveSession(normalizedTitle);
+    this.captureLateAnimeMetadata(normalizedTitle);
   }
 
   recordSubtitleLine(
@@ -2405,13 +2407,34 @@ export class ImmersionTrackerService {
     })();
   }
 
+  // URL streams (yt-dlp) report their path before media-title, so the parse at
+  // session start can have nothing to read and leave the video out of the library.
+  private captureLateAnimeMetadata(mediaTitle: string): void {
+    const videoId = this.sessionState?.videoId;
+    const mediaPath = this.currentMediaPathOrUrl;
+    if (videoId === undefined || !mediaPath || !isRemoteSource(mediaPath)) return;
+    if (extractYouTubeVideoId(mediaPath) || this.hasJellyfinMetadata(videoId)) return;
+    this.captureAnimeMetadataAsync(videoId, mediaPath, mediaTitle, { onlyIfUnlinked: true });
+    this.prefetchCoverArtAsync(videoId);
+  }
+
   private captureAnimeMetadataAsync(
     videoId: number,
     mediaPath: string | null,
     mediaTitle: string | null,
+    options: { onlyIfUnlinked?: boolean } = {},
   ): void {
+    // Chain behind an in-flight parse so the map always holds the latest one.
+    const previousUpdate = this.pendingAnimeMetadataUpdates.get(videoId);
     const updatePromise = (async () => {
       try {
+        await previousUpdate;
+        if (options.onlyIfUnlinked) {
+          const row = this.db
+            .prepare('SELECT anime_id AS animeId FROM imm_videos WHERE video_id = ?')
+            .get(videoId) as { animeId: number | null } | null;
+          if (row?.animeId != null) return;
+        }
         const parsed = await guessAnimeVideoMetadata(mediaPath, mediaTitle);
         if (this.isDestroyed || !parsed?.parsedTitle.trim()) {
           return;
@@ -2455,7 +2478,9 @@ export class ImmersionTrackerService {
 
     this.pendingAnimeMetadataUpdates.set(videoId, updatePromise);
     void updatePromise.finally(() => {
-      this.pendingAnimeMetadataUpdates.delete(videoId);
+      if (this.pendingAnimeMetadataUpdates.get(videoId) === updatePromise) {
+        this.pendingAnimeMetadataUpdates.delete(videoId);
+      }
     });
   }
 
