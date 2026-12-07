@@ -1129,9 +1129,20 @@ export function recomputeLifetimeAnimeAggregatesInTransaction(db: DatabaseSync):
   }
   const updatedAtMs = toDbTimestamp(nowMs());
   recomputeLifetimeAnimeFromMedia(db, [...animeIds], updatedAtMs);
-  // Moving attribution cannot change global totals. Recompute only the one
-  // global metric that depends on per-anime ownership, preserving history that
-  // may outlive the raw sessions and media rows available for aggregation.
+  recomputeLifetimeAnimeCompleted(db, updatedAtMs);
+}
+
+/**
+ * Recompute the global anime_completed count after a video changes anime.
+ *
+ * Moving attribution cannot change global totals. This is the one global metric
+ * that depends on per-anime ownership, so it alone is recomputed, preserving
+ * history that may outlive the raw sessions and media rows available for aggregation.
+ */
+export function recomputeLifetimeAnimeCompleted(
+  db: DatabaseSync,
+  updatedAtMs = toDbTimestamp(nowMs()),
+): void {
   db.prepare(
     `
     UPDATE imm_lifetime_global

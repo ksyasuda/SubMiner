@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { enqueueWrite } from './immersion-tracker/queue';
+import { getOrCreateAnimeRecord } from './immersion-tracker/storage';
 import { toDbTimestamp } from './immersion-tracker/query-shared';
 import { repairJellyfinStreamVideoLinks } from './immersion-tracker/jellyfin-link-repair';
 import { Database, type DatabaseSync } from './immersion-tracker/sqlite';
@@ -3021,11 +3022,29 @@ test('a URL stream that ends before its late link still reaches the anime librar
     tracker = new Ctor({ dbPath });
     const privateApi = tracker as unknown as {
       db: DatabaseSync;
+      sessionState: { videoId: number } | null;
       pendingAnimeMetadataUpdates: Map<number, Promise<void>>;
     };
+    // A one-episode anime the late link will complete.
+    const animeId = getOrCreateAnimeRecord(privateApi.db, {
+      parsedTitle: 'Pocket Monsters',
+      canonicalTitle: 'Pocket Monsters',
+      seasonScope: null,
+      anilistId: null,
+      titleRomaji: null,
+      titleEnglish: null,
+      titleNative: null,
+      metadataJson: null,
+    });
+    privateApi.db
+      .prepare('UPDATE imm_anime SET episodes_total = 1 WHERE anime_id = ?')
+      .run(animeId);
     tracker.handleMediaChange('https://example.test/watch/pok-mon-dnb3ea', null);
     await waitForPendingAnimeMetadata(tracker);
     tracker.handleMediaTitleUpdate('Pocket Monsters - Episode 6 - Clefairy and the Moon Stone');
+    privateApi.db
+      .prepare('UPDATE imm_videos SET watched = 1 WHERE video_id = ?')
+      .run(privateApi.sessionState?.videoId);
     // The session finalizes while the title parse is still running.
     tracker.handleMediaChange(null, null);
     await Promise.all(privateApi.pendingAnimeMetadataUpdates.values());
@@ -3033,14 +3052,17 @@ test('a URL stream that ends before its late link still reaches the anime librar
     const row = privateApi.db
       .prepare(
         `
-          SELECT v.anime_id AS animeId, la.total_sessions AS totalSessions
+          SELECT v.anime_id AS animeId, la.total_sessions AS totalSessions,
+            g.anime_completed AS animeCompleted
           FROM imm_videos v
           LEFT JOIN imm_lifetime_anime la ON la.anime_id = v.anime_id
+          CROSS JOIN imm_lifetime_global g
         `,
       )
-      .get() as { animeId: number | null; totalSessions: number | null };
-    assert.ok(row.animeId);
+      .get() as { animeId: number | null; totalSessions: number | null; animeCompleted: number };
+    assert.equal(row.animeId, animeId);
     assert.equal(row.totalSessions, 1);
+    assert.equal(row.animeCompleted, 1);
   } finally {
     tracker?.destroy();
     cleanupDbPath(dbPath);

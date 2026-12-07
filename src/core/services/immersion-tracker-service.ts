@@ -46,6 +46,7 @@ import {
   reconcileStaleActiveSessions,
   rebuildLifetimeSummaries as rebuildLifetimeSummaryTables,
   rebuildLifetimeSummariesInTransaction,
+  recomputeLifetimeAnimeCompleted,
   recomputeLifetimeAnimeFromMedia,
   recomputeLifetimeGlobalFromSummaries,
   repairLifetimeSummariesFromMedia,
@@ -2476,11 +2477,13 @@ export class ImmersionTrackerService {
         });
         // A session that ended before this late link left its playback out of the
         // anime summary, which the library requires, so rebuild it from the media ledger.
+        // That playback can also complete the anime, which the global count tracks.
         if (
           options.onlyIfUnlinked &&
           this.db.prepare('SELECT 1 FROM imm_lifetime_media WHERE video_id = ?').get(videoId)
         ) {
           recomputeLifetimeAnimeFromMedia(this.db, [animeId]);
+          recomputeLifetimeAnimeCompleted(this.db);
         }
       } catch (error) {
         this.logger.warn('Unable to capture anime metadata', (error as Error).message);
