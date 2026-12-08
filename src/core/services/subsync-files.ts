@@ -10,6 +10,7 @@ import {
   fileExists,
   MpvTrack,
   runCommand,
+  type SubsyncContext,
 } from '../../subsync/utils';
 import {
   decodeSubtitleBytesWithStatus,
@@ -39,21 +40,27 @@ import {
   summarizeCommandFailure,
 } from './subsync-shared';
 
-/** Download a subtitle over HTTP; null on a timeout, non-2xx reply, empty body, or abort. */
-async function fetchSubtitleBytes(url: string, io: SubsyncIo): Promise<Uint8Array | null> {
+type SubtitleFetchResult = { ok: true; bytes: Uint8Array } | { ok: false; reason: string };
+
+/** Download a subtitle over HTTP; on failure, a short reason (never the URL, which may hold a token). */
+async function fetchSubtitle(
+  url: string,
+  io: SubsyncIo,
+  headers?: Record<string, string>,
+): Promise<SubtitleFetchResult> {
   const fetchImpl = io.fetchImpl ?? globalThis.fetch;
-  if (typeof fetchImpl !== 'function') return null;
+  if (typeof fetchImpl !== 'function') return { ok: false, reason: 'fetch unavailable' };
 
   const timeoutSignal = AbortSignal.timeout(SUBTITLE_FETCH_TIMEOUT_MS);
   const signal = io.signal ? AbortSignal.any([timeoutSignal, io.signal]) : timeoutSignal;
   try {
-    const response = await fetchImpl(url, { signal });
-    if (!response.ok) return null;
+    const response = await fetchImpl(url, { signal, ...(headers ? { headers } : {}) });
+    if (!response.ok) return { ok: false, reason: `HTTP ${response.status}` };
     const buffer = await response.arrayBuffer();
-    if (buffer.byteLength === 0) return null;
-    return new Uint8Array(buffer);
+    if (buffer.byteLength === 0) return { ok: false, reason: 'empty response' };
+    return { ok: true, bytes: new Uint8Array(buffer) };
   } catch {
-    return null;
+    return { ok: false, reason: timeoutSignal.aborted ? 'timed out' : 'network error' };
   }
 }
 
@@ -64,7 +71,9 @@ export async function tryFetchJellyfinSubtitleBytes(
   io: SubsyncIo = {},
 ): Promise<Uint8Array | null> {
   const subtitleUrl = buildJellyfinEmbeddedSubtitleUrl(videoPath, ffIndex, extension);
-  return subtitleUrl ? fetchSubtitleBytes(subtitleUrl, io) : null;
+  if (!subtitleUrl) return null;
+  const result = await fetchSubtitle(subtitleUrl, io);
+  return result.ok ? result.bytes : null;
 }
 
 function subtitleExtensionFromUrl(url: string): string | null {
@@ -95,30 +104,38 @@ function writeTemporarySubtitle(bytes: Uint8Array, fileName: string): FileExtrac
 async function downloadRemoteSubtitleTrack(
   url: string,
   track: MpvTrack,
+  headers: Record<string, string> | undefined,
   io: SubsyncIo,
 ): Promise<FileExtractionResult> {
   const extension = codecToExtension(track.codec) ?? subtitleExtensionFromUrl(url) ?? 'srt';
-  const bytes = await fetchSubtitleBytes(url, io);
+  const result = await fetchSubtitle(url, io, headers);
   io.signal?.throwIfAborted();
-  // The URL is left out of the message: stream URLs often carry tokens.
-  if (!bytes) throw new Error('Could not download the streamed subtitle track');
-  return writeTemporarySubtitle(bytes, `track_${track.id ?? 'external'}.${extension}`);
+  if (!result.ok) {
+    throw new Error(`Could not download the streamed subtitle track (${result.reason})`);
+  }
+  return writeTemporarySubtitle(result.bytes, `track_${track.id ?? 'external'}.${extension}`);
 }
+
+/** The playing media a track belongs to; `httpHeaders` are sent when downloading streamed tracks. */
+export type SubtitleTrackMedia = Pick<
+  SubsyncContext,
+  'videoPath' | 'workingDirectory' | 'httpHeaders'
+>;
 
 export async function extractSubtitleTrackToFile(
   ffmpegPath: string,
-  videoPath: string,
+  media: SubtitleTrackMedia,
   track: MpvTrack,
-  workingDirectory?: string | null,
   io: SubsyncIo = {},
 ): Promise<FileExtractionResult> {
+  const { videoPath, workingDirectory } = media;
   if (track.external) {
     const externalPath = track['external-filename'];
     if (typeof externalPath !== 'string' || externalPath.length === 0) {
       throw new Error('External subtitle track has no file path');
     }
     const remoteUrl = resolveRemoteSubtitleUrl(externalPath);
-    if (remoteUrl) return downloadRemoteSubtitleTrack(remoteUrl, track, io);
+    if (remoteUrl) return downloadRemoteSubtitleTrack(remoteUrl, track, media.httpHeaders, io);
     if (isRemoteMediaPath(externalPath) && !/^file:\/\//i.test(externalPath)) {
       throw new Error('This streamed subtitle track cannot be downloaded for syncing');
     }

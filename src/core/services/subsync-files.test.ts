@@ -59,23 +59,23 @@ const SUBTITLE_URL = 'https://subs.example.test/abc/abc_und_2.ass';
 // What mpv's ytdl_hook passes to sub-add for a yt-dlp subtitle.
 const YTDL_SUBTITLE_EDL = `edl://!no_clip;!delay_open,media_type=sub,codec=ass;%${SUBTITLE_URL.length}%${SUBTITLE_URL}`;
 
-test('extractSubtitleTrackToFile downloads a streamed external subtitle to a temp file', async () => {
+test('extractSubtitleTrackToFile downloads a streamed external subtitle with the stream headers', async () => {
   const body = '[Script Info]\nScriptType: v4.00+\n';
-  const requested: string[] = [];
+  const requested: Array<{ url: string; headers: HeadersInit | undefined }> = [];
+  const httpHeaders = { Referer: 'https://player.example.test/' };
   const extraction = await extractSubtitleTrackToFile(
     'ffmpeg',
-    'https://reanime.example.test/watch/show?ep=4',
+    { videoPath: 'https://reanime.example.test/watch/show?ep=4', httpHeaders },
     { id: 3, type: 'sub', external: true, codec: 'ass', 'external-filename': YTDL_SUBTITLE_EDL },
-    null,
     {
-      fetchImpl: (async (url: string | URL | Request) => {
-        requested.push(String(url));
+      fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
+        requested.push({ url: String(url), headers: init?.headers });
         return new Response(body);
       }) as typeof fetch,
     },
   );
   try {
-    assert.deepEqual(requested, [SUBTITLE_URL]);
+    assert.deepEqual(requested, [{ url: SUBTITLE_URL, headers: httpHeaders }]);
     assert.equal(extraction.temporary, true);
     assert.equal(path.basename(extraction.path), 'track_3.ass');
     assert.equal(fs.readFileSync(extraction.path, 'utf8'), body);
@@ -89,7 +89,8 @@ test('extractSubtitleTrackToFile resolves a file:// external subtitle to the fil
   try {
     const subtitlePath = path.join(dir, 'ep01.srt');
     fs.writeFileSync(subtitlePath, '1\n00:00:01,000 --> 00:00:02,000\nhi\n');
-    const extraction = await extractSubtitleTrackToFile('ffmpeg', path.join(dir, 'ep01.mkv'), {
+    const media = { videoPath: path.join(dir, 'ep01.mkv') };
+    const extraction = await extractSubtitleTrackToFile('ffmpeg', media, {
       id: 2,
       type: 'sub',
       external: true,
@@ -102,15 +103,14 @@ test('extractSubtitleTrackToFile resolves a file:// external subtitle to the fil
   }
 });
 
-test('extractSubtitleTrackToFile reports a failed subtitle download without its URL', async () => {
+test('extractSubtitleTrackToFile reports a failed subtitle download with its status, not its URL', async () => {
   await assert.rejects(
     extractSubtitleTrackToFile(
       'ffmpeg',
-      'https://reanime.example.test/watch/show?ep=4',
+      { videoPath: 'https://reanime.example.test/watch/show?ep=4' },
       { id: 3, type: 'sub', external: true, codec: 'ass', 'external-filename': YTDL_SUBTITLE_EDL },
-      null,
       { fetchImpl: (async () => new Response('', { status: 403 })) as typeof fetch },
     ),
-    (error: Error) => !error.message.includes(SUBTITLE_URL),
+    (error: Error) => error.message.includes('HTTP 403') && !error.message.includes(SUBTITLE_URL),
   );
 });

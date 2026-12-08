@@ -260,14 +260,19 @@ async function requestFirstNonEmptyStringProperty(
   return null;
 }
 
-async function resolveRemoteInputOptions(
-  mpvClient: Pick<MpvClient, 'requestProperty'>,
-  resolvedPath: string,
-): Promise<MediaInputOptions | undefined> {
-  if (!isRemoteMediaPath(resolvedPath) || !mpvClient.requestProperty) {
-    return undefined;
-  }
+export interface MpvHttpRequestHeaders {
+  /** Extra request headers (`http-header-fields` plus `referrer` as Referer). */
+  headers: Record<string, string>;
+  userAgent: string | null;
+}
 
+/**
+ * The HTTP headers mpv sends for the current stream; ytdl_hook sets them from yt-dlp's
+ * `http_headers` (Referer, User-Agent). Credential headers (Cookie, Authorization) are dropped.
+ */
+export async function readMpvHttpRequestHeaders(
+  mpvClient: Pick<MpvClient, 'requestProperty'>,
+): Promise<MpvHttpRequestHeaders> {
   const headers: Record<string, string> = {};
   for (const propertyName of HTTP_HEADER_FIELD_PROPERTY_NAMES) {
     const mpvHeaderFields = toHeaderFields(
@@ -286,6 +291,18 @@ async function resolveRemoteInputOptions(
   if (referrer) {
     setHeaderIfMissing(headers, 'Referer', referrer);
   }
+  return { headers, userAgent };
+}
+
+async function resolveRemoteInputOptions(
+  mpvClient: Pick<MpvClient, 'requestProperty'>,
+  resolvedPath: string,
+): Promise<MediaInputOptions | undefined> {
+  if (!isRemoteMediaPath(resolvedPath) || !mpvClient.requestProperty) {
+    return undefined;
+  }
+
+  const { headers, userAgent } = await readMpvHttpRequestHeaders(mpvClient);
   if (isGoogleVideoMediaPath(resolvedPath)) {
     setHeaderIfMissing(headers, 'Referer', 'https://www.youtube.com/');
     setHeaderIfMissing(headers, 'Origin', 'https://www.youtube.com');

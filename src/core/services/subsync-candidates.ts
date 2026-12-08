@@ -268,13 +268,7 @@ export async function discoverAndEvaluateSubtitleCandidates(
         isEmbedded && !isRemoteMediaPath(context.videoPath)
           ? getMediaFileSignature(context.videoPath)
           : null;
-      extraction = await extractSubtitleTrackToFile(
-        resolved.ffmpegPath,
-        context.videoPath,
-        track,
-        context.workingDirectory,
-        options,
-      );
+      extraction = await extractSubtitleTrackToFile(resolved.ffmpegPath, context, track, options);
       const parsed = readAndParseSubtitleFile(extraction.path);
       if (isEmbedded && !isRemoteMediaPath(context.videoPath)) {
         const postExtractSignature = getMediaFileSignature(context.videoPath);

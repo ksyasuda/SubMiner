@@ -3,6 +3,8 @@ import { fileURLToPath } from 'url';
 import { SubsyncManualRunRequest } from '../../types';
 import { getTrackById, MpvTrack, SubsyncContext } from '../../subsync/utils';
 import { isRemoteMediaPath } from '../../jimaku/utils';
+import { readMpvHttpRequestHeaders } from '../../anki-integration/media-source';
+import { resolveRemoteSubtitleUrl } from '../../anki-integration/mpv-edl';
 import { type MpvClientLike, type SubtitleSlot } from './subsync-shared';
 
 function parseTrackId(value: unknown): number | null {
@@ -106,6 +108,24 @@ export function normalizeMediaVideoPath(rawPath: string, workingDirectory?: stri
   return resolveLocalSubtitlePath(rawPath, workingDirectory) ?? rawPath;
 }
 
+function isStreamedSubtitleTrack(track: MpvTrack): boolean {
+  const filename = track['external-filename'];
+  return (
+    track.external === true &&
+    typeof filename === 'string' &&
+    resolveRemoteSubtitleUrl(filename) !== null
+  );
+}
+
+/** mpv's stream headers as fetch headers; subtitle hosts behind yt-dlp often need its Referer. */
+async function readSubtitleRequestHeaders(
+  client: MpvClientLike,
+): Promise<Record<string, string> | undefined> {
+  const { headers, userAgent } = await readMpvHttpRequestHeaders(client);
+  const merged = userAgent ? { ...headers, 'User-Agent': userAgent } : headers;
+  return Object.keys(merged).length > 0 ? merged : undefined;
+}
+
 export async function gatherSubsyncContext(client: MpvClientLike): Promise<SubsyncContext> {
   const [videoPathRaw, sidRaw, secondarySidRaw, trackListRaw, workingDirRaw, durationRaw] =
     await Promise.all([
@@ -156,10 +176,15 @@ export async function gatherSubsyncContext(client: MpvClientLike): Promise<Subsy
     }
   }
 
+  const httpHeaders = usableTracks.some(isStreamedSubtitleTrack)
+    ? await readSubtitleRequestHeaders(client)
+    : undefined;
+
   return {
     videoPath: resolvedVideoPath,
     workingDirectory,
     durationSec: parseOptionalNumber(durationRaw),
+    ...(httpHeaders ? { httpHeaders } : {}),
     primaryTrack,
     secondaryTrack,
     subtitleTracks: dedupeSubtitleTracks(
