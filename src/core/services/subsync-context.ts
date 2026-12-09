@@ -3,7 +3,7 @@ import { fileURLToPath } from 'url';
 import { SubsyncManualRunRequest } from '../../types';
 import { getTrackById, MpvTrack, SubsyncContext } from '../../subsync/utils';
 import { isRemoteMediaPath } from '../../jimaku/utils';
-import { readMpvHttpRequestHeaders } from '../../anki-integration/media-source';
+import { readMpvHttpRequestHeaders, setHeaderIfMissing } from '../../anki-integration/media-source';
 import { resolveRemoteSubtitleUrl } from '../../anki-integration/mpv-edl';
 import { type MpvClientLike, type SubtitleSlot } from './subsync-shared';
 
@@ -122,8 +122,9 @@ async function readSubtitleRequestHeaders(
   client: MpvClientLike,
 ): Promise<Record<string, string> | undefined> {
   const { headers, userAgent } = await readMpvHttpRequestHeaders(client);
-  const merged = userAgent ? { ...headers, 'User-Agent': userAgent } : headers;
-  return Object.keys(merged).length > 0 ? merged : undefined;
+  // Like ffmpeg, a User-Agent in http-header-fields wins over mpv's user-agent property.
+  if (userAgent) setHeaderIfMissing(headers, 'User-Agent', userAgent);
+  return Object.keys(headers).length > 0 ? headers : undefined;
 }
 
 export async function gatherSubsyncContext(client: MpvClientLike): Promise<SubsyncContext> {
@@ -179,6 +180,12 @@ export async function gatherSubsyncContext(client: MpvClientLike): Promise<Subsy
   const httpHeaders = usableTracks.some(isStreamedSubtitleTrack)
     ? await readSubtitleRequestHeaders(client)
     : undefined;
+  // mpv moves `path` to the next file before ytdl_hook sets that file's headers, so an
+  // unchanged path after the read proves the headers (which can carry an API key) belong
+  // to these tracks' host and not the next episode's.
+  if (httpHeaders && (await client.requestProperty('path')) !== videoPathRaw) {
+    throw new Error('Playback changed before subtitle sync could start');
+  }
 
   return {
     videoPath: resolvedVideoPath,

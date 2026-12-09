@@ -51,3 +51,36 @@ test('gatherSubsyncContext skips stream headers when no subtitle track is stream
 
   assert.equal(context.httpHeaders, undefined);
 });
+
+test('gatherSubsyncContext keeps a header-field User-Agent over the user-agent property', async () => {
+  const context = await gatherSubsyncContext(
+    createClient({
+      path: 'https://reanime.example.test/watch/show?ep=4',
+      sid: 1,
+      'track-list': [
+        { id: 1, type: 'sub', external: true, 'external-filename': YTDL_SUBTITLE_EDL },
+      ],
+      'file-local-options/user-agent': 'libmpv',
+      'file-local-options/http-header-fields': ['user-agent: Browser/1'],
+    }),
+  );
+
+  assert.deepEqual(context.httpHeaders, { 'user-agent': 'Browser/1' });
+});
+
+test('gatherSubsyncContext refuses stream headers read after playback moved on', async () => {
+  const paths = [
+    'https://reanime.example.test/watch/show?ep=4',
+    'https://reanime.example.test/watch/show?ep=5',
+  ];
+  const client = createClient({
+    sid: 1,
+    'track-list': [{ id: 1, type: 'sub', external: true, 'external-filename': YTDL_SUBTITLE_EDL }],
+    'file-local-options/http-header-fields': ['X-Api-Key: next-episode-key'],
+  });
+  const requestProperty = client.requestProperty;
+  client.requestProperty = async (name: string) =>
+    name === 'path' ? (paths.shift() ?? null) : requestProperty(name);
+
+  await assert.rejects(gatherSubsyncContext(client), /Playback changed/);
+});

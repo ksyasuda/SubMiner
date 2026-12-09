@@ -42,6 +42,31 @@ import {
 
 type SubtitleFetchResult = { ok: true; bytes: Uint8Array } | { ok: false; reason: string };
 
+// Room for ASS files with embedded fonts; anything larger is not a subtitle worth holding in memory.
+const MAX_SUBTITLE_DOWNLOAD_BYTES = 64 * 1024 * 1024;
+
+/** Read a response body, or null once it passes `maxBytes` (Content-Length can be absent or wrong). */
+async function readBodyUpTo(response: Response, maxBytes: number): Promise<Uint8Array | null> {
+  if (Number(response.headers.get('content-length')) > maxBytes) {
+    await response.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  if (!response.body) return new Uint8Array(0);
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return Buffer.concat(chunks);
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+}
+
 /** Download a subtitle over HTTP; on failure, a short reason (never the URL, which may hold a token). */
 async function fetchSubtitle(
   url: string,
@@ -56,9 +81,10 @@ async function fetchSubtitle(
   try {
     const response = await fetchImpl(url, { signal, ...(headers ? { headers } : {}) });
     if (!response.ok) return { ok: false, reason: `HTTP ${response.status}` };
-    const buffer = await response.arrayBuffer();
-    if (buffer.byteLength === 0) return { ok: false, reason: 'empty response' };
-    return { ok: true, bytes: new Uint8Array(buffer) };
+    const bytes = await readBodyUpTo(response, MAX_SUBTITLE_DOWNLOAD_BYTES);
+    if (!bytes) return { ok: false, reason: 'response too large' };
+    if (bytes.byteLength === 0) return { ok: false, reason: 'empty response' };
+    return { ok: true, bytes };
   } catch {
     return { ok: false, reason: timeoutSignal.aborted ? 'timed out' : 'network error' };
   }

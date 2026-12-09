@@ -198,7 +198,12 @@ function logMediaGenerationInputMiss(
   );
 }
 
-function setHeaderIfMissing(headers: Record<string, string>, name: string, value: string): void {
+/** Add a header unless one with the same name (any case) is already set. */
+export function setHeaderIfMissing(
+  headers: Record<string, string>,
+  name: string,
+  value: string,
+): void {
   const lowerName = name.toLowerCase();
   if (!Object.keys(headers).some((existing) => existing.toLowerCase() === lowerName)) {
     headers[name] = value;

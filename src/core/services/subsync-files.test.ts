@@ -84,6 +84,27 @@ test('extractSubtitleTrackToFile downloads a streamed external subtitle with the
   }
 });
 
+test('extractSubtitleTrackToFile stops downloading a streamed subtitle past the size cap', async () => {
+  const chunk = new Uint8Array(1024 * 1024);
+  let chunksSent = 0;
+  const endless = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      chunksSent += 1;
+      controller.enqueue(chunk);
+    },
+  });
+  await assert.rejects(
+    extractSubtitleTrackToFile(
+      'ffmpeg',
+      { videoPath: 'https://reanime.example.test/watch/show?ep=4' },
+      { id: 3, type: 'sub', external: true, codec: 'ass', 'external-filename': YTDL_SUBTITLE_EDL },
+      { fetchImpl: (async () => new Response(endless)) as typeof fetch },
+    ),
+    /response too large/,
+  );
+  assert.ok(chunksSent < 70, `read ${chunksSent} MiB before stopping`);
+});
+
 test('extractSubtitleTrackToFile resolves a file:// external subtitle to the file in place', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subsync-file-url-'));
   try {
