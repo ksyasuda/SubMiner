@@ -36,3 +36,11 @@ test('parseMediaLookupInfo parses a stream by its title, not its URL', () => {
 test('parseMediaLookupInfo treats a title already swapped in for the path as a title', () => {
   assert.equal(parseMediaLookupInfo(JELLYFIN_TITLE, JELLYFIN_TITLE).title, 'Seitokai Yakuindomo');
 });
+
+test('parseMediaTitleInfo reads a spelled-out episode number from a stream title', () => {
+  const info = parseMediaTitleInfo('Pocket Monsters - Episode 5 - Showdown in Pewter City');
+  assert.equal(info.title, 'Pocket Monsters');
+  assert.equal(info.season, null);
+  assert.equal(info.episode, 5);
+  assert.equal(parseMediaTitleInfo('Pocket Monsters Ep. 12').episode, 12);
+});

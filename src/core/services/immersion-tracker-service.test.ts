@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { enqueueWrite } from './immersion-tracker/queue';
+import { getOrCreateAnimeRecord } from './immersion-tracker/storage';
 import { toDbTimestamp } from './immersion-tracker/query-shared';
 import { repairJellyfinStreamVideoLinks } from './immersion-tracker/jellyfin-link-repair';
 import { Database, type DatabaseSync } from './immersion-tracker/sqlite';
@@ -2975,6 +2976,93 @@ test('mpv media-title updates do not overwrite a Jellyfin video title', async ()
       .prepare('SELECT canonical_title AS title FROM imm_videos')
       .get() as { title: string };
     assert.equal(row.title, 'Show S01E03 Third');
+  } finally {
+    tracker?.destroy();
+    cleanupDbPath(dbPath);
+  }
+});
+
+test('a URL stream links its anime once mpv reports the media title', async () => {
+  const dbPath = makeDbPath();
+  let tracker: ImmersionTrackerService | null = null;
+
+  try {
+    const Ctor = await loadTrackerCtor();
+    tracker = new Ctor({ dbPath });
+    // yt-dlp streams change path before media-title resolves.
+    tracker.handleMediaChange('https://example.test/watch/pok-mon-dnb3ea', null);
+    await waitForPendingAnimeMetadata(tracker);
+    tracker.handleMediaTitleUpdate('Pocket Monsters - Episode 6 - Clefairy and the Moon Stone');
+    await waitForPendingAnimeMetadata(tracker);
+
+    const row = (tracker as unknown as { db: DatabaseSync }).db
+      .prepare(
+        `
+          SELECT v.anime_id AS animeId, v.parsed_episode AS episode, a.canonical_title AS anime
+          FROM imm_videos v
+          LEFT JOIN imm_anime a ON a.anime_id = v.anime_id
+        `,
+      )
+      .get() as { animeId: number | null; episode: number | null; anime: string | null };
+    assert.ok(row.animeId);
+    assert.equal(row.anime, 'Pocket Monsters');
+    assert.equal(row.episode, 6);
+  } finally {
+    tracker?.destroy();
+    cleanupDbPath(dbPath);
+  }
+});
+
+test('a URL stream that ends before its late link still reaches the anime library', async () => {
+  const dbPath = makeDbPath();
+  let tracker: ImmersionTrackerService | null = null;
+
+  try {
+    const Ctor = await loadTrackerCtor();
+    tracker = new Ctor({ dbPath });
+    const privateApi = tracker as unknown as {
+      db: DatabaseSync;
+      sessionState: { videoId: number } | null;
+      pendingAnimeMetadataUpdates: Map<number, Promise<void>>;
+    };
+    // A one-episode anime the late link will complete.
+    const animeId = getOrCreateAnimeRecord(privateApi.db, {
+      parsedTitle: 'Pocket Monsters',
+      canonicalTitle: 'Pocket Monsters',
+      seasonScope: null,
+      anilistId: null,
+      titleRomaji: null,
+      titleEnglish: null,
+      titleNative: null,
+      metadataJson: null,
+    });
+    privateApi.db
+      .prepare('UPDATE imm_anime SET episodes_total = 1 WHERE anime_id = ?')
+      .run(animeId);
+    tracker.handleMediaChange('https://example.test/watch/pok-mon-dnb3ea', null);
+    await waitForPendingAnimeMetadata(tracker);
+    tracker.handleMediaTitleUpdate('Pocket Monsters - Episode 6 - Clefairy and the Moon Stone');
+    privateApi.db
+      .prepare('UPDATE imm_videos SET watched = 1 WHERE video_id = ?')
+      .run(privateApi.sessionState?.videoId);
+    // The session finalizes while the title parse is still running.
+    tracker.handleMediaChange(null, null);
+    await Promise.all(privateApi.pendingAnimeMetadataUpdates.values());
+
+    const row = privateApi.db
+      .prepare(
+        `
+          SELECT v.anime_id AS animeId, la.total_sessions AS totalSessions,
+            g.anime_completed AS animeCompleted
+          FROM imm_videos v
+          LEFT JOIN imm_lifetime_anime la ON la.anime_id = v.anime_id
+          CROSS JOIN imm_lifetime_global g
+        `,
+      )
+      .get() as { animeId: number | null; totalSessions: number | null; animeCompleted: number };
+    assert.equal(row.animeId, animeId);
+    assert.equal(row.totalSessions, 1);
+    assert.equal(row.animeCompleted, 1);
   } finally {
     tracker?.destroy();
     cleanupDbPath(dbPath);

@@ -79,9 +79,8 @@ async function runBuiltinSubsync(
 
   const targetExtraction = await extractSubtitleTrackToFile(
     resolved.ffmpegPath,
-    context.videoPath,
+    context,
     targetTrack,
-    context.workingDirectory,
     deps,
   );
   const replaceTarget = resolved.replace !== false && !targetExtraction.temporary;
@@ -153,9 +152,8 @@ async function runBuiltinSubsync(
       }
       refExtraction = await extractSubtitleTrackToFile(
         resolved.ffmpegPath,
-        context.videoPath,
+        context,
         referenceTrack,
-        context.workingDirectory,
         deps,
       );
       const parsedRef = readAndParseSubtitleFile(refExtraction.path);
@@ -210,9 +208,8 @@ async function runManualOffsetSubsync(
 ): Promise<SubsyncResult> {
   const targetExtraction = await extractSubtitleTrackToFile(
     resolved.ffmpegPath,
-    context.videoPath,
+    context,
     targetTrack,
-    context.workingDirectory,
     io,
   );
   const replaceTarget = resolved.replace !== false && !targetExtraction.temporary;
@@ -257,9 +254,8 @@ async function subsyncToReference(
 ): Promise<SubsyncResult> {
   const targetExtraction = await extractSubtitleTrackToFile(
     resolved.ffmpegPath,
-    context.videoPath,
+    context,
     targetTrack,
-    context.workingDirectory,
     io,
   );
   const replaceTarget = resolved.replace !== false && !targetExtraction.temporary;
@@ -459,9 +455,8 @@ export async function runSubsyncManualUnguarded(
   try {
     referenceExtraction = await extractSubtitleTrackToFile(
       resolved.ffmpegPath,
-      context.videoPath,
+      context,
       referenceTrack,
-      context.workingDirectory,
       deps,
     );
     cleanedRef = maybeWriteCleanedReferenceSrt(

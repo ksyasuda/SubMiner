@@ -98,6 +98,10 @@ SubMiner picks subtitles during startup while mpv is paused. It selects a Japane
 
 Language preferences live under `youtube` and `secondarySub` in the config. See [YouTube integration](/youtube-integration).
 
+## Other URLs
+
+Any URL yt-dlp supports plays the same way: `subminer 'https://...'`. SubMiner asks yt-dlp for subtitles in your primary (`youtube.primarySubLanguages`) and secondary (`secondarySub.secondarySubLanguages`, English if unset) languages, including variants such as `en-US` or `ja-JP`. This overrides any `sub-langs` in your mpv `ytdl-raw-options`.
+
 ## Common commands
 
 ```bash

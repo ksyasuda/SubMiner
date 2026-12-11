@@ -37,6 +37,7 @@ import {
   isExecutable,
   resolveBinaryPathCandidate,
   resolveCommandInvocation,
+  escapeRegExp,
   isYoutubeTarget,
   uniqueNormalizedLangCodes,
   sleep,
@@ -830,6 +831,23 @@ type StartMpvOptions = {
   runtimePluginConfig?: PluginRuntimeConfig;
 };
 
+/**
+ * Which subtitle languages mpv's ytdl_hook asks yt-dlp for on non-YouTube URLs: the configured
+ * primary and secondary languages. yt-dlp full-matches each entry as a regex, so every code also
+ * accepts suffixed keys (`en-US`, `en-2`, `en-dub`). mpv's `--slang` still picks the active track.
+ */
+export function buildYtdlSubtitleLangArgs(
+  args: Pick<Args, 'youtubePrimarySubLangs' | 'youtubeSecondarySubLangs'>,
+): string[] {
+  const langs = uniqueNormalizedLangCodes([
+    ...args.youtubePrimarySubLangs,
+    ...args.youtubeSecondarySubLangs,
+  ]);
+  if (langs.length === 0) return [];
+  const pattern = langs.map((code) => `${escapeRegExp(code)}(?:[-_].*)?`).join(',');
+  return [`--ytdl-raw-options-append=sub-langs=${pattern}`];
+}
+
 export function buildRuntimeExtraScriptOptParts(
   target: string,
   targetKind: 'file' | 'url',
@@ -907,6 +925,8 @@ export async function startMpv(
     } else {
       mpvArgs.push('--sub-auto=no');
     }
+  } else if (targetKind === 'url') {
+    mpvArgs.push(...buildYtdlSubtitleLangArgs(args));
   }
   if (args.mpvArgs) {
     mpvArgs.push(...parseMpvArgString(args.mpvArgs));

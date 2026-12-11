@@ -193,3 +193,14 @@ export function extractFileUrlsFromMpvEdlSource(source: string): string[] {
 
   return urls;
 }
+
+/**
+ * The URL behind an external subtitle mpv loaded from the network: a plain http(s) URL, or the
+ * single-file `edl://` wrapper mpv's ytdl_hook puts around each yt-dlp subtitle. Null otherwise.
+ */
+export function resolveRemoteSubtitleUrl(externalFilename: string): string | null {
+  if (isHttpUrl(externalFilename)) return externalFilename;
+  if (!externalFilename.startsWith(EDL_URI_PREFIX)) return null;
+  const urls = extractFileUrlsFromMpvEdlSource(externalFilename);
+  return urls.length === 1 ? (urls[0] ?? null) : null;
+}

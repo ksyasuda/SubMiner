@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  createCharacterDictionarySyncTrigger,
   createHandleMpvMediaPathChangeHandler,
+  createHandleMpvMediaTitleChangeHandler,
   createHandleMpvPauseChangeHandler,
   createHandleMpvSubtitleChangeHandler,
   createHandleMpvTimePosChangeHandler,
 } from './mpv-main-event-actions';
+import { createMediaRuntimeService } from '../media-runtime';
 
 test('subtitle change handler updates state and forwards uncached text without raw broadcast', () => {
   const calls: string[] = [];
@@ -163,7 +166,6 @@ test('media path change handler reports stop for empty path and probes media key
     createMediaPathDeps(calls, {
       getCurrentAnilistMediaKey: () => 'show:1',
       flushPlaybackPositionOnMediaPathClear: () => calls.push('flush-playback'),
-      scheduleCharacterDictionarySync: () => calls.push('dict-sync'),
     }),
   );
 
@@ -187,7 +189,10 @@ test('media path change handler signals autoplay readiness from warm media path'
   const handler = createHandleMpvMediaPathChangeHandler(
     createMediaPathDeps(calls, {
       flushPlaybackPositionOnMediaPathClear: () => calls.push('flush-playback'),
-      scheduleCharacterDictionarySync: () => calls.push('dict-sync'),
+      characterDictionarySync: createCharacterDictionarySyncTrigger({
+        getSyncTarget: () => '/tmp/video.mkv',
+        scheduleSync: () => calls.push('dict-sync'),
+      }),
       signalAutoplayReadyIfWarm: (path) => calls.push(`autoplay:${path}`),
     }),
   );
@@ -205,24 +210,104 @@ test('media path change handler signals autoplay readiness from warm media path'
   ]);
 });
 
-test('media path change handler schedules character dictionary once per media path', () => {
-  const calls: string[] = [];
-  const handler = createHandleMpvMediaPathChangeHandler(
-    createMediaPathDeps(calls, {
-      scheduleCharacterDictionarySync: () => calls.push('dict-sync'),
+/**
+ * Drives the path and title handlers the way mpv does, against the production media runtime
+ * and its sync target rule: a local path is its own identity, a stream is identified by its title.
+ */
+function createDictionarySyncHarness() {
+  const syncedTargets: string[] = [];
+  let currentPath: string | null = null;
+  let currentTitle: string | null = null;
+  const mediaRuntime = createMediaRuntimeService({
+    isRemoteMediaPath: (path) => /^[a-z]+:\/\//i.test(path),
+    loadSubtitlePosition: () => null,
+    getCurrentMediaPath: () => currentPath,
+    getPendingSubtitlePosition: () => null,
+    getSubtitlePositionsDir: () => '/tmp/subtitle-positions',
+    setCurrentMediaPath: (path) => {
+      currentPath = path;
+    },
+    clearPendingSubtitlePosition: () => {},
+    setSubtitlePosition: () => {},
+    broadcastSubtitlePosition: () => {},
+    getCurrentMediaTitle: () => currentTitle,
+    setCurrentMediaTitle: (title) => {
+      currentTitle = title;
+    },
+  });
+  const characterDictionarySync = createCharacterDictionarySyncTrigger({
+    getSyncTarget: () => mediaRuntime.resolveCurrentMediaIdentity(),
+    scheduleSync: () => syncedTargets.push(mediaRuntime.resolveCurrentMediaIdentity() ?? '<none>'),
+  });
+  const onPath = createHandleMpvMediaPathChangeHandler(
+    createMediaPathDeps([], {
+      updateCurrentMediaPath: (path) => mediaRuntime.updateCurrentMediaPath(path),
+      characterDictionarySync,
     }),
   );
+  const onTitle = createHandleMpvMediaTitleChangeHandler({
+    updateCurrentMediaTitle: (title) => mediaRuntime.updateCurrentMediaTitle(title),
+    resetAnilistMediaGuessState: () => {},
+    notifyImmersionTitleUpdate: () => {},
+    syncImmersionMediaState: () => {},
+    characterDictionarySync,
+    refreshDiscordPresence: () => {},
+  });
+  return { syncedTargets, onPath, onTitle };
+}
 
-  handler({ path: '/tmp/video.mkv' });
-  handler({ path: '/tmp/video.mkv' });
-  handler({ path: '/tmp/next-video.mkv' });
-  handler({ path: '' });
-  handler({ path: '/tmp/video.mkv' });
+test('character dictionary syncs once per local media path', () => {
+  const { syncedTargets, onPath, onTitle } = createDictionarySyncHarness();
 
-  assert.deepEqual(
-    calls.filter((call) => call === 'dict-sync'),
-    ['dict-sync', 'dict-sync', 'dict-sync'],
-  );
+  onPath({ path: '/tmp/video.mkv' });
+  onTitle({ title: 'video.mkv' });
+  onPath({ path: '/tmp/video.mkv' });
+  onPath({ path: '/tmp/next-video.mkv' });
+  onPath({ path: '' });
+  onPath({ path: '/tmp/video.mkv' });
+
+  assert.deepEqual(syncedTargets, ['/tmp/video.mkv', '/tmp/next-video.mkv', '/tmp/video.mkv']);
+});
+
+test('character dictionary waits for a stream title instead of syncing against its URL', () => {
+  const { syncedTargets, onPath, onTitle } = createDictionarySyncHarness();
+
+  onPath({ path: 'https://stream.example/watch/pokemon?ep=3' });
+  onTitle({ title: 'pokemon?ep=3' });
+  assert.deepEqual(syncedTargets, []);
+
+  onTitle({ title: 'Pokémon - Episode 3' });
+  onTitle({ title: 'Pokémon - Episode 3' });
+  assert.deepEqual(syncedTargets, ['Pokémon - Episode 3']);
+
+  onPath({ path: '' });
+  onPath({ path: 'https://stream.example/watch/pokemon?ep=4' });
+  onTitle({ title: 'Pokémon - Episode 4' });
+  assert.deepEqual(syncedTargets, ['Pokémon - Episode 3', 'Pokémon - Episode 4']);
+});
+
+test('character dictionary resyncs a file revisited through an unresolved stream', () => {
+  const { syncedTargets, onPath } = createDictionarySyncHarness();
+
+  // No empty path between files: mpv coalesced it away.
+  onPath({ path: '/tmp/video.mkv' });
+  onPath({ path: 'https://stream.example/watch/pokemon?ep=3' });
+  onPath({ path: '/tmp/video.mkv' });
+
+  assert.deepEqual(syncedTargets, ['/tmp/video.mkv', '/tmp/video.mkv']);
+});
+
+test('character dictionary does not sync a stream against the previous file title', () => {
+  const { syncedTargets, onPath, onTitle } = createDictionarySyncHarness();
+
+  // No empty path between files: mpv coalesced it away.
+  onPath({ path: '/tmp/video.mkv' });
+  onTitle({ title: 'Show A - Episode 1' });
+  onPath({ path: 'https://stream.example/watch/pokemon?ep=3' });
+  assert.deepEqual(syncedTargets, ['/tmp/video.mkv']);
+
+  onTitle({ title: 'Pokémon - Episode 3' });
+  assert.deepEqual(syncedTargets, ['/tmp/video.mkv', 'Pokémon - Episode 3']);
 });
 
 test('media path change handler hands the path to Jellyfin before the immersion sync', () => {

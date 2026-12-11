@@ -155,6 +155,8 @@ SubMiner includes a built-in alass-based aligner and speech-activity fallback (u
 
 **"Configured alass executable not found"** / **"Configured ffsubsync executable not found"**: only applies when selecting the optional external engines. Install them (`paru -S alass`, `cargo install alass-cli`, or `pip install ffsubsync`), set `subsync.alass_path` / `subsync.ffsubsync_path`, or use the **Built-in (alass)** engine.
 
+**"Could not download the streamed subtitle track (HTTP 404)"** (or another reason): the subtitle host refused the download. SubMiner sends the same Referer and User-Agent mpv uses for the stream, but not cookies, so hosts that need a login cookie can still refuse it. Use **Browse…** to pick a downloaded subtitle file instead.
+
 **"alass synchronization failed" / "ffsubsync synchronization failed"**:
 
 - `ffmpeg` must be installed to extract internal subtitle tracks or run audio-based sync/verification.

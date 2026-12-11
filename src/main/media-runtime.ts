@@ -21,12 +21,29 @@ export interface MediaRuntimeService {
   updateCurrentMediaPath: (mediaPath: unknown) => void;
   updateCurrentMediaTitle: (mediaTitle: unknown) => void;
   resolveMediaPathForJimaku: (mediaPath: string | null) => string | null;
+  /** The identity the character dictionary syncs against, or null while it is unknown. */
+  resolveCurrentMediaIdentity: () => string | null;
 }
 
 export function createMediaRuntimeService(deps: MediaRuntimeDeps): MediaRuntimeService {
+  const resolveMediaPathForJimaku = (mediaPath: string | null): string | null =>
+    mediaPath && deps.isRemoteMediaPath(mediaPath)
+      ? sanitizeMediaTitle(deps.getCurrentMediaTitle())
+      : sanitizeMediaTitle(mediaPath);
+
   return {
     updateCurrentMediaPath(mediaPath: unknown): void {
-      if (typeof mediaPath !== 'string' || !deps.isRemoteMediaPath(mediaPath)) {
+      // A remote path keeps a title set before mpv loaded it (Jellyfin sets one ahead), but a
+      // title that outlived a different path belongs to the media before it. mpv usually reports
+      // an empty path between files, which clears it too, but that update can be coalesced away.
+      // A forced title cleared here is not lost: the mpv protocol re-reads media-title after
+      // every non-empty path change (applyMediaPath in mpv-protocol.ts).
+      const previousPath = deps.getCurrentMediaPath();
+      if (
+        typeof mediaPath !== 'string' ||
+        !deps.isRemoteMediaPath(mediaPath) ||
+        (previousPath !== null && previousPath !== mediaPath)
+      ) {
         deps.setCurrentMediaTitle(null);
       }
 
@@ -61,10 +78,15 @@ export function createMediaRuntimeService(deps: MediaRuntimeDeps): MediaRuntimeS
       deps.setCurrentMediaTitle(null);
     },
 
-    resolveMediaPathForJimaku(mediaPath: string | null): string | null {
-      return mediaPath && deps.isRemoteMediaPath(mediaPath)
-        ? sanitizeMediaTitle(deps.getCurrentMediaTitle())
-        : sanitizeMediaTitle(mediaPath);
+    resolveMediaPathForJimaku,
+
+    // A stream resolves to its media title, which arrives after the path. A local path the
+    // resolver rejects (a credential-looking directory) falls back to the title too.
+    resolveCurrentMediaIdentity(): string | null {
+      return (
+        resolveMediaPathForJimaku(deps.getCurrentMediaPath()?.trim() || null) ??
+        sanitizeMediaTitle(deps.getCurrentMediaTitle())
+      );
     },
   };
 }

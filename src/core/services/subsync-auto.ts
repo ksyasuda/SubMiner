@@ -88,9 +88,8 @@ export async function runAutoSubsync(deps: TriggerSubsyncFromConfigDeps): Promis
     try {
       targetExtraction = await extractSubtitleTrackToFile(
         resolved.ffmpegPath,
-        context.videoPath,
+        context,
         targetTrack,
-        context.workingDirectory,
         deps,
       );
     } catch (extractError) {
@@ -409,9 +408,8 @@ export async function runAutoSubsync(deps: TriggerSubsyncFromConfigDeps): Promis
               try {
                 extraction = await extractSubtitleTrackToFile(
                   resolved.ffmpegPath,
-                  context.videoPath,
+                  context,
                   fallbackItem.track,
-                  context.workingDirectory,
                   deps,
                 );
                 parsed = readAndParseSubtitleFile(extraction.path);

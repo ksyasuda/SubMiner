@@ -77,6 +77,7 @@ function makeDeps(recorder: Recorder): PlaybackAssemblyDeps {
     mediaRuntime: {
       updateCurrentMediaPath: spy('media.updateCurrentMediaPath', noop),
       updateCurrentMediaTitle: spy('media.updateCurrentMediaTitle', noop),
+      resolveCurrentMediaIdentity: spy('media.resolveCurrentMediaIdentity', () => null),
     },
     overlayNotificationsRuntime: {
       showConfiguredStatusNotification: spy('notifications.showStatus', noop),

@@ -114,6 +114,11 @@ export interface SubsyncContext {
   /** Every usable subtitle track, including the primary one. */
   subtitleTracks: MpvTrack[];
   audioStreamIndex: number | null;
+  /**
+   * Headers mpv sends for the stream (e.g. a yt-dlp Referer), reused to download streamed
+   * subtitle tracks. Only read when a subtitle track is streamed.
+   */
+  httpHeaders?: Record<string, string>;
 }
 
 export interface CommandResult {
