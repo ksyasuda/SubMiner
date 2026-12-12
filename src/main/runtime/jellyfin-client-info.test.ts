@@ -4,6 +4,10 @@ import {
   createGetJellyfinClientInfoHandler,
   createGetResolvedJellyfinConfigHandler,
 } from './jellyfin-client-info';
+import {
+  createHostDerivedJellyfinDeviceId,
+  resolveJellyfinRemoteDeviceName,
+} from './jellyfin-device-identity';
 
 test('get resolved jellyfin config returns jellyfin section from resolved config', () => {
   const jellyfin = { url: 'https://jellyfin.local' } as never;
@@ -91,4 +95,10 @@ test('jellyfin client info resolves defaults when fields are missing', () => {
     clientVersion: '1.0.0',
     deviceId: 'workstation',
   });
+});
+
+test('createHostDerivedJellyfinDeviceId and resolveJellyfinRemoteDeviceName fall back on empty hostname', () => {
+  assert.equal(createHostDerivedJellyfinDeviceId('Kyle-PC.local'), 'Kyle-PC.local');
+  assert.equal(createHostDerivedJellyfinDeviceId(''), 'device');
+  assert.equal(resolveJellyfinRemoteDeviceName({ hostName: '' }), 'device');
 });

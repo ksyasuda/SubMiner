@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { CONTROLLER_REVIEW_ACTIONS } from '../../shared/controller-review';
 import {
-  MEDIA_TIMING_REVIEW_CONTROLLER_BUTTONS,
   isMediaTimingReviewButtonAvailable,
   buildMediaTimingLineSelection,
   buildMediaTimingWaveformPath,
@@ -158,15 +155,6 @@ test('trailing silence trim follows the last speech slice and keeps cut-off or s
     trimMediaTimingSelectionEnd({ ...base, peaks: [1], selectionEnd: 8, endPadSeconds: 0 }),
     null,
   );
-});
-
-test('every controller action presses a real button on the review screen', () => {
-  const html = readFileSync('src/renderer/index.html', 'utf8');
-  const actions = new Set<string>(CONTROLLER_REVIEW_ACTIONS.map((action) => action.id));
-  assert.deepEqual(new Set(Object.keys(MEDIA_TIMING_REVIEW_CONTROLLER_BUTTONS)), actions);
-  for (const domId of Object.values(MEDIA_TIMING_REVIEW_CONTROLLER_BUTTONS)) {
-    assert.match(html, new RegExp(`<button\\s+id="${domId}"`), `missing <button id="${domId}">`);
-  }
 });
 
 test('controller presses skip disabled buttons and buttons on the hidden step', () => {

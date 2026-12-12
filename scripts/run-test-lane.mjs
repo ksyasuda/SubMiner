@@ -4,19 +4,19 @@ import { availableParallelism } from 'node:os';
 import { spawn, spawnSync } from 'node:child_process';
 import { collectLaneFiles } from './test-lanes.ts';
 
-// Runs a test lane with per-file process isolation: one `bun test` process per
-// test file so a hanging test or leaked global in one file cannot poison the
-// rest of the lane. Use --single-process for the old all-in-one-process mode.
+// Runs a test lane in parallel worker batches (with automatic per-file fallback
+// on any batch failure so attribution stays exact while avoiding hundreds of
+// Bun startup costs). Use --per-file for strict 1-file-per-process mode or
+// --single-process for all-in-one-process debugging.
 //
-// Files run in parallel, one worker per CPU by default; --jobs 1 runs serially.
-//
-// Usage: bun scripts/run-test-lane.mjs <lane> [--jobs N] [--timeout-secs N] [--single-process]
+// Usage: bun scripts/run-test-lane.mjs <lane> [--jobs N] [--batch-size N] [--timeout-secs N] [--per-file] [--single-process]
 
 const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
-// Cap per-file buffered output so a long or noisy test cannot grow the string
+// Cap per-process buffered output so a long or noisy test cannot grow the string
 // without bound and exhaust memory.
 const MAX_OUTPUT_BYTES = 1024 * 1024;
+const MAX_DEFAULT_BATCH_SIZE = 24;
 
 // Track spawned `bun test` children so we can kill them if the runner is
 // interrupted, avoiding orphaned in-flight test processes.
@@ -40,15 +40,21 @@ function parseArgs(argv) {
   const options = {
     lane: undefined,
     jobs: availableParallelism(),
+    batchSize: undefined,
     timeoutSecs: 300,
+    perFile: false,
     singleProcess: false,
   };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--jobs') {
       options.jobs = Math.max(1, Number(argv[(index += 1)]) || 1);
+    } else if (arg === '--batch-size') {
+      options.batchSize = Math.max(1, Number(argv[(index += 1)]) || 1);
     } else if (arg === '--timeout-secs') {
       options.timeoutSecs = Math.max(1, Number(argv[(index += 1)]) || 300);
+    } else if (arg === '--per-file') {
+      options.perFile = true;
     } else if (arg === '--single-process') {
       options.singleProcess = true;
     } else if (!arg.startsWith('--') && options.lane === undefined) {
@@ -61,9 +67,19 @@ function parseArgs(argv) {
   return options;
 }
 
-function runFile(file, timeoutSecs) {
+function createBatches(files, batchSize) {
+  const batches = [];
+  for (let i = 0; i < files.length; i += batchSize) {
+    batches.push(files.slice(i, i + batchSize));
+  }
+  return batches;
+}
+
+function runBatch(batchFiles, timeoutSecs) {
   return new Promise((resolvePromise) => {
-    const child = spawn('bun', ['test', `./${file}`], { cwd: repoRoot });
+    const child = spawn('bun', ['test', ...batchFiles.map((file) => `./${file}`)], {
+      cwd: repoRoot,
+    });
     activeChildren.add(child);
     let output = '';
     let truncated = false;
@@ -85,37 +101,70 @@ function runFile(file, timeoutSecs) {
     child.on('close', (code) => {
       clearTimeout(timer);
       activeChildren.delete(child);
-      resolvePromise({ file, code: timedOut ? 124 : (code ?? 1), output, timedOut });
+      resolvePromise({ files: batchFiles, code: timedOut ? 124 : (code ?? 1), output, timedOut });
     });
     child.on('error', (error) => {
       clearTimeout(timer);
       activeChildren.delete(child);
-      resolvePromise({ file, code: 1, output: String(error), timedOut: false });
+      resolvePromise({ files: batchFiles, code: 1, output: String(error), timedOut: false });
     });
   });
 }
 
-async function runIsolated(files, options) {
+async function runParallel(files, options) {
+  const defaultBatchSize =
+    options.perFile || options.lane === 'e2e' || options.jobs === 1
+      ? 1
+      : Math.min(MAX_DEFAULT_BATCH_SIZE, Math.max(1, Math.ceil(files.length / (options.jobs * 2))));
+  const batchSize = options.batchSize ?? defaultBatchSize;
+  const batches = createBatches(files, batchSize);
   const failures = [];
   let nextIndex = 0;
-  let completed = 0;
+  let completedFiles = 0;
 
   async function worker() {
-    while (nextIndex < files.length) {
-      const file = files[nextIndex];
+    while (nextIndex < batches.length) {
+      const batch = batches[nextIndex];
       nextIndex += 1;
-      const result = await runFile(file, options.timeoutSecs);
-      completed += 1;
-      if (result.code !== 0) {
-        failures.push(result);
+      const result = await runBatch(batch, options.timeoutSecs);
+      if (result.code === 0) {
+        completedFiles += batch.length;
+        continue;
+      }
+      if (batch.length === 1) {
+        completedFiles += 1;
+        const file = batch[0];
+        failures.push({ file, ...result });
         const reason = result.timedOut ? `timed out after ${options.timeoutSecs}s` : 'failed';
-        process.stderr.write(`\n[${completed}/${files.length}] ${file} ${reason}\n`);
+        process.stderr.write(`\n[${completedFiles}/${files.length}] ${file} ${reason}\n`);
+        process.stderr.write(result.output);
+        continue;
+      }
+      // Isolate the exact failing file(s) inside the failed batch.
+      let isolatedFailureCount = 0;
+      for (const file of batch) {
+        const single = await runBatch([file], options.timeoutSecs);
+        completedFiles += 1;
+        if (single.code !== 0) {
+          isolatedFailureCount += 1;
+          failures.push({ file, ...single });
+          const reason = single.timedOut ? `timed out after ${options.timeoutSecs}s` : 'failed';
+          process.stderr.write(`\n[${completedFiles}/${files.length}] ${file} ${reason}\n`);
+          process.stderr.write(single.output);
+        }
+      }
+      if (isolatedFailureCount === 0) {
+        // Cross-file state leak: passed individually but failed together.
+        failures.push({ file: batch.join(', '), ...result });
+        process.stderr.write(
+          `\nBatch failed together but passed individually (cross-file state leak): ${batch.join(', ')}\n`,
+        );
         process.stderr.write(result.output);
       }
     }
   }
 
-  await Promise.all(Array.from({ length: Math.min(options.jobs, files.length) }, worker));
+  await Promise.all(Array.from({ length: Math.min(options.jobs, batches.length) }, worker));
 
   if (failures.length > 0) {
     process.stderr.write(`\n${failures.length} of ${files.length} test files failed:\n`);
@@ -124,7 +173,9 @@ async function runIsolated(files, options) {
     }
     return 1;
   }
-  process.stdout.write(`All ${files.length} test files passed.\n`);
+  process.stdout.write(
+    `All ${files.length} test files passed (${batches.length} ${batches.length === 1 ? 'batch' : 'batches'}).\n`,
+  );
   return 0;
 }
 
@@ -158,4 +209,4 @@ if (options.singleProcess) {
   process.exit(runSingleProcess(files));
 }
 
-process.exit(await runIsolated(files, options));
+process.exit(await runParallel(files, options));

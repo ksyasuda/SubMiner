@@ -8,7 +8,7 @@ import { windowsLauncherBootstrapContent } from './windows-launcher-bootstrap';
 
 function workspace(t: test.TestContext): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'subminer windows bootstrap '));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
   return root;
 }
 

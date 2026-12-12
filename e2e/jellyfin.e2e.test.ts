@@ -58,7 +58,10 @@ test(
       name: `Episode ${index + 1}`,
       mediaPath: path.join(clipsDir!, `${id}.mkv`),
     }));
-    await Promise.all(episodes.map((episode) => generateFixtureClip(episode.mediaPath)));
+    await generateFixtureClip(episodes[0]!.mediaPath);
+    for (const episode of episodes.slice(1)) {
+      fs.copyFileSync(episodes[0]!.mediaPath, episode.mediaPath);
+    }
     jellyfin = await startFakeJellyfin(episodes);
     session = await startE2eSession({
       config: {
@@ -112,14 +115,18 @@ test(
     }
 
     await mpv.command('playlist-next');
-    await waitUntil(() => reported('playing', 'ep3') >= 0, {
-      description: 'Jellyfin to hear ep3 start after playlist-next',
+    await waitUntil(() => reported('playing', 'ep3') >= 0 && reported('stopped', 'ep2') >= 0, {
+      description: 'Jellyfin to hear ep2 stop and ep3 start after playlist-next',
       timeoutMs: 30_000,
     });
     const stoppedEp2 = reported('stopped', 'ep2');
     assert.ok(stoppedEp2 >= 0, 'Jellyfin hears ep2 stop');
     assert.ok(stoppedEp2 < reported('playing', 'ep3'), 'ep2 stops before ep3 starts');
-    assert.equal(await mpv.command('get_property', 'media-title'), 'E2E Show S01E03 Episode 3');
+    await waitUntil(
+      async () =>
+        (await mpv.command('get_property', 'media-title')) === 'E2E Show S01E03 Episode 3',
+      { description: 'mpv media-title to reflect ep3', timeoutMs: 10_000 },
+    );
     // At the end of the series the window shifts back so it stays full.
     await waitUntil(async () => (await playlistIds(mpv)).join() === 'ep1,ep2,ep3*', {
       description: 'the playlist window re-centered on ep3',

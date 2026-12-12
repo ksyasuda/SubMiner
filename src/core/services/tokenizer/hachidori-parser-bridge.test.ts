@@ -115,7 +115,10 @@ async function createHarness(emptyLibrary = false) {
   const context = vm.createContext({
     __testApiModule: apiModule,
     __testLinkedImportModule: linkedImportModule,
-    setTimeout,
+    setTimeout: (fn: () => void) => {
+      queueMicrotask(fn);
+      return 0;
+    },
     crypto,
     URL,
     Blob,

@@ -41,8 +41,3 @@ good test looks like here.
 - Inject timers, clocks, and loggers instead of patching globals or private members.
 - A bug fix gets a regression test for the behavior that broke, named after the
   behavior, not the ticket.
-
-## Known Debt
-
-- `src/renderer/renderer-init-order.test.ts` still regexes `renderer.ts` to guard startup
-  ordering. Replace it with a behavioral test as that logic moves out of `renderer.ts`.

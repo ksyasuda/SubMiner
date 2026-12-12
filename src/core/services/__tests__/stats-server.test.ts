@@ -442,7 +442,7 @@ async function withFakeAnkiConnect<T>(
         body = { result: null, error: null };
       }
 
-      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.writeHead(200, { 'Content-Type': 'application/json', Connection: 'close' });
       res.end(JSON.stringify(body));
     });
   });
@@ -457,6 +457,7 @@ async function withFakeAnkiConnect<T>(
   } finally {
     await new Promise<void>((resolve, reject) => {
       server.close((err) => (err ? reject(err) : resolve()));
+      server.closeAllConnections?.();
     });
   }
 }

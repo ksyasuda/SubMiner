@@ -99,7 +99,7 @@ export async function runWithMediaChangeAbort<D extends SubsyncCoreDeps, T>(
       .finally(() => {
         polling = false;
       });
-  }, MEDIA_CHANGE_POLL_MS);
+  }, deps.mediaChangePollMs ?? MEDIA_CHANGE_POLL_MS);
   const signal = deps.signal
     ? AbortSignal.any([deps.signal, controller.signal])
     : controller.signal;

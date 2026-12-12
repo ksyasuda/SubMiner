@@ -2,16 +2,28 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { after } from 'node:test';
+import { SecondarySubMode } from '../../types';
 import {
+  cycleSecondarySubMode,
   loadSubtitlePosition,
   saveSubtitlePosition,
   updateCurrentMediaPath,
 } from './subtitle-position';
 
+const tempDirs: string[] = [];
+
 function makeTempDir(): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'subminer-subtitle-position-test-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subminer-subtitle-position-test-'));
+  tempDirs.push(dir);
+  return dir;
 }
+
+after(() => {
+  for (const dir of tempDirs.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('saveSubtitlePosition queues pending position when media path is unavailable', () => {
   const queued: Array<{ yPercent: number }> = [];
@@ -110,4 +122,42 @@ test('updateCurrentMediaPath persists a queued subtitle position before broadcas
     }),
     pending,
   );
+});
+
+test('cycleSecondarySubMode cycles, emits broadcast + OSD, and obeys debounce window', () => {
+  let mode: SecondarySubMode = 'hover';
+  let lastToggleAt = 0;
+  const broadcasts: SecondarySubMode[] = [];
+  const osd: string[] = [];
+
+  const run = (nowMs: number) =>
+    cycleSecondarySubMode({
+      getSecondarySubMode: () => mode,
+      setSecondarySubMode: (next) => {
+        mode = next;
+      },
+      getLastSecondarySubToggleAtMs: () => lastToggleAt,
+      setLastSecondarySubToggleAtMs: (value) => {
+        lastToggleAt = value;
+      },
+      broadcastSecondarySubMode: (next) => {
+        broadcasts.push(next);
+      },
+      showMpvOsd: (text) => {
+        osd.push(text);
+      },
+      now: () => nowMs,
+    });
+
+  run(1000);
+  assert.equal(mode, 'hidden');
+  assert.deepEqual(broadcasts, ['hidden']);
+  assert.deepEqual(osd, ['Secondary subtitle: hidden']);
+  assert.equal(lastToggleAt, 1000);
+
+  // Within debounce window: no state change or broadcasts
+  run(1050);
+  assert.equal(mode, 'hidden');
+  assert.equal(broadcasts.length, 1);
+  assert.equal(osd.length, 1);
 });

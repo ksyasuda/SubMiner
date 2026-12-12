@@ -52,6 +52,11 @@ test('append mpv log observes path changes', async () => {
 
 test('append mpv log queues multiple messages and flush waits for pending write', async () => {
   const writes: string[] = [];
+  let releaseWrite!: () => void;
+  const writeGate = new Promise<void>((resolve) => {
+    releaseWrite = resolve;
+  });
+  let writeCount = 0;
   const { appendToMpvLog, flushMpvLog } = createAppendToMpvLogHandler({
     getLogPath: () => '/tmp/subminer/mpv.log',
     dirname: () => '/tmp/subminer',
@@ -60,9 +65,10 @@ test('append mpv log queues multiple messages and flush waits for pending write'
     },
     appendFile: async (_targetPath: string, data: string) => {
       writes.push(`append:${data.trimEnd()}`);
-      await new Promise<void>((resolve) => {
-        setTimeout(resolve, 25);
-      });
+      writeCount += 1;
+      if (writeCount === 1) {
+        await writeGate;
+      }
     },
     now: (() => {
       const values = ['2026-02-20T00:00:00.000Z', '2026-02-20T00:00:01.000Z'];
@@ -85,6 +91,7 @@ test('append mpv log queues multiple messages and flush waits for pending write'
 
   await Promise.resolve();
   assert.equal(flushed, false);
+  releaseWrite();
   await flushPromise;
 
   const appendedPayload = writes

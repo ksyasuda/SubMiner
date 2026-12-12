@@ -5,7 +5,9 @@ import { fileURLToPath } from 'node:url';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = path.join(repoRoot, 'vendor', 'hachidori');
-const output = path.join(repoRoot, 'dist', 'hachidori');
+const output = process.env.SUBMINER_HACHIDORI_OUT_DIR
+  ? path.resolve(process.env.SUBMINER_HACHIDORI_OUT_DIR)
+  : path.join(repoRoot, 'dist', 'hachidori');
 const provenance = JSON.parse(fs.readFileSync(path.join(source, 'SOURCE.json'), 'utf8'));
 
 // Upstream commits the engine binaries. Verify the pinned bytes before staging

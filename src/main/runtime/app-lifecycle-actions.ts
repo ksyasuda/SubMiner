@@ -2,6 +2,7 @@ export function createForceQuitHandler(deps: {
   destroyImmersionTracker: () => void | Promise<void>;
   logError: (error: unknown) => void;
   exit: () => void;
+  finalizationTimeoutMs?: number;
 }) {
   return async () => {
     let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -9,7 +10,10 @@ export function createForceQuitHandler(deps: {
       await Promise.race([
         Promise.resolve().then(() => deps.destroyImmersionTracker()),
         new Promise<never>((_, reject) => {
-          timeout = setTimeout(() => reject(new Error('Stats finalization timed out.')), 1_000);
+          timeout = setTimeout(
+            () => reject(new Error('Stats finalization timed out.')),
+            deps.finalizationTimeoutMs ?? 1_000,
+          );
         }),
       ]);
     } catch (error) {

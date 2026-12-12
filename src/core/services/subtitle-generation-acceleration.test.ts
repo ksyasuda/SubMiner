@@ -16,8 +16,17 @@ async function fixture(run: (directory: string) => Promise<void>) {
 
 async function executable(directory: string, name: string, body: string) {
   const file = path.join(directory, name);
-  await writeFile(file, `#!${process.execPath}\n${body}`, { mode: 0o755 });
+  if (process.platform === 'win32') {
+    await writeFile(file, `#!${process.execPath}\n${body}`, { mode: 0o755 });
+  } else {
+    await writeFile(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  }
   return file;
+}
+
+function shEcho(text: string, stream: 1 | 2 = 1): string {
+  const escaped = text.replace(/'/g, `'\\''`);
+  return `printf '%s' '${escaped}' >&${stream}`;
 }
 
 const cudaOutput =
@@ -25,20 +34,35 @@ const cudaOutput =
 
 test('NVIDIA and CUDA discovery work without downloading or loading a model', () =>
   fixture(async (directory) => {
-    await executable(directory, 'nvidia-smi', 'console.log("NVIDIA Test GPU");');
+    await executable(
+      directory,
+      'nvidia-smi',
+      process.platform === 'win32'
+        ? 'console.log("NVIDIA Test GPU");'
+        : `${shEcho('NVIDIA Test GPU\n')}`,
+    );
     const whisper = await executable(
       directory,
       'whisper-cli',
-      `const fs = require('node:fs');
+      process.platform === 'win32'
+        ? `const fs = require('node:fs');
        const model = process.argv[process.argv.indexOf('-m') + 1];
        if (fs.readFileSync(model).length !== 4) process.exit(1);
        fs.writeFileSync(${JSON.stringify(path.join(directory, 'probe-path'))}, model);
-       process.stderr.write(${JSON.stringify(cudaOutput)}); process.exit(3);`,
+       process.stderr.write(${JSON.stringify(cudaOutput)}); process.exit(3);`
+        : `while [ "$#" -gt 0 ]; do
+         if [ "$1" = "-m" ]; then model="$2"; break; fi
+         shift
+       done
+       [ "$(wc -c < "$model" | tr -d ' ')" = "4" ] || exit 1
+       printf '%s' "$model" > ${JSON.stringify(path.join(directory, 'probe-path'))}
+       ${shEcho(cudaOutput, 2)}
+       exit 3`,
     );
     assert.deepEqual(
       await detectSubtitleGenerationAcceleration(
         { kind: 'found', path: whisper },
-        { PATH: directory },
+        { PATH: `${directory}${path.delimiter}${process.env.PATH ?? ''}` },
       ),
       { kind: 'nvidia-cuda', gpuName: 'NVIDIA Test GPU' },
     );
@@ -48,7 +72,13 @@ test('NVIDIA and CUDA discovery work without downloading or loading a model', ()
 
 test('CPU-only, Vulkan-only, hidden CUDA devices and incomplete probes fall back safely', () =>
   fixture(async (directory) => {
-    await executable(directory, 'nvidia-smi', 'console.log("NVIDIA Test GPU");');
+    await executable(
+      directory,
+      'nvidia-smi',
+      process.platform === 'win32'
+        ? 'console.log("NVIDIA Test GPU");'
+        : `${shEcho('NVIDIA Test GPU\n')}`,
+    );
     for (const output of [
       'usage: --no-gpu disable GPU\ninvalid model data (bad magic)',
       'ggml_vulkan: Found 1 Vulkan devices\ninvalid model data (bad magic)',
@@ -58,7 +88,9 @@ test('CPU-only, Vulkan-only, hidden CUDA devices and incomplete probes fall back
       const whisper = await executable(
         directory,
         'whisper-cli',
-        `process.stderr.write(${JSON.stringify(output)}); process.exit(3);`,
+        process.platform === 'win32'
+          ? `process.stderr.write(${JSON.stringify(output)}); process.exit(3);`
+          : `${shEcho(output, 2)}; exit 3`,
       );
       assert.deepEqual(
         await detectSubtitleGenerationAcceleration(
@@ -75,7 +107,9 @@ test('missing tools, missing NVIDIA devices and driver errors do not recommend t
     const whisper = await executable(
       directory,
       'whisper-cli',
-      `process.stderr.write(${JSON.stringify(cudaOutput)}); process.exit(3);`,
+      process.platform === 'win32'
+        ? `process.stderr.write(${JSON.stringify(cudaOutput)}); process.exit(3);`
+        : `${shEcho(cudaOutput, 2)}; exit 3`,
     );
     assert.deepEqual(
       await detectSubtitleGenerationAcceleration(
@@ -86,8 +120,10 @@ test('missing tools, missing NVIDIA devices and driver errors do not recommend t
     );
     for (const driver of [
       null,
-      'process.exit(0);',
-      'console.log("NVIDIA GPU"); process.exit(1);',
+      process.platform === 'win32' ? 'process.exit(0);' : 'exit 0',
+      process.platform === 'win32'
+        ? 'console.log("NVIDIA GPU"); process.exit(1);'
+        : `${shEcho('NVIDIA GPU\n')}; exit 1`,
     ]) {
       if (driver !== null) await executable(directory, 'nvidia-smi', driver);
       assert.deepEqual(
@@ -102,19 +138,28 @@ test('missing tools, missing NVIDIA devices and driver errors do not recommend t
 
 test('a hung Whisper probe times out even if it printed a CUDA device', () =>
   fixture(async (directory) => {
-    await executable(directory, 'nvidia-smi', 'console.log("NVIDIA Test GPU");');
+    await executable(
+      directory,
+      'nvidia-smi',
+      process.platform === 'win32'
+        ? 'console.log("NVIDIA Test GPU");'
+        : `${shEcho('NVIDIA Test GPU\n')}`,
+    );
     const whisper = await executable(
       directory,
       'whisper-cli',
-      `process.stderr.write(${JSON.stringify(cudaOutput)}); setInterval(() => {}, 1000);`,
+      process.platform === 'win32'
+        ? `process.stderr.write(${JSON.stringify(cudaOutput)}); setInterval(() => {}, 1000);`
+        : `${shEcho(cudaOutput, 2)}; while :; do sleep 1; done`,
     );
     const started = Date.now();
     assert.deepEqual(
       await detectSubtitleGenerationAcceleration(
         { kind: 'found', path: whisper },
-        { PATH: directory },
+        { PATH: `${directory}${path.delimiter}${process.env.PATH ?? ''}` },
+        { probeTimeoutMs: 60 },
       ),
       { kind: 'unavailable' },
     );
-    assert.ok(Date.now() - started < 6000);
+    assert.ok(Date.now() - started < 2000);
   }));

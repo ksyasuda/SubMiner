@@ -169,6 +169,7 @@ test('forced quit exits when asynchronous stats finalization never settles', asy
       calls.push('timeout');
     },
     exit: () => calls.push('exit'),
+    finalizationTimeoutMs: 10,
   })();
   assert.deepEqual(calls, ['timeout', 'exit']);
 });

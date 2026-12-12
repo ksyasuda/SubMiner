@@ -78,6 +78,18 @@ jobs:
           test -n "$mpv_exe"
           cygpath -w "$(dirname "$mpv_exe")" >> "$GITHUB_PATH"
 
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.bun/install/cache
+            node_modules
+            stats/node_modules
+            vendor/subminer-yomitan/node_modules
+          key: ${{ runner.os }}-${{ runner.arch }}-bun-${{ hashFiles('bun.lock', 'stats/bun.lock', 'vendor/subminer-yomitan/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-bun-
+
       - name: Install dependencies
         run: |
           bun install --frozen-lockfile

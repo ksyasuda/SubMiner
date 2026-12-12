@@ -26,7 +26,7 @@ import {
 
 function workspace(t: test.TestContext) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "subminer bundled bun's "));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
   return root;
 }
 

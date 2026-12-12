@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { createOverlayLoadingOsdController } from './overlay-loading-osd';
+import { shouldStartOverlayLoadingOsd } from './overlay-loading-osd-start';
 
 test('overlay loading OSD shows spinner ticks and clears when stopped', () => {
   const messages: string[] = [];
@@ -44,4 +45,27 @@ test('overlay loading OSD shows spinner ticks and clears when stopped', () => {
     'clear',
   ]);
   assert.deepEqual(clearedTimers, ['timer']);
+});
+
+test('shouldStartOverlayLoadingOsd requires visible overlay before content ready and non-blank media path', () => {
+  assert.equal(
+    shouldStartOverlayLoadingOsd({ visibleOverlayRequested: true, overlayContentReady: false }),
+    true,
+  );
+  assert.equal(
+    shouldStartOverlayLoadingOsd({ visibleOverlayRequested: false, overlayContentReady: false }),
+    false,
+  );
+  assert.equal(
+    shouldStartOverlayLoadingOsd({ visibleOverlayRequested: true, overlayContentReady: true }),
+    false,
+  );
+  assert.equal(
+    shouldStartOverlayLoadingOsd({
+      visibleOverlayRequested: true,
+      overlayContentReady: false,
+      mediaPath: '   ',
+    }),
+    false,
+  );
 });

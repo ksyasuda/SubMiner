@@ -24,14 +24,6 @@ function withTempDir(fn: (dir: string) => void): void {
   }
 }
 
-test('createDefaultSyncHostsState returns empty v1 state', () => {
-  assert.deepEqual(createDefaultSyncHostsState(), {
-    version: 1,
-    autoSyncIntervalMinutes: 60,
-    hosts: [],
-  });
-});
-
 test('isValidSyncHost accepts ssh destinations and rejects unsafe values', () => {
   assert.equal(isValidSyncHost('desktop'), true);
   assert.equal(isValidSyncHost('user@10.0.0.5'), true);

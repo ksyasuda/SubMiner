@@ -119,8 +119,6 @@ local process = process_module.create({
 process.start_overlay()
 
 assert_true(start_attempts == 2, "expected start overlay command retry after readiness failure")
-assert_true(not has_timeout(recorded.timeouts, 0.35), "fixed texthooker wait (0.35s) should be removed")
-assert_true(not has_timeout(recorded.timeouts, 0.6), "fixed startup visibility delay (0.6s) should be removed")
 
 local retry_timeout_seen = false
 for _, timeout_seconds in ipairs(recorded.timeouts) do

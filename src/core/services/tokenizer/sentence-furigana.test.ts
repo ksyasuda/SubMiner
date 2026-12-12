@@ -28,19 +28,21 @@ test('generates sentence readings through the parser runtime bridge', async () =
   assert.ok(requests.includes('parseText'));
 });
 
-test(
-  'a stalled parser cannot indefinitely block sentence and media updates',
-  { timeout: 15_000 },
-  async () => {
-    const warnings: string[] = [];
-    const deps = createDeps(() => new Promise<never>(() => {}));
-    assert.equal(
-      await generateSentenceFurigana('猫', undefined, deps, {
+test('a stalled parser cannot indefinitely block sentence and media updates', async () => {
+  const warnings: string[] = [];
+  const deps = createDeps(() => new Promise<never>(() => {}));
+  assert.equal(
+    await generateSentenceFurigana(
+      '猫',
+      undefined,
+      deps,
+      {
         error: () => undefined,
         warn: (message) => warnings.push(message),
-      }),
-      null,
-    );
-    assert.equal(warnings.length, 1);
-  },
-);
+      },
+      20,
+    ),
+    null,
+  );
+  assert.equal(warnings.length, 1);
+});

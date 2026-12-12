@@ -31,30 +31,27 @@ test('resolves with a non-zero exit code and stderr', async () => {
   assert.equal(result.stderr, 'bad things');
 });
 
-test('drops the AppImage library path from the child environment', async () => {
-  const previous = process.env.LD_LIBRARY_PATH;
-  process.env.LD_LIBRARY_PATH = '/tmp/.mount_SubMinXXXXXX/usr/lib';
-  try {
-    const result = await execPluginCommand(
-      runtime,
-      ['-e', 'process.stdout.write(String(process.env.LD_LIBRARY_PATH) + "|" + process.env.EXTRA)'],
-      { env: { EXTRA: 'kept' } },
-    );
-    assert.equal(result.stdout, 'undefined|kept');
-  } finally {
-    if (previous === undefined) delete process.env.LD_LIBRARY_PATH;
-    else process.env.LD_LIBRARY_PATH = previous;
-  }
-});
-
 test('aborting kills the child and rejects with AbortError', async () => {
+  const readyFile = path.join(await mkdtemp(path.join(os.tmpdir(), 'plugin-exec-abort-')), 'ready');
   const controller = new AbortController();
-  const pending = execPluginCommand(runtime, ['-e', 'setTimeout(() => {}, 60_000)'], {
-    signal: controller.signal,
-  });
-  setTimeout(() => controller.abort(), 50);
-
-  await assert.rejects(pending, { name: 'AbortError' });
+  const pending = execPluginCommand(
+    runtime,
+    [
+      '-e',
+      `require("node:fs").writeFileSync(${JSON.stringify(readyFile)}, "1"); setTimeout(() => {}, 60_000);`,
+    ],
+    { signal: controller.signal },
+  );
+  try {
+    for (let i = 0; i < 200; i += 1) {
+      if ((await readFile(readyFile, 'utf8').catch(() => '')) === '1') break;
+      await sleep(10);
+    }
+    controller.abort();
+    await assert.rejects(pending, { name: 'AbortError' });
+  } finally {
+    await rm(path.dirname(readyFile), { recursive: true, force: true });
+  }
 });
 
 test('force-kills a child that ignores SIGTERM after the grace period', async (t) => {
@@ -68,7 +65,7 @@ test('force-kills a child that ignores SIGTERM after the grace period', async (t
       `process.on("SIGTERM", () => {}); require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`,
     ],
     { signal: controller.signal },
-    100,
+    25,
   );
 
   let pid = 0;

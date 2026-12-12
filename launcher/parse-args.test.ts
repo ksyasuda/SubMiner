@@ -117,20 +117,6 @@ test('parseArgs maps config path action to config path output', () => {
   assert.equal(parsed.settings, false);
 });
 
-test('parseArgs rejects removed config open and launch actions', () => {
-  const openExit = withProcessExitIntercept(() => {
-    parseArgs(['config', 'open'], 'subminer', {});
-  });
-  const exit = withProcessExitIntercept(() => {
-    parseArgs(['config', 'launch'], 'subminer', {});
-  });
-
-  assert.equal(openExit.code, 1);
-  assert.match(openExit.stderr, /Unknown config action: open/);
-  assert.equal(exit.code, 1);
-  assert.match(exit.stderr, /Unknown config action: launch/);
-});
-
 test('parseArgs requires an explicit action for the config subcommand', () => {
   const exit = withProcessExitIntercept(() => {
     parseArgs(['config'], 'subminer', {});

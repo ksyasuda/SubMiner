@@ -114,6 +114,8 @@ export async function connectMpv(
     }
   });
 
+  const COMMAND_TIMEOUT_MS = 15_000;
+
   return {
     command: (...args) =>
       new Promise((resolve, reject) => {
@@ -122,7 +124,12 @@ export async function connectMpv(
           return;
         }
         const requestId = nextRequestId++;
+        const timer = setTimeout(() => {
+          pending.delete(requestId);
+          reject(new Error(`mpv ${JSON.stringify(args)} timed out after ${COMMAND_TIMEOUT_MS}ms`));
+        }, COMMAND_TIMEOUT_MS);
         pending.set(requestId, (reply) => {
+          clearTimeout(timer);
           if (reply.error === 'success') resolve(reply.data);
           else reject(new Error(`mpv ${JSON.stringify(args)} failed: ${reply.error}`));
         });

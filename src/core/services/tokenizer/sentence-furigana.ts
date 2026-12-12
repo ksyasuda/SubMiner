@@ -6,6 +6,7 @@ export async function generateSentenceFurigana(
   highlightedText: string | undefined,
   deps: Parameters<typeof requestYomitanParseResults>[1],
   logger: Parameters<typeof requestYomitanParseResults>[2],
+  timeoutMs = 10_000,
 ): Promise<string | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -14,7 +15,7 @@ export async function generateSentenceFurigana(
       new Promise<never>((_, reject) => {
         timer = setTimeout(
           () => reject(new Error('Sentence furigana generation timed out')),
-          10_000,
+          timeoutMs,
         );
       }),
     ]);

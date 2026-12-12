@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test, { after } from 'node:test';
 import { connectCdpPage, listCdpTargets, type CdpPage } from './harness/cdp';
 import { FAKE_ANKI_DECK, FAKE_ANKI_MODEL } from './harness/fake-anki';
@@ -37,6 +39,9 @@ type RenderedToken = { surface: string; headword: string | null };
 async function showCue(cue: (typeof FIXTURE_CUES)[number]): Promise<RenderedToken[]> {
   const { session, overlay } = await useSession();
   await session.mpv.command('seek', cue.at, 'absolute+exact');
+  await waitUntil(async () => (await session.mpv.command('get_property', 'seeking')) === false, {
+    description: `mpv seek to ${cue.at}s to finish`,
+  });
   // One expression reads the line and its tokens together, so a re-render
   // between two round trips cannot hand back a half-updated subtitle.
   return overlay
@@ -97,6 +102,22 @@ function findMediaUpdate(session: E2eSession) {
     (request) =>
       request.action === 'updateNoteFields' && JSON.stringify(request.params).includes('[sound:'),
   );
+}
+
+async function waitForMediaUpdate(session: E2eSession) {
+  return waitUntil(() => findMediaUpdate(session), {
+    description: 'media fields to be written to the mined note',
+    timeoutMs: 30_000,
+  }).catch((error: unknown) => {
+    const appLogPath = path.join(session.root, 'app.log');
+    const logTail = fs.existsSync(appLogPath)
+      ? fs.readFileSync(appLogPath, 'utf8').split('\n').slice(-25).join('\n')
+      : '<missing>';
+    throw new Error(
+      `Anki requests: ${JSON.stringify(session.anki.requests)}\napp.log tail:\n${logTail}`,
+      { cause: error },
+    );
+  });
 }
 
 function hasToken(tokens: RenderedToken[], surface: string, headword: string): boolean {
@@ -173,10 +194,7 @@ test(
     session.anki.requests.length = 0;
 
     await session.runAppCommand('--mine-sentence');
-    const update = await waitUntil(() => findMediaUpdate(session), {
-      description: 'media fields to be written to the mined note',
-      timeoutMs: 30_000,
-    });
+    const update = await waitForMediaUpdate(session);
 
     const added = session.anki.requests.filter((request) => request.action === 'addNote');
     assert.equal(added.length, 1);
@@ -220,6 +238,10 @@ test(
       });
       // Past the cue's own end, so the line is only on screen because of the delay.
       await session.mpv.command('seek', cue.end + delay / 2, 'absolute+exact');
+      await waitUntil(
+        async () => (await session.mpv.command('get_property', 'seeking')) === false,
+        { description: 'mpv seek to delayed cue to finish' },
+      );
       await overlay.waitFor(
         `document.getElementById('subtitleRoot').textContent === ${JSON.stringify(cue.text)}`,
         { description: 'overlay to show the delayed line' },
@@ -227,10 +249,7 @@ test(
       session.anki.requests.length = 0;
 
       await session.runAppCommand('--mine-sentence');
-      await waitUntil(() => findMediaUpdate(session), {
-        description: 'media fields to be written to the mined note',
-        timeoutMs: 30_000,
-      });
+      await waitForMediaUpdate(session);
 
       // MiscInfo stamps the clip start: the cue's start on the video clock.
       const written = JSON.stringify(session.anki.requests);

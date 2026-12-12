@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createYomitanProfilePolicy } from './yomitan-profile-policy';
+import { formatSkippedYomitanWriteAction } from './yomitan-read-only-log';
 
 test('yomitan profile policy trims external profile path and marks read-only mode', () => {
   const calls: string[] = [];
@@ -33,4 +34,19 @@ test('yomitan profile policy keeps character dictionary enabled without external
   assert.equal(policy.isExternalReadOnlyMode(), false);
   assert.equal(policy.isCharacterDictionaryEnabled(), true);
   assert.equal(policy.getCharacterDictionaryDisabledReason(), null);
+});
+
+test('formatSkippedYomitanWriteAction redacts paths, titles, and blank values', () => {
+  assert.equal(
+    formatSkippedYomitanWriteAction('importYomitanDictionary', '/tmp/private/merged.zip'),
+    'importYomitanDictionary(merged.zip)',
+  );
+  assert.equal(
+    formatSkippedYomitanWriteAction('deleteYomitanDictionary', 'SubMiner Character Dictionary'),
+    'deleteYomitanDictionary(<redacted>)',
+  );
+  assert.equal(
+    formatSkippedYomitanWriteAction('upsertYomitanDictionarySettings', '   '),
+    'upsertYomitanDictionarySettings(<redacted>)',
+  );
 });

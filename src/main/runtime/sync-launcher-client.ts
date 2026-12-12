@@ -65,6 +65,7 @@ export function runSyncLauncher(options: {
   onStderr?: (text: string) => void;
   spawn?: SyncLauncherSpawn;
   timeoutMs?: number;
+  exitDrainMs?: number;
 }): SyncLauncherRunHandle {
   const spawn: SyncLauncherSpawn =
     options.spawn ??
@@ -177,7 +178,7 @@ export function runSyncLauncher(options: {
       drainTimer = setTimeout(() => {
         drainTimer = null;
         settleFromExit(code);
-      }, EXIT_DRAIN_MS);
+      }, options.exitDrainMs ?? EXIT_DRAIN_MS);
       drainTimer.unref?.();
     });
     child.on('close', settleFromExit);

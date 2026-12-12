@@ -999,7 +999,7 @@ async function waitForOverlayStartCommandSettled(
       finish();
     };
 
-    proc.once('exit', onExit);
+    proc.once('close', onExit);
     proc.once('error', onError);
     timer = setTimeout(finish, timeoutMs);
 
@@ -1768,6 +1768,7 @@ export async function waitForUnixSocketClosed(socketPath: string, pollMs = 1000)
 export async function waitForUnixSocketReady(
   socketPath: string,
   timeoutMs: number,
+  pollIntervalMs = 150,
 ): Promise<boolean> {
   const deadline = nowMs() + timeoutMs;
   while (nowMs() < deadline) {
@@ -1779,7 +1780,7 @@ export async function waitForUnixSocketReady(
     } catch {
       // ignore transient fs errors
     }
-    await sleepMs(150);
+    await sleepMs(pollIntervalMs);
   }
   return false;
 }

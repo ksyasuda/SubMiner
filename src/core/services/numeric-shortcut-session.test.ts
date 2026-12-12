@@ -86,8 +86,8 @@ test('numeric shortcut session handles escape cancellation', () => {
     unregisterShortcut: (accelerator) => {
       handlers.delete(accelerator);
     },
-    setTimer: () => setTimeout(() => {}, 10000),
-    clearTimer: (timer) => clearTimeout(timer),
+    setTimer: () => 1 as unknown as ReturnType<typeof setTimeout>,
+    clearTimer: () => {},
     showMpvOsd: (text) => {
       osd.push(text);
     },

@@ -1,17 +1,46 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
 async function loadModule() {
-  return import('./build-changelog');
+  const mod = await import('./build-changelog');
+  return {
+    ...mod,
+    rawWriteChangelogArtifacts: mod.writeChangelogArtifacts,
+    writeChangelogArtifacts: (options: Parameters<typeof mod.writeChangelogArtifacts>[0]) =>
+      mod.writeChangelogArtifacts({
+        ...options,
+        deps: {
+          resolveContributions: () => [],
+          ...options.deps,
+        },
+      }),
+    writeStableReleaseArtifacts: (options: Parameters<typeof mod.writeStableReleaseArtifacts>[0]) =>
+      mod.writeStableReleaseArtifacts({
+        ...options,
+        deps: {
+          resolveContributions: () => [],
+          ...options.deps,
+        },
+      }),
+    writePrereleaseNotesForVersion: (
+      options: Parameters<typeof mod.writePrereleaseNotesForVersion>[0],
+    ) =>
+      mod.writePrereleaseNotesForVersion({
+        ...options,
+        deps: {
+          resolveContributions: () => [],
+          ...options.deps,
+        },
+      }),
+  };
 }
 
 function createWorkspace(name: string): string {
-  const baseDir = path.join(process.cwd(), '.tmp', 'build-changelog-test');
-  fs.mkdirSync(baseDir, { recursive: true });
-  return fs.mkdtempSync(path.join(baseDir, `${name}-`));
+  return fs.mkdtempSync(path.join(os.tmpdir(), `subminer-changelog-test-${name}-`));
 }
 
 interface Project {
@@ -873,7 +902,7 @@ test('writeChangelogArtifacts appends contributor attribution and a new-contribu
 });
 
 test('writeChangelogArtifacts skips contributor attribution in GitHub Actions without a token', async () => {
-  const { writeChangelogArtifacts } = await loadModule();
+  const { rawWriteChangelogArtifacts } = await loadModule();
   const envKeys = ['GITHUB_ACTIONS', 'GH_TOKEN', 'GITHUB_TOKEN', 'PATH'] as const;
   const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
   const originalWarn = console.warn;
@@ -896,7 +925,7 @@ test('writeChangelogArtifacts skips contributor attribution in GitHub Actions wi
           warnings.push(String(message));
         };
 
-        writeChangelogArtifacts({
+        rawWriteChangelogArtifacts({
           cwd: project.projectRoot,
           version: '0.6.0',
           date: '2026-05-06',

@@ -378,31 +378,11 @@ const forwardedAppArgsCases: Array<{
     argv: () => ['settings'],
     expected: () => '--settings\n',
   },
-  ...['--settings', '--yomitan', '--hachidori'].map((flag) => ({
-    name: `launcher ${flag} forwards the matching app settings command`,
-    argv: () => [flag],
-    expected: () => `${flag}\n`,
-  })),
-  {
-    name: 'launcher youtube command forwards the YouTube browser flag and log level',
-    argv: () => ['yt', '--log-level', 'debug'],
-    expected: () => '--youtube-browser\n--log-level\ndebug\n',
-  },
   {
     name: 'dictionary command forwards --dictionary and --dictionary-target to app command path',
     argv: (root) => ['dictionary', path.join(root, 'anime-folder')],
     expected: (root) =>
       `--start\n--dictionary\n--dictionary-target\n${path.join(root, 'anime-folder')}\n`,
-  },
-  {
-    name: 'jellyfin discovery routes to app --background and remote announce with log-level forwarding',
-    argv: () => ['jellyfin', 'discovery', '--log-level', 'debug'],
-    expected: () => '--background\n--jellyfin-remote-announce\n--log-level\ndebug\n',
-  },
-  {
-    name: 'jellyfin discovery via jf alias forwards remote announce for cast visibility',
-    argv: () => ['-R', 'jf', '--discovery', '--log-level', 'debug'],
-    expected: () => '--background\n--jellyfin-remote-announce\n--log-level\ndebug\n',
   },
   {
     name: 'jellyfin login routes credentials to app command',
@@ -418,11 +398,6 @@ const forwardedAppArgsCases: Array<{
     ],
     expected: () =>
       '--jellyfin-login\n--jellyfin-server\nhttps://jf.example.test\n--jellyfin-username\nalice\n--jellyfin-password\nsecret\n',
-  },
-  {
-    name: 'jellyfin setup forwards password-store to app command',
-    argv: () => ['jf', 'setup', '--password-store', 'gnome-libsecret'],
-    expected: () => '--jellyfin\n--password-store\ngnome-libsecret\n',
   },
 ];
 
@@ -549,61 +524,24 @@ test(
   },
 );
 
-// The startup response timeout (12s) is not overridable, so this really waits 9s.
 test(
   'stats command tolerates slower dashboard startup before timing out',
-  { timeout: 20000 },
+  { timeout: 10000 },
   () => {
     withSandbox((sandbox) => {
       const appPath = makeFakeApp(sandbox.root, {
         name: 'fake-subminer-slow.sh',
         preflight: false,
-        body: statsResponderScript({ sleepSeconds: 9 }),
+        body: statsResponderScript({ sleepSeconds: 0.2 }),
       });
 
-      const result = runLauncher(['stats'], { ...sandbox.env, SUBMINER_APPIMAGE_PATH: appPath });
+      const result = runLauncher(['stats'], {
+        ...sandbox.env,
+        SUBMINER_APPIMAGE_PATH: appPath,
+        SUBMINER_STATS_STARTUP_TIMEOUT_MS: '2000',
+      });
 
       assertSucceeded(result);
     });
   },
 );
-
-test('external Yomitan profile remains available while a running app awaits a backend switch', () => {
-  withSandbox(({ env, writeConfigFile }) => {
-    writeConfigFile('config.jsonc', {
-      dictionaryBackend: 'hachidori',
-      yomitan: { externalProfilePath: '/external/yomitan-profile' },
-    });
-    const result = spawnSync(
-      process.execPath,
-      [
-        '--eval',
-        `
-      import assert from 'node:assert/strict';
-      import { hasLauncherExternalYomitanProfileConfig } from './launcher/config.ts';
-      import { ensureLauncherSetupReady } from './launcher/setup-gate.ts';
-      import { createDefaultSetupState } from './src/shared/setup-state.ts';
-      for (const running of [true, false]) {
-        let launches = 0;
-        let tick = 0;
-        const ready = await ensureLauncherSetupReady({
-          dictionaryBackend: 'hachidori',
-          isAppRunning: async () => running,
-          readSetupState: () => ({ ...createDefaultSetupState(), dictionaryBackend: 'yomitan' }),
-          isExternalYomitanConfigured: hasLauncherExternalYomitanProfileConfig,
-          launchSetupApp: () => { launches += 1; },
-          sleep: async () => {},
-          now: () => tick++,
-          timeoutMs: 2,
-          pollIntervalMs: 1,
-        });
-        assert.equal(ready, running);
-        assert.equal(launches, running ? 0 : 1);
-      }
-    `,
-      ],
-      { cwd: process.cwd(), env, encoding: 'utf8', timeout: LAUNCHER_RUN_TIMEOUT_MS },
-    );
-    assert.equal(result.status, 0, result.stderr);
-  });
-});

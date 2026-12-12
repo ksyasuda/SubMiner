@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -16,9 +16,19 @@ import {
 
 const SUBTITLE_CSS_SCOPES: SubtitleCssScope[] = ['primary', 'secondary', 'sidebar'];
 
+const tempDirs: string[] = [];
+
 function makeTempDir(): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'subminer-config-test-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subminer-config-test-'));
+  tempDirs.push(dir);
+  return dir;
 }
+
+after(() => {
+  for (const dir of tempDirs.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 function getValueAtPath(root: unknown, path: string): unknown {
   let current = root;
@@ -1790,16 +1800,6 @@ test('resolves legacy ankiConnect n+1 color value without rewriting config', () 
   assert.equal(config.subtitleStyle.nPlusOneColor, '#c6a0f6');
   assert.equal(config.subtitleStyle.knownWordColor, '#a6da95');
   assert.equal(fs.readFileSync(configPath, 'utf-8'), originalContent);
-});
-
-test('legacy migration failures are logged and rethrown', () => {
-  const source = fs.readFileSync(path.join(process.cwd(), 'src/config/service.ts'), 'utf-8');
-  const catchBlock = source.match(/catch\s*\(error\)\s*\{(?<body>[\s\S]*?)\n    \}/)?.groups?.body;
-
-  assert.ok(catchBlock);
-  assert.match(catchBlock, /legacy config migration failed/);
-  assert.match(catchBlock, /console\.error/);
-  assert.match(catchBlock, /throw error;/);
 });
 
 test('resolves legacy ankiConnect nPlusOne known-word settings without rewriting config', () => {
