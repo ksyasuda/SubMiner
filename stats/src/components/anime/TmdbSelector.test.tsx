@@ -322,22 +322,39 @@ test('TmdbSelector invalidates requests as soon as the user edits or clears the 
         input.dispatchEvent(new window.KeyboardEvent('keyup', { bubbles: true }));
       });
     };
-    await edit('Second');
-    await act(async () => {
-      requests[0]!([HANZAWA]);
-    });
-    assert.doesNotMatch(container.textContent ?? '', /Hanzawa|No results/);
-    assert.match(container.textContent ?? '', /Searching/);
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 450));
-    });
-    assert.equal(requests.length, 2);
-    await edit('');
-    assert.doesNotMatch(container.textContent ?? '', /Searching/);
-    await act(async () => {
-      requests[1]!([HANZAWA]);
-    });
-    assert.doesNotMatch(container.textContent ?? '', /Hanzawa|Searching/);
+    const pendingTimers: Array<() => void> = [];
+    const originalSetTimeout = globalThis.setTimeout;
+    const originalClearTimeout = globalThis.clearTimeout;
+    globalThis.setTimeout = ((fn: () => void) => {
+      pendingTimers.push(fn);
+      return pendingTimers.length;
+    }) as unknown as typeof globalThis.setTimeout;
+    globalThis.clearTimeout = ((id: number) => {
+      if (id > 0 && id <= pendingTimers.length) {
+        pendingTimers[id - 1] = () => {};
+      }
+    }) as unknown as typeof globalThis.clearTimeout;
+    try {
+      await edit('Second');
+      await act(async () => {
+        requests[0]!([HANZAWA]);
+      });
+      assert.doesNotMatch(container.textContent ?? '', /Hanzawa|No results/);
+      assert.match(container.textContent ?? '', /Searching/);
+      await act(async () => {
+        for (const fn of pendingTimers.splice(0)) fn();
+      });
+      assert.equal(requests.length, 2);
+      await edit('');
+      assert.doesNotMatch(container.textContent ?? '', /Searching/);
+      await act(async () => {
+        requests[1]!([HANZAWA]);
+      });
+      assert.doesNotMatch(container.textContent ?? '', /Hanzawa|Searching/);
+    } finally {
+      globalThis.setTimeout = originalSetTimeout;
+      globalThis.clearTimeout = originalClearTimeout;
+    }
   } finally {
     await act(async () => {
       root.unmount();

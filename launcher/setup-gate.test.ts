@@ -291,3 +291,25 @@ test('gate follows the running app backend until it restarts into the configured
   });
   assert.equal(ready, true);
 });
+
+test('external Yomitan profile remains available while a running app awaits a backend switch', async () => {
+  for (const running of [true, false]) {
+    let launches = 0;
+    let tick = 0;
+    const ready = await ensureLauncherSetupReady({
+      dictionaryBackend: 'hachidori',
+      isAppRunning: async () => running,
+      readSetupState: () => ({ ...createDefaultSetupState(), dictionaryBackend: 'yomitan' }),
+      isExternalYomitanConfigured: () => true,
+      launchSetupApp: () => {
+        launches += 1;
+      },
+      sleep: async () => {},
+      now: () => tick++,
+      timeoutMs: 2,
+      pollIntervalMs: 1,
+    });
+    assert.equal(ready, running);
+    assert.equal(launches, running ? 0 : 1);
+  }
+});

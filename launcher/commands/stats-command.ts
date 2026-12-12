@@ -31,6 +31,13 @@ type StatsCommandDeps = {
 
 const STATS_STARTUP_RESPONSE_TIMEOUT_MS = 12_000;
 
+function resolveStatsStartupTimeoutMs(): number {
+  const raw = process.env.SUBMINER_STATS_STARTUP_TIMEOUT_MS;
+  if (!raw) return STATS_STARTUP_RESPONSE_TIMEOUT_MS;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : STATS_STARTUP_RESPONSE_TIMEOUT_MS;
+}
+
 type StatsResponseWait = {
   controller: AbortController;
   promise: Promise<{ kind: 'response'; response: StatsCommandResponse }>;
@@ -47,7 +54,9 @@ const defaultDeps: StatsCommandDeps = {
   runAppCommandAttached: (appPath, appArgs, logLevel, label) =>
     runAppCommandAttached(appPath, appArgs, logLevel, label),
   waitForStatsResponse: async (responsePath, signal) => {
-    const deadline = nowMs() + STATS_STARTUP_RESPONSE_TIMEOUT_MS;
+    const timeoutMs = resolveStatsStartupTimeoutMs();
+    const pollMs = Math.min(100, Math.max(10, Math.floor(timeoutMs / 10)));
+    const deadline = nowMs() + timeoutMs;
     while (nowMs() < deadline) {
       if (signal?.aborted) {
         return {
@@ -62,7 +71,7 @@ const defaultDeps: StatsCommandDeps = {
       } catch {
         // retry until timeout
       }
-      await sleep(100);
+      await sleep(pollMs);
     }
     return {
       ok: false,

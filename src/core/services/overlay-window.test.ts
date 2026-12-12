@@ -221,17 +221,17 @@ test('updateOverlayWindowBounds aligns Linux overlay content bounds to mpv geome
   });
   delete process.env.HYPRLAND_INSTANCE_SIGNATURE;
 
-  const calls: Array<{ x: number; y: number; width: number; height: number }> = [];
+  const calls: Electron.Rectangle[] = [];
   try {
     updateOverlayWindowBounds({ x: 0, y: 0, width: 3440, height: 1440 }, {
       isDestroyed: () => false,
       getTitle: () => 'SubMiner Overlay',
       getBounds: () => ({ x: 0, y: 0, width: 3440, height: 1440 }),
       getContentBounds: () => ({ x: 0, y: 14, width: 3440, height: 1426 }),
-      setBounds: (bounds: { x: number; y: number; width: number; height: number }) => {
+      setBounds: (bounds: Electron.Rectangle) => {
         calls.push(bounds);
       },
-    } as never);
+    } as Electron.BrowserWindow);
   } finally {
     if (originalPlatformDescriptor) {
       Object.defineProperty(process, 'platform', originalPlatformDescriptor);

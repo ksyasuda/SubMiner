@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'bun:test';
@@ -42,23 +42,16 @@ test.each([false, true])(
     });
 
     try {
-      const bin = path.join(workspace, 'bin');
-      await mkdir(bin);
-      await writeFile(
-        path.join(bin, 'gh'),
-        '#!/bin/sh\necho "no assets to download" >&2\nexit 1\n',
-        { mode: 0o755 },
-      );
       const output = path.join(workspace, 'output');
       const proc = Bun.spawn(['bash', '-c', script], {
         cwd: workspace,
         env: {
           ...process.env,
-          PATH: `${bin}${path.delimiter}${process.env.PATH}`,
           RELEASE_VERSION: 'v0.20.0',
           GITHUB_SERVER_URL: server.url.origin,
           GITHUB_REPOSITORY: 'ksyasuda/SubMiner',
           GITHUB_OUTPUT: output,
+          AUR_RETRY_DELAY: '0',
         },
         stdout: 'pipe',
         stderr: 'pipe',

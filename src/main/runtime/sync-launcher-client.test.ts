@@ -103,6 +103,7 @@ test('runSyncLauncher settles after exit when close never arrives', async () => 
     args: ['sync', 'media-box', '--json'],
     onEvent: () => {},
     spawn,
+    exitDrainMs: 10,
   });
   const child = children[0]!;
   child.stderr.emit('data', Buffer.from('[ERROR] remote refused\n'));

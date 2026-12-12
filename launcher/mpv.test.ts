@@ -566,24 +566,25 @@ test('launchAppCommandDetached handles child process spawn errors', async () => 
 
 test('launchAppBackgroundDetached starts background child directly', async () => {
   await withTempCase(async ({ dir }) => {
-    const argsPath = path.join(dir, 'args.txt');
-    const envPath = path.join(dir, 'env.txt');
+    const outPath = path.join(dir, 'out.txt');
+    const tmpPath = `${outPath}.tmp`;
     const appPath = writeFakeApp(dir, [
-      `printf '%s\\n' "$@" > ${JSON.stringify(argsPath)}`,
-      `printf '%s\\n' "$SUBMINER_BACKGROUND_CHILD" > ${JSON.stringify(envPath)}`,
+      `{ printf '%s\\n' "$SUBMINER_BACKGROUND_CHILD"; printf '%s\\n' "$@"; } > ${JSON.stringify(tmpPath)}`,
+      `mv ${JSON.stringify(tmpPath)} ${JSON.stringify(outPath)}`,
     ]);
 
     launchAppBackgroundDetached(appPath, 'info');
 
-    // The shell creates each file before writing to it, so wait for content, not existence.
-    const hasContent = (file: string) => fs.existsSync(file) && fs.statSync(file).size > 0;
-    const deadline = Date.now() + 1000;
-    while ((!hasContent(argsPath) || !hasContent(envPath)) && Date.now() < deadline) {
+    // Wait for the atomic rename so we never read a partially written output file.
+    const deadline = Date.now() + 5000;
+    while (!fs.existsSync(outPath) && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
+    assert.equal(fs.existsSync(outPath), true, 'detached background child did not finish in time');
 
-    assert.equal(fs.readFileSync(argsPath, 'utf8').trim(), '--start\n--background');
-    assert.equal(fs.readFileSync(envPath, 'utf8').trim(), '1');
+    const [bgChild, ...args] = fs.readFileSync(outPath, 'utf8').trim().split('\n');
+    assert.equal(bgChild, '1');
+    assert.deepEqual(args, ['--start', '--background']);
   });
 });
 
@@ -619,21 +620,23 @@ test('stopOverlay logs a warning when stop command cannot be spawned', () => {
 
 test('waitForUnixSocketReady returns false when socket never appears', async () => {
   await withTempCase(async ({ socketPath }) => {
-    assert.equal(await waitForUnixSocketReady(socketPath, 120), false);
+    assert.equal(await waitForUnixSocketReady(socketPath, 30, 5), false);
   });
 });
 
 test('waitForUnixSocketReady returns false when path exists but is not socket', async () => {
   await withTempCase(async ({ socketPath }) => {
     fs.writeFileSync(socketPath, 'not-a-socket');
-    assert.equal(await waitForUnixSocketReady(socketPath, 200), false);
+    assert.equal(await waitForUnixSocketReady(socketPath, 30, 5), false);
   });
 });
 
 test('waitForUnixSocketReady returns true when socket becomes connectable before timeout', async () => {
   await withTempCase(async ({ socketPath }) => {
     fs.writeFileSync(socketPath, '');
-    const ready = await withConnectableSockets(25, () => waitForUnixSocketReady(socketPath, 400));
+    const ready = await withConnectableSockets(10, () =>
+      waitForUnixSocketReady(socketPath, 200, 5),
+    );
     assert.equal(ready, true);
   });
 });
@@ -785,8 +788,9 @@ test(
       try {
         await listen(control.server, controlSocketPath);
 
+        fs.writeFileSync(socketPath, '');
         await withEnv({ SUBMINER_APP_CONTROL_SOCKET: controlSocketPath }, () =>
-          startOverlay(app.appPath, makeArgs(), socketPath),
+          withConnectableSockets(0, () => startOverlay(app.appPath, makeArgs(), socketPath)),
         );
 
         const invocations = app.readInvocations();

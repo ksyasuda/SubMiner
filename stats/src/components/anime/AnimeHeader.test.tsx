@@ -125,3 +125,11 @@ test('YouTube channel headers show videos and omit all AniList controls', () => 
   assert.match(markup, /video/);
   assert.doesNotMatch(markup, /AniList|anilist\.co|episode/);
 });
+
+test('AnimeHeader uses the linked AniList id to avoid stale cached cover art', () => {
+  const markup = renderToStaticMarkup(
+    <AnimeHeader detail={{ ...DETAIL, animeId: 42, anilistId: 21699 }} anilistEntries={[]} />,
+  );
+
+  assert.match(markup, /\/api\/stats\/anime\/42\/cover\?coverRetry=21699/);
+});

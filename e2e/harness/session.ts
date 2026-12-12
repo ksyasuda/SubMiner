@@ -89,8 +89,10 @@ function buildConfig(mpvSocketPath: string, ankiUrl: string): JsonObject {
       url: ankiUrl,
       deck: FAKE_ANKI_DECK,
       proxy: { enabled: false },
+      behavior: { autoUpdateNewCards: false },
       isLapis: { enabled: true, sentenceCardModel: FAKE_ANKI_MODEL },
     },
+    immersionTracking: { enabled: false },
     stats: { autoStartServer: false },
     updates: { enabled: false },
     discordPresence: { enabled: false },
@@ -204,10 +206,16 @@ export async function startE2eSession(options: E2eSessionOptions = {}): Promise<
   // Teardown steps, run in reverse. Also used to unwind a failed startup.
   const teardown: Array<() => Promise<void> | void> = [];
   const dispose = async (): Promise<void> => {
-    for (const step of teardown.reverse()) await step();
+    for (const step of teardown.reverse()) {
+      try {
+        await step();
+      } catch {
+        // Continue unwinding remaining processes/resources so nothing leaks.
+      }
+    }
     teardown.length = 0;
     if (process.env.SUBMINER_E2E_KEEP !== '1') {
-      fs.rmSync(root, { recursive: true, force: true });
+      fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   };
 

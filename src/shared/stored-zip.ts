@@ -389,6 +389,7 @@ const ASYNC_ZIP_YIELD_BYTE_BUDGET = 8 * 1024 * 1024;
 export async function writeStoredZipAsync(
   outputPath: string,
   files: Iterable<StoredZipFile>,
+  yieldBudgetBytes = ASYNC_ZIP_YIELD_BYTE_BUDGET,
 ): Promise<{ entryCount: number }> {
   const state: ZipWriteState = { entries: [], offset: 0 };
   const fd = fs.openSync(outputPath, 'w');
@@ -397,7 +398,7 @@ export async function writeStoredZipAsync(
     let bytesSinceYield = 0;
     for (const file of files) {
       bytesSinceYield += appendStoredZipFile(fd, state, file);
-      if (bytesSinceYield >= ASYNC_ZIP_YIELD_BYTE_BUDGET) {
+      if (bytesSinceYield >= yieldBudgetBytes) {
         bytesSinceYield = 0;
         await new Promise<void>((resolve) => setImmediate(resolve));
       }

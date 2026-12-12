@@ -375,7 +375,10 @@ for (const c of statsForwardingCases) {
 
 test('stats command waits for attached app exit after startup response', async () => {
   const harness = createStatsTestHarness({ stats: true });
-  const started = new Promise<number>((resolve) => setTimeout(() => resolve(0), 20));
+  let resolveExit!: (code: number) => void;
+  const started = new Promise<number>((resolve) => {
+    resolveExit = resolve;
+  });
 
   const statsCommand = runStatsCommand(harness.context, {
     ...harness.commandDeps,
@@ -384,13 +387,16 @@ test('stats command waits for attached app exit after startup response', async (
       return started;
     },
   });
-  const result = await Promise.race([
-    statsCommand.then(() => 'resolved'),
-    new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 5)),
-  ]);
+  let settled = false;
+  void statsCommand.then(() => {
+    settled = true;
+  });
+  for (let i = 0; i < 5; i += 1) {
+    await Promise.resolve();
+  }
+  assert.equal(settled, false);
 
-  assert.equal(result, 'timeout');
-
+  resolveExit(0);
   const final = await statsCommand;
   assert.equal(final, true);
   assert.deepEqual(harness.forwarded, [
@@ -401,17 +407,21 @@ test('stats command waits for attached app exit after startup response', async (
 
 test('stats command throws when attached app exits non-zero after startup response', async () => {
   const harness = createStatsTestHarness({ stats: true });
+  let resolveExit!: (code: number) => void;
+  const exitPromise = new Promise<number>((resolve) => {
+    resolveExit = resolve;
+  });
 
-  await assert.rejects(async () => {
-    await runStatsCommand(harness.context, {
-      ...harness.commandDeps,
-      runAppCommandAttached: async (...args) => {
-        await harness.runAppCommandAttachedStub(...args);
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        return 3;
-      },
-    });
-  }, /Stats app exited with status 3\./);
+  const pending = runStatsCommand(harness.context, {
+    ...harness.commandDeps,
+    runAppCommandAttached: async (...args) => {
+      await harness.runAppCommandAttachedStub(...args);
+      return exitPromise;
+    },
+  });
+  await Promise.resolve();
+  resolveExit(3);
+  await assert.rejects(pending, /Stats app exited with status 3\./);
 
   assert.equal(harness.removedPaths.length, 1);
 });
@@ -471,10 +481,12 @@ test('stats cleanup command fails if attached app exits before startup response'
         await harness.runAppCommandAttachedStub(...args);
         return 2;
       },
-      waitForStatsResponse: async () => {
-        await new Promise((resolve) => setTimeout(resolve, 25));
-        return { ok: true, url: 'http://127.0.0.1:5175' };
-      },
+      waitForStatsResponse: async (_responsePath, signal) =>
+        new Promise((resolve) => {
+          signal?.addEventListener('abort', () => resolve({ ok: false, error: 'aborted' }), {
+            once: true,
+          });
+        }),
     });
   }, /Stats app exited before startup response \(status 2\)\./);
 

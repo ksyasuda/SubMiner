@@ -157,12 +157,12 @@ for (const direction of ['download', 'upload'] as const) {
         const destination = direction === 'download' ? localPath : remotePath;
         const basis = path.join(path.dirname(destination), '..', 'snapshot.sqlite');
         // Incompressible data ensures savings come from matching blocks.
-        const original = randomBytes(4 * 1024 * 1024);
+        const original = randomBytes(256 * 1024);
         fs.writeFileSync(basis, original);
         fs.mkdirSync(path.dirname(destination), { recursive: true });
         fs.writeFileSync(destination, original);
         const updated = Buffer.from(original);
-        updated.fill(42, 65536, 69632);
+        updated.fill(42, 32768, 36864);
         fs.writeFileSync(source, updated);
         let stats = '';
         const transfer = createSnapshotTransfer(
@@ -222,7 +222,7 @@ for (const direction of ['download', 'upload'] as const) {
         assert.ok(Number(cachedMatches.replaceAll(',', '')) > updated.length * 0.95, stats);
 
         // A retry must replace stale content even if size and mtime agree.
-        updated.fill(43, 131072, 135168);
+        updated.fill(43, 65536, 69632);
         fs.writeFileSync(source, updated);
         const timestamp = new Date(1_700_000_000_000);
         fs.utimesSync(source, timestamp, timestamp);

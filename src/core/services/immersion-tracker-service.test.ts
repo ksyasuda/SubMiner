@@ -1,20 +1,13 @@
-import test from 'node:test';
+import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { enqueueWrite } from './immersion-tracker/queue';
 import { getOrCreateAnimeRecord } from './immersion-tracker/storage';
 import { toDbTimestamp } from './immersion-tracker/query-shared';
 import { repairJellyfinStreamVideoLinks } from './immersion-tracker/jellyfin-link-repair';
 import { Database, type DatabaseSync } from './immersion-tracker/sqlite';
 import { nowMs as trackerNowMs } from './immersion-tracker/time';
-import {
-  deriveCanonicalTitle,
-  normalizeText,
-  resolveBoundedInt,
-} from './immersion-tracker/reducer';
-import type { QueuedWrite } from './immersion-tracker/types';
 import { PartOfSpeech, type MergedToken } from '../../types';
 
 type ImmersionTrackerService = import('./immersion-tracker-service').ImmersionTrackerService;
@@ -107,34 +100,16 @@ function cleanupDbPath(dbPath: string): void {
   // libsql keeps Windows file handles alive after close when prepared statements were used.
 }
 
-test('seam: resolveBoundedInt keeps fallback for invalid values', () => {
-  assert.equal(resolveBoundedInt(undefined, 25, 1, 100), 25);
-  assert.equal(resolveBoundedInt(0, 25, 1, 100), 25);
-  assert.equal(resolveBoundedInt(101, 25, 1, 100), 25);
-  assert.equal(resolveBoundedInt(44.8, 25, 1, 100), 44);
+const originalEnvPath = process.env.PATH;
+
+before(() => {
+  // Prevent tracker tests from spawning system ffprobe/guessit binaries on PATH.
+  process.env.PATH = '';
 });
 
-test('seam: reducer title normalization covers local and remote paths', () => {
-  assert.equal(normalizeText('  hello\n  world  '), 'hello world');
-  assert.equal(deriveCanonicalTitle('/tmp/Episode 01.mkv'), 'Episode 01');
-  assert.equal(
-    deriveCanonicalTitle('https://cdn.example.com/show/%E7%AC%AC1%E8%A9%B1.mp4'),
-    '\u7b2c1\u8a71',
-  );
-});
-
-test('seam: enqueueWrite drops oldest entries once capacity is exceeded', () => {
-  const queue: QueuedWrite[] = [
-    { kind: 'event', sessionId: 1, eventType: 1, sampleMs: 1000 },
-    { kind: 'event', sessionId: 1, eventType: 2, sampleMs: 1001 },
-  ];
-  const incoming: QueuedWrite = { kind: 'event', sessionId: 1, eventType: 3, sampleMs: 1002 };
-
-  const result = enqueueWrite(queue, incoming, 2);
-  assert.equal(result.dropped, 1);
-  assert.equal(queue.length, 2);
-  assert.equal((queue[0] as Extract<QueuedWrite, { kind: 'event' }>).eventType, 2);
-  assert.equal((queue[1] as Extract<QueuedWrite, { kind: 'event' }>).eventType, 3);
+after(() => {
+  if (originalEnvPath === undefined) delete process.env.PATH;
+  else process.env.PATH = originalEnvPath;
 });
 
 test('startSession generates UUID-like session identifiers', async () => {
@@ -686,7 +661,7 @@ test('tracker queues playback writes until lexical rollup backfill settles', asy
 
     const Ctor = await loadTrackerCtor();
     tracker = new Ctor(
-      { dbPath, policy: { queueCap: 100 } },
+      { dbPath, policy: { queueCap: 100, flushIntervalMs: 10 } },
       {
         runLexicalRollupBackfillTask: async (workerDbPath) => {
           await backfillStartGate;

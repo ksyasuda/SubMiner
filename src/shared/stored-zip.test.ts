@@ -41,8 +41,8 @@ function readEntries(zipPath: string): Map<string, Buffer> {
 test('writeStoredZipAsync writes a correct archive when one entry exceeds the yield budget', async () => {
   const dir = makeTempDir();
   try {
-    // Comfortably past the writer's 8MB yield budget.
-    const oversized = Buffer.alloc(10 * 1024 * 1024);
+    // Comfortably past the injected 32KB yield budget without allocating megabytes.
+    const oversized = Buffer.alloc(64 * 1024);
     for (let i = 0; i < oversized.length; i += 1) {
       oversized[i] = i % 251;
     }
@@ -54,7 +54,7 @@ test('writeStoredZipAsync writes a correct archive when one entry exceeds the yi
 
     const asyncPath = path.join(dir, 'async.zip');
     const syncPath = path.join(dir, 'sync.zip');
-    const asyncResult = await writeStoredZipAsync(asyncPath, files);
+    const asyncResult = await writeStoredZipAsync(asyncPath, files, 32 * 1024);
     const syncResult = writeStoredZip(syncPath, files);
 
     assert.equal(asyncResult.entryCount, 3);

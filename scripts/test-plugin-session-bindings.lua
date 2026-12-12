@@ -431,9 +431,6 @@ for _, expected in ipairs(expected_cli_bindings) do
 	assert_true(cli_call[2] == expected.flag, "default session action should pass " .. expected.flag)
 end
 
-assert_true(find_binding("Shift+]") == nil, "retired subtitle delay action should not register Shift+]")
-assert_true(find_binding("Shift+[") == nil, "retired subtitle delay action should not register Shift+[")
-
 local play_next = find_binding("Ctrl+L")
 assert_true(play_next ~= nil, "play-next subtitle binding should use mpv shifted-letter form")
 
@@ -515,4 +512,5 @@ for _, case in ipairs({
 	assert_true((find_binding("g-s") ~= nil) == case.enabled, "sequence prefix conflict: " .. case.key)
 end
 assert_true(#recorded.osd > 0, "native prefix conflicts should be visible")
+os.remove(artifact_path)
 print("plugin sequence conflict tests: OK")

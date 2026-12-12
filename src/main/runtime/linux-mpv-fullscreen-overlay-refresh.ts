@@ -17,15 +17,20 @@ export type LinuxMpvFullscreenOverlayRefreshDeps = {
   syncVisibleOverlayMpvFullscreenMode?: (fullscreen: boolean) => void;
   getOverlayInteractionActive?: () => boolean;
   ensureOverlayWindowLevel: (window: LinuxMpvFullscreenOverlayWindow) => void;
+  setTimeout?: (callback: () => void, delayMs: number) => ReturnType<typeof setTimeout>;
+  clearTimeout?: (timeout: ReturnType<typeof setTimeout>) => void;
 };
 export type CancelLinuxMpvFullscreenOverlayRefreshBurst = () => void;
 
 const LINUX_MPV_FULLSCREEN_OVERLAY_REFRESH_DELAYS_MS = [0, 50, 150, 300, 600] as const;
-let linuxMpvFullscreenOverlayRefreshTimeouts: Array<ReturnType<typeof setTimeout>> = [];
+let linuxMpvFullscreenOverlayRefreshTimeouts: Array<{
+  timeout: ReturnType<typeof setTimeout>;
+  clear: (timeout: ReturnType<typeof setTimeout>) => void;
+}> = [];
 
 function clearLinuxMpvFullscreenOverlayRefreshTimeouts(): void {
-  for (const timeout of linuxMpvFullscreenOverlayRefreshTimeouts) {
-    clearTimeout(timeout);
+  for (const entry of linuxMpvFullscreenOverlayRefreshTimeouts) {
+    entry.clear(entry.timeout);
   }
   linuxMpvFullscreenOverlayRefreshTimeouts = [];
 }
@@ -75,15 +80,25 @@ export function scheduleLinuxVisibleOverlayFullscreenRefreshBurst(
   }
 
   clearLinuxMpvFullscreenOverlayRefreshTimeouts();
+  const schedule = deps.setTimeout ?? setTimeout;
+  const clear = deps.clearTimeout ?? clearTimeout;
   for (const delayMs of LINUX_MPV_FULLSCREEN_OVERLAY_REFRESH_DELAYS_MS) {
-    const refreshTimeout = setTimeout(() => {
+    const entry: {
+      timeout: ReturnType<typeof setTimeout>;
+      clear: (timeout: ReturnType<typeof setTimeout>) => void;
+    } = {
+      timeout: undefined as unknown as ReturnType<typeof setTimeout>,
+      clear,
+    };
+    const refreshTimeout = schedule(() => {
       linuxMpvFullscreenOverlayRefreshTimeouts = linuxMpvFullscreenOverlayRefreshTimeouts.filter(
-        (timeout) => timeout !== refreshTimeout,
+        (item) => item !== entry,
       );
       refreshLinuxVisibleOverlayAfterMpvFullscreenChange(isFullscreen, deps);
     }, delayMs);
-    refreshTimeout.unref?.();
-    linuxMpvFullscreenOverlayRefreshTimeouts.push(refreshTimeout);
+    refreshTimeout?.unref?.();
+    entry.timeout = refreshTimeout;
+    linuxMpvFullscreenOverlayRefreshTimeouts.push(entry);
   }
   return clearLinuxMpvFullscreenOverlayRefreshTimeouts;
 }

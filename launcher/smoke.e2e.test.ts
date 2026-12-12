@@ -127,7 +127,8 @@ const closeAndExit = () => {
   server.close(() => process.exit(0));
 };
 
-setTimeout(closeAndExit, 3000);
+const lifetimeMs = Number(process.env.SUBMINER_TEST_FAKE_MPV_LIFETIME_MS || 800);
+setTimeout(closeAndExit, lifetimeMs);
 process.on('SIGTERM', closeAndExit);
 `,
   );
@@ -289,8 +290,11 @@ async function waitForJsonLines(
     if (readJsonLines(filePath).length >= minCount) {
       return;
     }
-    await new Promise<void>((resolve) => setTimeout(resolve, 50));
+    await new Promise<void>((resolve) => setTimeout(resolve, 25));
   }
+  throw new Error(
+    `Timed out waiting for ${minCount} JSON line(s) in ${filePath} after ${timeoutMs}ms`,
+  );
 }
 
 async function waitForFile(filePath: string, timeoutMs = 1500): Promise<void> {
@@ -368,7 +372,9 @@ const server = net.createServer((socket) => {
 });
 
 server.listen(socketPath, () => {
-  fs.writeFileSync(readyPath, 'ready');
+  const tmpPath = readyPath + '.tmp';
+  fs.writeFileSync(tmpPath, 'ready');
+  fs.renameSync(tmpPath, readyPath);
 });
 
 const shutdown = () => {
@@ -432,17 +438,20 @@ const skipWithoutUnixSockets = unixSocketsDenied() ? 'sandbox denies unix socket
 
 test(
   'launcher mpv status returns ready when socket is connectable',
-  { skip: skipWithoutUnixSockets },
+  { timeout: LONG_SMOKE_TEST_TIMEOUT_MS, skip: skipWithoutUnixSockets },
   async () => {
     await withSmokeCase('mpv-status', async (smokeCase) => {
       const env = makeTestEnv(smokeCase);
       const fakeMpv = spawn(smokeCase.fakeMpvPath, [`--input-ipc-server=${smokeCase.socketPath}`], {
-        env,
+        env: { ...env, SUBMINER_TEST_FAKE_MPV_LIFETIME_MS: String(LONG_SMOKE_TEST_TIMEOUT_MS) },
         stdio: 'ignore',
       });
 
       try {
-        await waitForSocketReady(smokeCase.socketPath);
+        assert.ok(
+          await waitForSocketReady(smokeCase.socketPath),
+          'fake mpv socket did not become ready',
+        );
         const result = runLauncher(
           smokeCase,
           ['mpv', 'status', '--log-level', 'debug'],
@@ -453,6 +462,7 @@ test(
         assert.match(result.stdout, /socket ready/i);
       } finally {
         if (fakeMpv.exitCode === null) {
+          fakeMpv.kill('SIGTERM');
           await new Promise<void>((resolve) => {
             fakeMpv.once('close', () => resolve());
           });

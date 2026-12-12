@@ -7,7 +7,7 @@ import {
   resolveAniSkipMetadataForFile,
 } from './aniskip-metadata';
 
-const LOOKUP = { episodeLength: 1440 };
+const LOOKUP = { episodeLength: 1440, minRequestGapMs: 0 };
 
 function makeMockResponse(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), {
@@ -24,19 +24,8 @@ function normalizeFetchInput(input: string | URL | Request): string {
   return input.url;
 }
 
-async function withMockFetch(
-  handler: (input: string | URL | Request) => Promise<Response>,
-  fn: () => Promise<void>,
-): Promise<void> {
-  const original = globalThis.fetch;
-  (globalThis as { fetch: typeof fetch }).fetch = (async (input: string | URL | Request) => {
-    return handler(input);
-  }) as typeof fetch;
-  try {
-    await fn();
-  } finally {
-    (globalThis as { fetch: typeof fetch }).fetch = original;
-  }
+function makeFetch(handler: (input: string | URL | Request) => Promise<Response>): typeof fetch {
+  return (async (input: string | URL | Request) => handler(input)) as typeof fetch;
 }
 
 test('parseAniSkipGuessitJson extracts title season and episode', () => {
@@ -163,44 +152,42 @@ test('parseAniSkipPayload ignores invalid intervals and not-found responses', ()
 
 test('resolveAniSkipMetadataForFile queries AniSkip v2 with the episode length', async () => {
   const requested: string[] = [];
-  await withMockFetch(
-    async (input) => {
-      const url = normalizeFetchInput(input);
-      requested.push(url);
-      if (url.includes('myanimelist.net/search/prefix.json')) {
-        return makeMockResponse({
-          categories: [
-            {
-              items: [
-                { id: '9876', name: 'Wrong Match' },
-                { id: '1234', name: 'My Show' },
-              ],
-            },
-          ],
-        });
-      }
-      if (url.includes('api.aniskip.com/v2/skip-times/1234/7')) {
-        return makeMockResponse({
-          found: true,
-          results: [
-            { skipType: 'op', interval: { startTime: 12.5, endTime: 54.2 } },
-            { skipType: 'ed', interval: { startTime: 1300, endTime: 1390 } },
-          ],
-        });
-      }
-      throw new Error(`unexpected url: ${url}`);
-    },
-    async () => {
-      const resolved = await resolveAniSkipMetadataForFile('/media/Anime.My.Show.S01E07.mkv', {
-        episodeLength: 1423.4567,
+  const fetchFn = makeFetch(async (input) => {
+    const url = normalizeFetchInput(input);
+    requested.push(url);
+    if (url.includes('myanimelist.net/search/prefix.json')) {
+      return makeMockResponse({
+        categories: [
+          {
+            items: [
+              { id: '9876', name: 'Wrong Match' },
+              { id: '1234', name: 'My Show' },
+            ],
+          },
+        ],
       });
-      assert.equal(resolved.malId, 1234);
-      assert.deepEqual(resolved.intro, { start: 12.5, end: 54.2 });
-      assert.deepEqual(resolved.outro, { start: 1300, end: 1390 });
-      assert.equal(resolved.lookupStatus, 'ready');
-      assert.equal(resolved.title, 'Anime My Show');
-    },
-  );
+    }
+    if (url.includes('api.aniskip.com/v2/skip-times/1234/7')) {
+      return makeMockResponse({
+        found: true,
+        results: [
+          { skipType: 'op', interval: { startTime: 12.5, endTime: 54.2 } },
+          { skipType: 'ed', interval: { startTime: 1300, endTime: 1390 } },
+        ],
+      });
+    }
+    throw new Error(`unexpected url: ${url}`);
+  });
+  const resolved = await resolveAniSkipMetadataForFile('/media/Anime.My.Show.S01E07.mkv', {
+    episodeLength: 1423.4567,
+    fetchFn,
+    minRequestGapMs: 0,
+  });
+  assert.equal(resolved.malId, 1234);
+  assert.deepEqual(resolved.intro, { start: 12.5, end: 54.2 });
+  assert.deepEqual(resolved.outro, { start: 1300, end: 1390 });
+  assert.equal(resolved.lookupStatus, 'ready');
+  assert.equal(resolved.title, 'Anime My Show');
   assert.equal(
     requested[1],
     'https://api.aniskip.com/v2/skip-times/1234/7?types=op&types=ed&episodeLength=1423.457',
@@ -208,21 +195,19 @@ test('resolveAniSkipMetadataForFile queries AniSkip v2 with the episode length',
 });
 
 test('resolveAniSkipMetadataForFile treats an AniSkip 404 as a definite miss', async () => {
-  await withMockFetch(
-    async (input) => {
+  const resolved = await resolveAniSkipMetadataForFile('/media/My.Show.S01E02.mkv', {
+    ...LOOKUP,
+    fetchFn: makeFetch(async (input) => {
       const url = normalizeFetchInput(input);
       if (url.includes('myanimelist.net')) return makeMockResponse(MAL_MY_SHOW);
       return makeMockResponse(
         { found: false, results: [], message: 'No skip times found', statusCode: 404 },
         404,
       );
-    },
-    async () => {
-      const resolved = await resolveAniSkipMetadataForFile('/media/My.Show.S01E02.mkv', LOOKUP);
-      assert.equal(resolved.malId, 1234);
-      assert.equal(resolved.lookupStatus, 'missing_payload');
-    },
-  );
+    }),
+  });
+  assert.equal(resolved.malId, 1234);
+  assert.equal(resolved.lookupStatus, 'missing_payload');
 });
 
 test('resolveAniSkipMetadataForFile reports transient failures as lookup_failed', async () => {
@@ -237,35 +222,29 @@ test('resolveAniSkipMetadataForFile reports transient failures as lookup_failed'
     ],
   ];
   for (const [label, failAniSkip] of failures) {
-    await withMockFetch(
-      async (input) => {
+    const resolved = await resolveAniSkipMetadataForFile('/media/My.Show.S01E03.mkv', {
+      ...LOOKUP,
+      fetchFn: makeFetch(async (input) => {
         const url = normalizeFetchInput(input);
         if (url.includes('myanimelist.net')) return makeMockResponse(MAL_MY_SHOW);
         return failAniSkip();
-      },
-      async () => {
-        const resolved = await resolveAniSkipMetadataForFile('/media/My.Show.S01E03.mkv', LOOKUP);
-        assert.equal(resolved.lookupStatus, 'lookup_failed', label);
-      },
-    );
+      }),
+    });
+    assert.equal(resolved.lookupStatus, 'lookup_failed', label);
   }
 
-  await withMockFetch(
-    async () => makeMockResponse({}, 429),
-    async () => {
-      const resolved = await resolveAniSkipMetadataForFile('/media/My.Show.S01E03.mkv', LOOKUP);
-      assert.equal(resolved.lookupStatus, 'lookup_failed', 'MAL rate limit');
-    },
-  );
+  const resolved = await resolveAniSkipMetadataForFile('/media/My.Show.S01E03.mkv', {
+    ...LOOKUP,
+    fetchFn: makeFetch(async () => makeMockResponse({}, 429)),
+  });
+  assert.equal(resolved.lookupStatus, 'lookup_failed', 'MAL rate limit');
 });
 
 test('resolveAniSkipMetadataForFile emits missing_mal_id when MAL search misses', async () => {
-  await withMockFetch(
-    async () => makeMockResponse({ categories: [] }),
-    async () => {
-      const resolved = await resolveAniSkipMetadataForFile('/media/NopeShow.S01E03.mkv', LOOKUP);
-      assert.equal(resolved.malId, null);
-      assert.equal(resolved.lookupStatus, 'missing_mal_id');
-    },
-  );
+  const resolved = await resolveAniSkipMetadataForFile('/media/NopeShow.S01E03.mkv', {
+    ...LOOKUP,
+    fetchFn: makeFetch(async () => makeMockResponse({ categories: [] })),
+  });
+  assert.equal(resolved.malId, null);
+  assert.equal(resolved.lookupStatus, 'missing_mal_id');
 });

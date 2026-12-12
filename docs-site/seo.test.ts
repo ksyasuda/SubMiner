@@ -34,29 +34,39 @@ test('docs pages emit stable self-referential canonical URLs', async () => {
   expect(JSON.stringify(rootHead).toLowerCase()).not.toContain('noindex');
 });
 
+function restoreEnv(key: string, value: string | undefined): void {
+  if (value === undefined) {
+    delete process.env[key];
+  } else {
+    process.env[key] = value;
+  }
+}
+
 test('main docs canonical uses /main/ and emits noindex', async () => {
   const previousChannel = process.env.SUBMINER_DOCS_CHANNEL;
   const previousBase = process.env.SUBMINER_DOCS_BASE;
   process.env.SUBMINER_DOCS_CHANNEL = 'main';
   process.env.SUBMINER_DOCS_BASE = '/main/';
-  const { default: mainDocsConfig } = await import('./.vitepress/config?main-docs');
+  try {
+    const { default: mainDocsConfig } = await import('./.vitepress/config?main-docs');
 
-  const head = await mainDocsConfig.transformHead?.(makeTransformContext('usage.md'));
-  const rootHead = await mainDocsConfig.transformHead?.(makeTransformContext('index.md'));
+    const head = await mainDocsConfig.transformHead?.(makeTransformContext('usage.md'));
+    const rootHead = await mainDocsConfig.transformHead?.(makeTransformContext('index.md'));
 
-  expect(head).toContainEqual([
-    'link',
-    { rel: 'canonical', href: 'https://docs.subminer.moe/main/usage' },
-  ]);
-  expect(rootHead).toContainEqual([
-    'link',
-    { rel: 'canonical', href: 'https://docs.subminer.moe/main/' },
-  ]);
-  expect(head).toContainEqual(['meta', { name: 'robots', content: 'noindex,follow' }]);
-  expect(mainDocsConfig.sitemap).toBeUndefined();
-
-  process.env.SUBMINER_DOCS_CHANNEL = previousChannel;
-  process.env.SUBMINER_DOCS_BASE = previousBase;
+    expect(head).toContainEqual([
+      'link',
+      { rel: 'canonical', href: 'https://docs.subminer.moe/main/usage' },
+    ]);
+    expect(rootHead).toContainEqual([
+      'link',
+      { rel: 'canonical', href: 'https://docs.subminer.moe/main/' },
+    ]);
+    expect(head).toContainEqual(['meta', { name: 'robots', content: 'noindex,follow' }]);
+    expect(mainDocsConfig.sitemap).toBeUndefined();
+  } finally {
+    restoreEnv('SUBMINER_DOCS_CHANNEL', previousChannel);
+    restoreEnv('SUBMINER_DOCS_BASE', previousBase);
+  }
 });
 
 test.each([
@@ -81,9 +91,9 @@ test.each([
       // A sitemap here would advertise the archive tree we just excluded.
       expect(archiveConfig.sitemap).toBeUndefined();
     } finally {
-      process.env.SUBMINER_DOCS_CHANNEL = previousChannel;
-      process.env.SUBMINER_DOCS_BASE = previousBase;
-      process.env.SUBMINER_DOCS_VERSION = previousVersion;
+      restoreEnv('SUBMINER_DOCS_CHANNEL', previousChannel);
+      restoreEnv('SUBMINER_DOCS_BASE', previousBase);
+      restoreEnv('SUBMINER_DOCS_VERSION', previousVersion);
     }
   },
 );
@@ -133,9 +143,9 @@ test('archive nav keeps page links in-version and version links release-independ
     });
   } finally {
     process.chdir(previousCwd);
-    process.env.SUBMINER_DOCS_CHANNEL = previousChannel;
-    process.env.SUBMINER_DOCS_BASE = previousBase;
-    process.env.SUBMINER_DOCS_VERSION = previousVersion;
+    restoreEnv('SUBMINER_DOCS_CHANNEL', previousChannel);
+    restoreEnv('SUBMINER_DOCS_BASE', previousBase);
+    restoreEnv('SUBMINER_DOCS_VERSION', previousVersion);
   }
 });
 
@@ -162,6 +172,6 @@ test('docs sitemap dates every URL from the tracked checkout', async () => {
       expect(item.lastmod).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     }
   } finally {
-    process.env.SUBMINER_DOCS_REPO_DIR = previousRepoDir;
+    restoreEnv('SUBMINER_DOCS_REPO_DIR', previousRepoDir);
   }
 });

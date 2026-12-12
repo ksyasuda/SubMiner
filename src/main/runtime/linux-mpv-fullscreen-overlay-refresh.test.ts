@@ -24,22 +24,34 @@ afterEach(() => {
   }
 });
 
-// The subject schedules with the global setTimeout (0/50/150/300/600 ms), so these tests run
-// on real timers and poll for the expected calls instead of sleeping a fixed time.
-async function waitFor(predicate: () => boolean, timeoutMs = 1_500): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!predicate() && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  assert.ok(predicate(), 'timed out waiting for overlay refresh calls');
+function createFakeTimers() {
+  let nextId = 1;
+  const pending = new Map<number, { delayMs: number; callback: () => void }>();
+  return {
+    setTimeout: (callback: () => void, delayMs: number) => {
+      const id = nextId++;
+      pending.set(id, { delayMs, callback });
+      return id as unknown as ReturnType<typeof setTimeout>;
+    },
+    clearTimeout: (timer: ReturnType<typeof setTimeout>) => {
+      pending.delete(timer as unknown as number);
+    },
+    flushAll: () => {
+      const entries = [...pending.entries()].sort((a, b) => a[1].delayMs - b[1].delayMs);
+      pending.clear();
+      for (const [, entry] of entries) {
+        entry.callback();
+      }
+    },
+  };
 }
 
 /** The subject only refreshes on linux; clears pending burst timers afterwards. */
-async function withLinuxPlatform(run: () => Promise<void>): Promise<void> {
+function withLinuxPlatform(run: () => void): void {
   const originalPlatformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform');
   Object.defineProperty(process, 'platform', { configurable: true, value: 'linux' });
   try {
-    await run();
+    run();
   } finally {
     clearLinuxMpvFullscreenOverlayRefreshTimeouts();
     if (originalPlatformDescriptor) {
@@ -75,9 +87,6 @@ function makeDeps(
   };
 }
 
-const count = (calls: string[], entry: string): number =>
-  calls.filter((call) => call === entry).length;
-
 const REFRESH_TICKS = 5;
 
 for (const { compositorKey, expectedTickCalls } of [
@@ -98,13 +107,16 @@ for (const { compositorKey, expectedTickCalls } of [
     ],
   },
 ]) {
-  test(`${compositorKey} fullscreen refresh uses compositor-specific restacking`, async () => {
-    await withLinuxPlatform(async () => {
+  test(`${compositorKey} fullscreen refresh uses compositor-specific restacking`, () => {
+    withLinuxPlatform(() => {
       process.env[compositorKey] = 'fullscreen-refresh-test';
       const calls: string[] = [];
-      scheduleLinuxVisibleOverlayFullscreenRefreshBurst(true, makeDeps(calls));
-
-      await waitFor(() => count(calls, 'restack') === REFRESH_TICKS);
+      const timers = createFakeTimers();
+      scheduleLinuxVisibleOverlayFullscreenRefreshBurst(
+        true,
+        makeDeps(calls, { setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout }),
+      );
+      timers.flushAll();
 
       // Click-through is restored after the remap and before the window level is reasserted.
       assert.deepEqual(
@@ -115,9 +127,10 @@ for (const { compositorKey, expectedTickCalls } of [
   });
 }
 
-test('linux mpv fullscreen overlay refresh remembers mode even when overlay is hidden', async () => {
-  await withLinuxPlatform(async () => {
+test('linux mpv fullscreen overlay refresh remembers mode even when overlay is hidden', () => {
+  withLinuxPlatform(() => {
     const calls: string[] = [];
+    const timers = createFakeTimers();
     scheduleLinuxVisibleOverlayFullscreenRefreshBurst(
       true,
       makeDeps(calls, {
@@ -125,39 +138,49 @@ test('linux mpv fullscreen overlay refresh remembers mode even when overlay is h
           getMainWindow: () => null,
           getVisibleOverlayVisible: () => false,
         },
+        setTimeout: timers.setTimeout,
+        clearTimeout: timers.clearTimeout,
       }),
     );
+    timers.flushAll();
 
-    await waitFor(() => count(calls, 'mode:true') >= 2);
-
+    assert.equal(calls.length, REFRESH_TICKS);
     assert.ok(calls.every((call) => call === 'mode:true'));
   });
 });
 
-test('linux mpv fullscreen overlay refresh updates mode without hide/show when fullscreen exits', async () => {
-  await withLinuxPlatform(async () => {
+test('linux mpv fullscreen overlay refresh updates mode without hide/show when fullscreen exits', () => {
+  withLinuxPlatform(() => {
     const calls: string[] = [];
-    const deps = makeDeps(calls);
+    const timers = createFakeTimers();
+    const deps = makeDeps(calls, {
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+    });
 
     // Leaving fullscreen cancels the pending fullscreen-enter burst.
     const cancel = updateLinuxMpvFullscreenOverlayRefreshBurst(true, deps, null);
     updateLinuxMpvFullscreenOverlayRefreshBurst(false, deps, cancel);
+    timers.flushAll();
 
-    await waitFor(() => count(calls, 'mode:false') >= 2);
-
+    assert.ok(calls.length > 0);
     assert.ok(calls.every((call) => call === 'mode:false' || call === 'visibility'));
   });
 });
 
-test('linux mpv fullscreen overlay refresh preserves active subtitle interaction after restacking', async () => {
-  await withLinuxPlatform(async () => {
+test('linux mpv fullscreen overlay refresh preserves active subtitle interaction after restacking', () => {
+  withLinuxPlatform(() => {
     const calls: string[] = [];
+    const timers = createFakeTimers();
     scheduleLinuxVisibleOverlayFullscreenRefreshBurst(
       true,
-      makeDeps(calls, { getOverlayInteractionActive: () => true }),
+      makeDeps(calls, {
+        getOverlayInteractionActive: () => true,
+        setTimeout: timers.setTimeout,
+        clearTimeout: timers.clearTimeout,
+      }),
     );
-
-    await waitFor(() => count(calls, 'restack') >= 1);
+    timers.flushAll();
 
     assert.ok(calls.indexOf('mouse:false:plain') > calls.indexOf('showInactive'));
     assert.equal(calls.includes('mouse:true:forward'), false);

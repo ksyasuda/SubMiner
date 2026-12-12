@@ -40,7 +40,7 @@ type MediaGeneratorExecFile = (
   file: string,
   args: readonly string[],
   options: { timeout: number },
-  callback: (error: ExecFileException | null) => void,
+  callback: (error: ExecFileException | null, stdout?: string, stderr?: string) => void,
 ) => void;
 
 function normalizeAnimatedImageFps(fps: number | undefined): number {
@@ -302,7 +302,8 @@ export class MediaGenerator {
     if (this.av1EncoderPromise) return this.av1EncoderPromise;
 
     this.av1EncoderPromise = new Promise((resolve) => {
-      execFile(
+      const execFileFn: MediaGeneratorExecFile = this.options.execFile ?? execFile;
+      execFileFn(
         'ffmpeg',
         ['-hide_banner', '-encoders'],
         { timeout: 10000 },
@@ -505,7 +506,8 @@ export class MediaGenerator {
       this.logMediaDebug(
         `screenshot start ${inputDescription} timestamp=${timestamp} format=${format} maxWidth=${maxWidth ?? 'none'} maxHeight=${maxHeight ?? 'none'}`,
       );
-      execFile('ffmpeg', args, { timeout: 30000 }, (error) => {
+      const execFileFn: MediaGeneratorExecFile = this.options.execFile ?? execFile;
+      execFileFn('ffmpeg', args, { timeout: 30000 }, (error) => {
         if (error) {
           this.logMediaDebug(
             `screenshot failed ${inputDescription} elapsedMs=${this.elapsedMs(startedAt)} ${describeFfmpegFailureForDebugLog(error)}`,
@@ -537,7 +539,8 @@ export class MediaGenerator {
     return new Promise((resolve, reject) => {
       const outputPath = this.createTempOutputPath('notify_icon', 'png');
 
-      execFile(
+      const execFileFn: MediaGeneratorExecFile = this.options.execFile ?? execFile;
+      execFileFn(
         'ffmpeg',
         [
           '-ss',
@@ -632,7 +635,8 @@ export class MediaGenerator {
       this.logMediaDebug(
         `animated-image start ${inputDescription} start=${start} duration=${duration} padding=${safePadding} fps=${clampedFps} maxWidth=${maxWidth ?? 'none'} maxHeight=${maxHeight ?? 'none'} crf=${clampedCrf} encoder=${av1Encoder}`,
       );
-      execFile(
+      const execFileFn: MediaGeneratorExecFile = this.options.execFile ?? execFile;
+      execFileFn(
         'ffmpeg',
         [
           '-ss',

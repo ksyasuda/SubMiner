@@ -78,6 +78,14 @@ export async function connectCdp(webSocketDebuggerUrl: string, label: string): P
   const pending = new Map<number, (reply: CdpReply) => void>();
   const consoleLines: string[] = [];
   let nextId = 1;
+  let closedReason: string | null = null;
+  const failAllPending = (reason: string) => {
+    closedReason ??= reason;
+    for (const settle of pending.values()) settle({ error: { message: closedReason } });
+    pending.clear();
+  };
+  socket.addEventListener('close', () => failAllPending(`CDP socket to ${label} closed`));
+  socket.addEventListener('error', () => failAllPending(`CDP socket to ${label} errored`));
   socket.addEventListener('message', (event) => {
     const reply: CdpReply = JSON.parse(String(event.data));
     if (reply.id === undefined) {
@@ -91,10 +99,20 @@ export async function connectCdp(webSocketDebuggerUrl: string, label: string): P
     pending.delete(reply.id);
   });
 
+  const CDP_TIMEOUT_MS = 15_000;
   const send = (method: string, params: Record<string, unknown> = {}) =>
     new Promise<Record<string, unknown>>((resolve, reject) => {
+      if (closedReason) {
+        reject(new Error(`CDP ${method} failed: ${closedReason}`));
+        return;
+      }
       const id = nextId++;
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error(`CDP ${method} timed out after ${CDP_TIMEOUT_MS}ms`));
+      }, CDP_TIMEOUT_MS);
       pending.set(id, (reply) => {
+        clearTimeout(timer);
         if (reply.error) reject(new Error(`CDP ${method} failed: ${reply.error.message}`));
         else resolve(reply.result ?? {});
       });

@@ -9,14 +9,18 @@ async function analyze(lines: string[], progress = 'out_time_us=20000000\n') {
   const directory = await mkdtemp(path.join(tmpdir(), 'subtitle-coverage-test-'));
   try {
     const ffmpegPath = path.join(directory, 'ffmpeg');
-    await writeFile(
-      ffmpegPath,
-      `#!${process.execPath}
-process.stderr.write(${JSON.stringify(lines.join('\n') + '\n')});
+    const stderrText = `${lines.join('\n')}\n`;
+    const body =
+      process.platform === 'win32'
+        ? `#!${process.execPath}
+process.stderr.write(${JSON.stringify(stderrText)});
 process.stdout.write(${JSON.stringify(progress)});
-`,
-      { mode: 0o755 },
-    );
+`
+        : `#!/bin/sh
+printf '%s' '${stderrText.replace(/'/g, `'\\''`)}' >&2
+printf '%s' '${progress.replace(/'/g, `'\\''`)}'
+`;
+    await writeFile(ffmpegPath, body, { mode: 0o755 });
     return await findAudiblePassages({ ffmpegPath, wavPath: 'audio.wav' });
   } finally {
     await rm(directory, { recursive: true, force: true });

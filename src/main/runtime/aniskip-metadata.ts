@@ -24,6 +24,10 @@ export interface AniSkipMetadata {
 export interface AniSkipLookupOptions {
   /** Length of the playing file in seconds; AniSkip v2 uses it to pick times marked on the same cut. */
   episodeLength: number;
+  /** Override fetch implementation (defaults to globalThis.fetch). */
+  fetchFn?: typeof fetch;
+  /** Override minimum spacing between AniSkip requests in ms (defaults to ANISKIP_MIN_REQUEST_GAP_MS). */
+  minRequestGapMs?: number;
 }
 
 interface InferAniSkipDeps {
@@ -300,8 +304,8 @@ export function parseAniSkipPayload(payload: unknown): {
  * failure (non-OK status, network error, timeout, bad JSON) throws so callers
  * report a retryable lookup failure instead of caching a miss.
  */
-async function fetchJson(url: string): Promise<unknown> {
-  const response = await fetch(url, {
+async function fetchJson(url: string, fetchFn: typeof fetch = fetch): Promise<unknown> {
+  const response = await fetchFn(url, {
     headers: {
       'User-Agent': ANISKIP_USER_AGENT,
     },
@@ -319,12 +323,13 @@ let aniSkipRequestQueue: Promise<void> = Promise.resolve();
 
 /**
  * Resolves when the caller may send its AniSkip request. Callers are released
- * one at a time, each at least ANISKIP_MIN_REQUEST_GAP_MS after the previous
+ * one at a time, each at least minRequestGapMs after the previous
  * release, so timers that fire late cannot release a burst.
  */
-function waitForAniSkipRequestSlot(): Promise<void> {
+function waitForAniSkipRequestSlot(minRequestGapMs = ANISKIP_MIN_REQUEST_GAP_MS): Promise<void> {
+  if (minRequestGapMs <= 0) return Promise.resolve();
   const slot = aniSkipRequestQueue.then(async () => {
-    const waitMs = lastAniSkipRequestAt + ANISKIP_MIN_REQUEST_GAP_MS - Date.now();
+    const waitMs = lastAniSkipRequestAt + minRequestGapMs - Date.now();
     if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
     lastAniSkipRequestAt = Date.now();
   });
@@ -332,9 +337,13 @@ function waitForAniSkipRequestSlot(): Promise<void> {
   return slot;
 }
 
-async function resolveMalIdFromTitle(title: string, season: number | null): Promise<number | null> {
+async function resolveMalIdFromTitle(
+  title: string,
+  season: number | null,
+  fetchFn?: typeof fetch,
+): Promise<number | null> {
   const lookup = season && season > 1 ? `${title} Season ${season}` : title;
-  const payload = await fetchJson(`${MAL_PREFIX_API}${encodeURIComponent(lookup)}`);
+  const payload = await fetchJson(`${MAL_PREFIX_API}${encodeURIComponent(lookup)}`, fetchFn);
   const items = toMalSearchItems(payload);
   if (!items.length) return null;
 
@@ -361,11 +370,13 @@ async function fetchAniSkipIntervals(
   malId: number,
   episode: number,
   episodeLength: number,
+  options?: Pick<AniSkipLookupOptions, 'fetchFn' | 'minRequestGapMs'>,
 ): Promise<{ intro: SkipInterval | null; outro: SkipInterval | null }> {
-  await waitForAniSkipRequestSlot();
+  await waitForAniSkipRequestSlot(options?.minRequestGapMs);
   const length = Math.round(episodeLength * 1000) / 1000;
   const payload = await fetchJson(
     `${ANISKIP_PAYLOAD_API}${malId}/${episode}?types=op&types=ed&episodeLength=${length}`,
+    options?.fetchFn,
   );
   return parseAniSkipPayload(payload);
 }
@@ -553,7 +564,7 @@ export async function resolveAniSkipMetadataForFile(
   }
 
   try {
-    const malId = await resolveMalIdFromTitle(inferred.title, inferred.season);
+    const malId = await resolveMalIdFromTitle(inferred.title, inferred.season, options.fetchFn);
     if (!malId) {
       return { ...inferred, lookupStatus: 'missing_mal_id' };
     }
@@ -565,6 +576,7 @@ export async function resolveAniSkipMetadataForFile(
       malId,
       inferred.episode,
       options.episodeLength,
+      options,
     );
     return {
       ...inferred,

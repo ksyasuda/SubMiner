@@ -7,12 +7,12 @@ import type {
   SubtitleGenerationToolStatus,
 } from '../../shared/subtitle-generation';
 
-function probe(command: string, args: string[], env: NodeJS.ProcessEnv) {
+function probe(command: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number) {
   return new Promise<{ code: number; stdout: string; stderr: string } | null>((resolve) => {
     execFile(
       command,
       args,
-      { env, timeout: 3000, killSignal: 'SIGKILL', maxBuffer: 64 * 1024, windowsHide: true },
+      { env, timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 64 * 1024, windowsHide: true },
       (error, stdout, stderr) => {
         const code = error?.code ?? 0;
         if (typeof code !== 'number' || error?.killed || error?.signal) {
@@ -29,12 +29,19 @@ function probe(command: string, args: string[], env: NodeJS.ProcessEnv) {
 export async function detectSubtitleGenerationAcceleration(
   whisper: SubtitleGenerationToolStatus,
   env: NodeJS.ProcessEnv = process.env,
+  options?: { probeTimeoutMs?: number },
 ): Promise<SubtitleGenerationAcceleration> {
   const unavailable: SubtitleGenerationAcceleration = { kind: 'unavailable' };
   if (whisper.kind === 'missing') return unavailable;
+  const timeoutMs = options?.probeTimeoutMs ?? 3000;
   let directory: string | undefined;
   try {
-    const nvidia = await probe('nvidia-smi', ['--query-gpu=name', '--format=csv,noheader'], env);
+    const nvidia = await probe(
+      'nvidia-smi',
+      ['--query-gpu=name', '--format=csv,noheader'],
+      env,
+      timeoutMs,
+    );
     const gpuName = nvidia?.stdout.trim().split(/\r?\n/)[0]?.trim();
     if (nvidia?.code !== 0 || !gpuName) return unavailable;
 
@@ -43,7 +50,7 @@ export async function detectSubtitleGenerationAcceleration(
     await writeFile(model, Buffer.alloc(4));
     // whisper.cpp discovers backends before checking model magic. This deliberately invalid
     // local file stops before allocating a model or decoding audio, even on a fresh install.
-    const result = await probe(whisper.path, ['-m', model, '-f', model], env);
+    const result = await probe(whisper.path, ['-m', model, '-f', model], env, timeoutMs);
     if (
       result &&
       result.code !== 0 &&

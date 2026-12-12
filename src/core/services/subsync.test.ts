@@ -1230,30 +1230,41 @@ function writeAssWithSignsFromSpans(
   fs.writeFileSync(filePath, lines.join('\n'), 'utf8');
 }
 
+const speechPcmCache = new Map<string, Buffer>();
+// 500 Hz at 8000 Hz sample rate repeats every 16 samples.
+const BACKGROUND_CYCLE = Int16Array.from({ length: 16 }, (_, i) =>
+  Math.round(Math.sin((2 * Math.PI * 500 * i) / 8000) * 120),
+);
+
 function writeSpeechPcmFile(
   pcmPath: string,
   spans: ReadonlyArray<{ start: number; end: number }>,
   durationSec = 920,
 ): void {
-  const sampleRate = 8000;
-  const samples = new Int16Array(sampleRate * durationSec);
-  for (let i = 0; i < samples.length; i += 1) {
-    const t = i / sampleRate;
-    samples[i] = Math.round(Math.sin(2 * Math.PI * 500 * t) * 120);
-  }
-  for (const span of spans) {
-    const sIdx = Math.max(0, Math.floor(span.start * sampleRate));
-    const eIdx = Math.min(samples.length, Math.floor(span.end * sampleRate));
-    for (let i = sIdx; i < eIdx; i += 1) {
-      const t = i / sampleRate;
-      const sig =
-        0.5 * Math.sin(2 * Math.PI * 420 * t) +
-        0.3 * Math.sin(2 * Math.PI * 1150 * t) +
-        0.2 * Math.sin(2 * Math.PI * 2100 * t);
-      samples[i] = Math.round(sig * 12000);
+  const first = spans[0];
+  const last = spans.at(-1);
+  const cacheKey = `${durationSec}:${spans.length}:${first?.start ?? ''}:${first?.end ?? ''}:${last?.start ?? ''}:${last?.end ?? ''}`;
+  let cached = speechPcmCache.get(cacheKey);
+  if (!cached) {
+    const sampleRate = 8000;
+    const samples = new Int16Array(sampleRate * durationSec);
+    for (let i = 0; i < samples.length; i += 1) {
+      samples[i] = BACKGROUND_CYCLE[i & 15]!;
     }
+    const twoPiOverSr = (2 * Math.PI) / sampleRate;
+    for (const span of spans) {
+      const sIdx = Math.max(0, Math.floor(span.start * sampleRate));
+      const eIdx = Math.min(samples.length, Math.floor(span.end * sampleRate));
+      for (let i = sIdx; i < eIdx; i += 1) {
+        const w = i * twoPiOverSr;
+        const sig = 0.5 * Math.sin(420 * w) + 0.3 * Math.sin(1150 * w) + 0.2 * Math.sin(2100 * w);
+        samples[i] = Math.round(sig * 12000);
+      }
+    }
+    cached = Buffer.from(samples.buffer);
+    speechPcmCache.set(cacheKey, cached);
   }
-  fs.writeFileSync(pcmPath, Buffer.from(samples.buffer));
+  fs.writeFileSync(pcmPath, cached);
 }
 
 test('triggerSubsyncFromConfig automatically syncs with built-in alass and strips reference signs/songs', async () => {
@@ -1647,6 +1658,7 @@ test('runSubsyncManual kills a running tool and reports cancellation when the me
       ffsubsyncPath: '/missing/ffsubsync',
       ffmpegPath: '/missing/ffmpeg',
     }),
+    mediaChangePollMs: 20,
   });
 
   const result = await runSubsyncManual(

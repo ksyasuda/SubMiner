@@ -41,12 +41,17 @@ test('request timeout wrapper aborts a request that never settles', async () => 
     return new Promise<FetchResponseLike>(() => {
       // Never resolves, standing in for a stalled connection.
     });
-  }, 10);
+  }, 5);
 
   void wrapped('https://example.test/stalled');
-  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.ok(observed);
+  if (!observed.aborted) {
+    await new Promise<void>((resolve) =>
+      observed!.addEventListener('abort', () => resolve(), { once: true }),
+    );
+  }
 
-  assert.equal(observed?.aborted, true);
+  assert.equal(observed.aborted, true);
 });
 
 test('changelog runtime times out both requests instead of hanging the modal', async () => {

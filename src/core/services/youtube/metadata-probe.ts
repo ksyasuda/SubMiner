@@ -97,10 +97,12 @@ export function buildYoutubeMetadataProbeArgs(targetUrl: string): string[] {
 
 export async function probeYoutubeVideoMetadata(
   targetUrl: string,
+  options?: { timeoutMs?: number },
 ): Promise<YoutubeVideoMetadata | null> {
   const { stdout } = await runCapture(
     getYoutubeYtDlpCommand(),
     buildYoutubeMetadataProbeArgs(targetUrl),
+    options?.timeoutMs,
   );
   let info: YtDlpYoutubeMetadata;
   try {

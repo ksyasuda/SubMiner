@@ -22,53 +22,36 @@ async function withStubbedFfmpeg(
   } = {},
 ): Promise<void> {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'subminer-media-generator-test-'));
-  const binDir = path.join(root, 'bin');
   const tempDir = path.join(root, 'media');
   const windowsDir = path.join(root, 'windows');
   const argsPath = path.join(root, 'ffmpeg-args.txt');
-  fs.mkdirSync(binDir, { recursive: true });
-  const ffmpegStubPath = path.join(binDir, 'ffmpeg-stub.cjs');
-  const ffmpegPath = path.join(binDir, process.platform === 'win32' ? 'ffmpeg.cmd' : 'ffmpeg');
-  fs.writeFileSync(
-    ffmpegStubPath,
-    [
-      "const fs = require('node:fs');",
-      'const args = process.argv.slice(2);',
-      "if (args[0] === '-hide_banner' && args[1] === '-encoders') {",
-      "  console.log(' V..... libaom-av1');",
-      '  process.exit(0);',
-      '}',
-      "fs.appendFileSync(process.env.SUBMINER_TEST_FFMPEG_ARGS, JSON.stringify(args) + '\\n', 'utf8');",
-      'const outputPath = args.at(-1);',
-      "if (process.env.SUBMINER_TEST_FFMPEG_SKIP_OUTPUT !== '1') {",
-      "  fs.writeFileSync(outputPath, 'avif', 'utf8');",
-      '}',
-    ].join('\n'),
-    'utf8',
-  );
-  const ffmpegStub =
-    process.platform === 'win32'
-      ? ['@echo off', `"${process.execPath}" "${ffmpegStubPath}" %*`].join('\r\n')
-      : ['#!/bin/sh', `exec "${process.execPath}" "${ffmpegStubPath}" "$@"`].join('\n');
-  fs.writeFileSync(ffmpegPath, ffmpegStub, 'utf8');
-  if (process.platform !== 'win32') {
-    fs.chmodSync(ffmpegPath, 0o755);
-  }
+  const fakeExecFile: NonNullable<MediaGeneratorOptions['execFile']> = (
+    _file,
+    args,
+    _opts,
+    callback,
+  ) => {
+    if (args[0] === '-hide_banner' && args[1] === '-encoders') {
+      callback(null, ' V..... libaom-av1\n', '');
+      return;
+    }
+    fs.appendFileSync(argsPath, JSON.stringify([...args]) + '\n', 'utf8');
+    const outputPath = args.at(-1);
+    if (!stubOptions.skipOutput && outputPath) {
+      fs.writeFileSync(outputPath, 'avif', 'utf8');
+    }
+    callback(null, '', '');
+  };
 
-  const originalPath = process.env.PATH;
-  const originalArgsPath = process.env.SUBMINER_TEST_FFMPEG_ARGS;
-  const originalSkipOutput = process.env.SUBMINER_TEST_FFMPEG_SKIP_OUTPUT;
-  process.env.PATH = `${binDir}${path.delimiter}${originalPath ?? ''}`;
-  process.env.SUBMINER_TEST_FFMPEG_ARGS = argsPath;
-  if (stubOptions.skipOutput) {
-    process.env.SUBMINER_TEST_FFMPEG_SKIP_OUTPUT = '1';
-  } else {
-    delete process.env.SUBMINER_TEST_FFMPEG_SKIP_OUTPUT;
-  }
   // Each test gets its own window cache so remote inputs never leak windows between tests.
-  const remoteMediaWindows = new RemoteMediaWindowCache({ tempDir: windowsDir, idleTtlMs: 0 });
+  const remoteMediaWindows = new RemoteMediaWindowCache({
+    tempDir: windowsDir,
+    idleTtlMs: 0,
+    execFile: fakeExecFile,
+  });
   const generator = new MediaGenerator(tempDir, {
     remoteMediaWindows,
+    execFile: fakeExecFile,
     ...options,
   });
 
@@ -77,17 +60,6 @@ async function withStubbedFfmpeg(
   } finally {
     generator.cleanup();
     remoteMediaWindows.cleanup();
-    process.env.PATH = originalPath;
-    if (originalArgsPath === undefined) {
-      delete process.env.SUBMINER_TEST_FFMPEG_ARGS;
-    } else {
-      process.env.SUBMINER_TEST_FFMPEG_ARGS = originalArgsPath;
-    }
-    if (originalSkipOutput === undefined) {
-      delete process.env.SUBMINER_TEST_FFMPEG_SKIP_OUTPUT;
-    } else {
-      process.env.SUBMINER_TEST_FFMPEG_SKIP_OUTPUT = originalSkipOutput;
-    }
     fs.rmSync(root, { recursive: true, force: true });
   }
 }

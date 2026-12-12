@@ -81,6 +81,8 @@ export interface SubsyncCoreDeps {
   fetchImpl?: typeof fetch;
   /** Aborts the run (media changed); kills spawned tools and stops between stages. */
   signal?: AbortSignal;
+  /** Override how often playback media changes are polled during a sync run. */
+  mediaChangePollMs?: number;
 }
 
 /** Network and cancellation handles threaded into extraction helpers. */

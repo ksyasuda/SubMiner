@@ -57,33 +57,35 @@ test('scheduleMpvReconnect clears existing timer and increments attempt', () => 
 
   const originalSetTimeout = globalThis.setTimeout;
   const originalClearTimeout = globalThis.clearTimeout;
-  (globalThis as any).setTimeout = (handler: () => void, _delay: number) => {
-    handler();
-    return 1 as unknown as ReturnType<typeof setTimeout>;
-  };
-  (globalThis as any).clearTimeout = (timer: ReturnType<typeof setTimeout> | null) => {
-    cleared.push(timer);
-  };
+  try {
+    (globalThis as any).setTimeout = (handler: () => void, _delay: number) => {
+      handler();
+      return 1 as unknown as ReturnType<typeof setTimeout>;
+    };
+    (globalThis as any).clearTimeout = (timer: ReturnType<typeof setTimeout> | null) => {
+      cleared.push(timer);
+    };
 
-  const nextAttempt = scheduleMpvReconnect({
-    attempt: 3,
-    hasConnectedOnce: true,
-    getReconnectTimer: () => existing,
-    setReconnectTimer: (timer) => {
-      setTimers.push(timer);
-    },
-    onReconnectAttempt: (attempt, delay) => {
-      calls.push({ attempt, delay });
-    },
-    connect: () => {
-      connected += 1;
-    },
-  });
+    const nextAttempt = scheduleMpvReconnect({
+      attempt: 3,
+      hasConnectedOnce: true,
+      getReconnectTimer: () => existing,
+      setReconnectTimer: (timer) => {
+        setTimers.push(timer);
+      },
+      onReconnectAttempt: (attempt, delay) => {
+        calls.push({ attempt, delay });
+      },
+      connect: () => {
+        connected += 1;
+      },
+    });
 
-  (globalThis as any).setTimeout = originalSetTimeout;
-  (globalThis as any).clearTimeout = originalClearTimeout;
-
-  assert.equal(nextAttempt, 4);
+    assert.equal(nextAttempt, 4);
+  } finally {
+    (globalThis as any).setTimeout = originalSetTimeout;
+    (globalThis as any).clearTimeout = originalClearTimeout;
+  }
   assert.equal(cleared.length, 1);
   assert.equal(cleared[0]!, existing);
   assert.equal(setTimers.length, 1);

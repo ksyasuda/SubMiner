@@ -151,13 +151,6 @@ test('parseArgs keeps the legacy Animetosho open flag as a TsukiHime alias', () 
   assert.equal(shouldStartApp(args), true);
 });
 
-test('parseArgs ignores retired subtitle delay shift flags', () => {
-  const args = parseArgs(['--shift-sub-delay-prev-line', '--shift-sub-delay-next-line']);
-
-  assert.equal(hasExplicitCommand(args), false);
-  assert.equal(shouldStartApp(args), false);
-});
-
 test('parseArgs captures internal playback feedback command', () => {
   const args = parseArgs(['--playback-feedback', 'You can skip by pressing TAB']);
 

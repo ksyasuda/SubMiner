@@ -12,18 +12,22 @@ Read when: selecting the right verification lane for a change
 - Lane membership is defined once in `scripts/test-lanes.ts` and discovered by
   directory, so new test files join their lane automatically; never hand-list test
   files in `package.json`.
-- `scripts/run-test-lane.mjs` runs each test file in its own `bun test` process
-  (per-file isolation with a wall timeout) so a hanging test or leaked global in
-  one file cannot cascade into the rest of the lane. Files run in parallel, one
-  worker per CPU by default; `--jobs 1` runs serially and `--single-process`
-  restores the shared-process mode for debugging.
+- `scripts/run-test-lane.mjs` runs test files in parallel worker batches (capped at
+  24 files per batch, or 1 for `e2e`) so startup overhead stays low while keeping
+  cores busy. When a batch fails or times out, the runner automatically re-runs its
+  files individually to isolate the exact failing file and detect cross-file leaks.
+  Use `--per-file` for strict one-process-per-file mode, `--jobs 1` for serial runs,
+  or `--single-process` for shared-process debugging. `--per-file` overrides
+  `--batch-size`. Each batch gets `--timeout-secs` multiplied by its file count,
+  and each isolated retry gets the original timeout.
 - `bun run test:fast` is the full source gate: discovered `src/**`, launcher
   unit, and `scripts/**`.
 - `.github/workflows/quality-gate.yml` is the reusable `workflow_call` gate for
   pull requests, stable tags, and prerelease tags. Keep common quality steps
   there instead of copying them into caller workflows.
-- The reusable gate installs Lua and runs `bun run test:env`, so the shipped mpv
-  plugin tests and launcher smoke run for every pull request and tagged release.
+- The reusable gate installs Lua and runs launcher smoke plus the shipped mpv
+  plugin tests for every pull request and tagged release (the immersion SQLite source
+  tests run immediately after in `test:coverage:src`, avoiding duplicate execution).
   Lua installation uses only the runner's Ubuntu package sources so unrelated
   third-party repository failures do not block the gate.
 - In the reusable gate, `test:coverage:src` is also the blocking execution of the
@@ -73,8 +77,9 @@ bun run docs:build
 ## Coverage Reporting
 
 - `bun run test:coverage:src` runs the same discovered `bun-src-full` membership as
-  `test:src` through a sharded coverage runner: one Bun coverage process per test
-  file (parallel, one per CPU unless `--jobs N`), then merged LCOV output.
+  `test:src` through a sharded coverage runner: parallel batched Bun coverage shards
+  (with automatic per-file isolation fallback on shard failure), then merged LCOV
+  output.
 - A failing coverage shard stops the runner with a nonzero status. Coverage is a
   source test gate, not a report-only step.
 - Machine-readable output lands at `coverage/test-src/lcov.info`.
@@ -107,9 +112,9 @@ whenever the behavior does not depend on a specific compositor.
   `.github/workflows/ci.yml` runs it on Linux, macOS, and Windows for pull requests and
   `main`, outside the reusable quality gate, and uploads the session logs when it fails.
 - Every run is sandboxed in a temp dir: its own config and Electron profile, mpv IPC
-  socket, and a fake AnkiConnect on a free port. It never touches the user's running
-  SubMiner, Anki, or stats database. It is not offline: the app still asks AniList for
-  cover art matching the clip's title.
+  socket, and a fake AnkiConnect on a free port. Immersion tracking, auto-updates,
+  and Anki background polling are disabled so the harness never touches the user's
+  running SubMiner, Anki, stats database, or external cover-art services.
 - Media is synthetic: an ffmpeg test-pattern clip, a three-cue Japanese `.srt`, and a
   tiny Yomitan dictionary covering those cues (`e2e/harness/fixtures.ts`). The harness
   imports the dictionary on a first boot, then restarts the app for the scenario.

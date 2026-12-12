@@ -265,11 +265,21 @@ jobs:
           install -dm755 .tmp/aur-release-assets
           for asset in "SubMiner-${version#v}.AppImage" subminer subminer-assets.tar.gz; do
             destination=".tmp/aur-release-assets/$asset"
-            if ! curl --fail --silent --show-error --location \
-              --retry 3 --retry-delay 1 --retry-all-errors \
-              --connect-timeout 30 --max-time 600 \
-              --output "$destination.partial" \
-              "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$version/$asset"; then
+            downloaded=false
+            for attempt in 1 2 3 4; do
+              if curl --fail --silent --show-error --location \
+                --connect-timeout 30 --max-time 600 \
+                --output "$destination.partial" \
+                "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$version/$asset"; then
+                downloaded=true
+                break
+              fi
+              if [ "$attempt" -lt 4 ] && [ "${AUR_RETRY_DELAY:-1}" != "0" ]; then
+                sleep "${AUR_RETRY_DELAY:-1}"
+              fi
+            done
+            if [ "$downloaded" != "true" ]; then
+              rm -f "$destination.partial"
               echo "::warning::Unable to download $asset after retries; skipping automated AUR publish."
               echo "skip=true" >> "$GITHUB_OUTPUT"
               exit 0
