@@ -1,6 +1,33 @@
 # Changelog
 
-## v0.22.1 (2026-11-23)
+## v0.23.0 (2026-12-12)
+
+**Added**
+- **Built-in Subtitle Sync**:
+  - Press `Ctrl+Alt+S` or click **Sync** in the subtitle sidebar to sync against a reference track. With ffmpeg installed, SubMiner can also sync against audio from a local video.
+  - A guided Subtitle Sync window opens only when a sync needs help, with diagnostics and a manual offset.
+  - Syncing in place keeps the original subtitle as a `.orig` file.
+  - Sync supports streamed subtitle tracks from yt-dlp. Switching videos cancels an active sync.
+- **Jellyfin Episode Playlist**: Jellyfin playback adds the surrounding episodes to mpv's playlist, so you can move through the series in one session. Configure it in Settings > Integrations > Jellyfin > Episode Playlist.
+
+**Changed**
+- **yt-dlp Subtitle Languages**: For non-YouTube URLs, SubMiner now requests your primary and secondary languages, overriding mpv’s `sub-langs` setting.
+
+**Fixed**
+- **Anki Mining**: Checking for new cards in the background no longer interrupts mining with an "Anki update already in progress" message.
+- **Streamed Episodes**:
+  - Subtitles from yt-dlp URLs now load fully for annotations and the secondary subtitle track.
+  - Character dictionaries build once the stream's title is known.
+  - Streamed episodes now appear in both the stats Library and recent sessions.
+  - Jimaku search fills the series and episode for titles that spell out the episode number.
+- **Jellyfin Progress Reporting**: Starting Jellyfin playback while another file is playing no longer stops progress and stop reports from reaching Jellyfin.
+
+## Previous Versions
+
+<details>
+<summary>v0.22.x</summary>
+
+<h2>v0.22.1 (2026-11-23)</h2>
 
 **Added**
 - **AniSkip Outro Skipping**:
@@ -23,7 +50,7 @@
 **Docs**
 - **Windows Overlay Troubleshooting**: New guide to collecting and reading Windows overlay warnings without turning on debug logging.
 
-## v0.22.0 (2026-11-06)
+<h2>v0.22.0 (2026-11-06)</h2>
 
 **Added**
 - **Plugins**:
@@ -73,7 +100,7 @@
 **Docs**
 - **Keyboard and Controller Reference**: Keyboard shortcuts now list the keyboard-only `C` key, and the configuration reference points to Controller support for default button actions.
 
-## Previous Versions
+</details>
 
 <details>
 <summary>v0.21.x</summary>
