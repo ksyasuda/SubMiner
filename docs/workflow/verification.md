@@ -17,7 +17,9 @@ Read when: selecting the right verification lane for a change
   cores busy. When a batch fails or times out, the runner automatically re-runs its
   files individually to isolate the exact failing file and detect cross-file leaks.
   Use `--per-file` for strict one-process-per-file mode, `--jobs 1` for serial runs,
-  or `--single-process` for shared-process debugging.
+  or `--single-process` for shared-process debugging. `--per-file` overrides
+  `--batch-size`. Each batch gets `--timeout-secs` multiplied by its file count,
+  and each isolated retry gets the original timeout.
 - `bun run test:fast` is the full source gate: discovered `src/**`, launcher
   unit, and `scripts/**`.
 - `.github/workflows/quality-gate.yml` is the reusable `workflow_call` gate for

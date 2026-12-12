@@ -113,10 +113,10 @@ function runBatch(batchFiles, timeoutSecs) {
 
 async function runParallel(files, options) {
   const defaultBatchSize =
-    options.perFile || options.lane === 'e2e' || options.jobs === 1
+    options.lane === 'e2e' || options.jobs === 1
       ? 1
       : Math.min(MAX_DEFAULT_BATCH_SIZE, Math.max(1, Math.ceil(files.length / (options.jobs * 2))));
-  const batchSize = options.batchSize ?? defaultBatchSize;
+  const batchSize = options.perFile ? 1 : (options.batchSize ?? defaultBatchSize);
   const batches = createBatches(files, batchSize);
   const failures = [];
   let nextIndex = 0;
@@ -126,7 +126,7 @@ async function runParallel(files, options) {
     while (nextIndex < batches.length) {
       const batch = batches[nextIndex];
       nextIndex += 1;
-      const result = await runBatch(batch, options.timeoutSecs);
+      const result = await runBatch(batch, options.timeoutSecs * batch.length);
       if (result.code === 0) {
         completedFiles += batch.length;
         continue;
@@ -154,11 +154,11 @@ async function runParallel(files, options) {
         }
       }
       if (isolatedFailureCount === 0) {
-        // Cross-file state leak: passed individually but failed together.
+        const reason = result.timedOut
+          ? `timed out after ${options.timeoutSecs * batch.length}s`
+          : 'failed (possible cross-file state leak)';
         failures.push({ file: batch.join(', '), ...result });
-        process.stderr.write(
-          `\nBatch failed together but passed individually (cross-file state leak): ${batch.join(', ')}\n`,
-        );
+        process.stderr.write(`\nBatch ${reason} but passed individually: ${batch.join(', ')}\n`);
         process.stderr.write(result.output);
       }
     }

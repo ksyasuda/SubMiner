@@ -982,12 +982,12 @@ async function waitForOverlayStartCommandSettled(
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
-      proc.off('exit', onExit);
+      proc.off('close', onClose);
       proc.off('error', onError);
       resolve();
     };
 
-    const onExit = (code: number | null) => {
+    const onClose = (code: number | null) => {
       if (typeof code === 'number' && code !== 0) {
         log('warn', logLevel, `Overlay start command exited with status ${code}`);
       }
@@ -999,12 +999,12 @@ async function waitForOverlayStartCommandSettled(
       finish();
     };
 
-    proc.once('close', onExit);
+    proc.once('close', onClose);
     proc.once('error', onError);
     timer = setTimeout(finish, timeoutMs);
 
     if (proc.exitCode !== null && proc.exitCode !== undefined) {
-      onExit(proc.exitCode);
+      onClose(proc.exitCode);
     }
   });
 }

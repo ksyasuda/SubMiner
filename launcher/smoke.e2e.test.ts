@@ -438,17 +438,20 @@ const skipWithoutUnixSockets = unixSocketsDenied() ? 'sandbox denies unix socket
 
 test(
   'launcher mpv status returns ready when socket is connectable',
-  { skip: skipWithoutUnixSockets },
+  { timeout: LONG_SMOKE_TEST_TIMEOUT_MS, skip: skipWithoutUnixSockets },
   async () => {
     await withSmokeCase('mpv-status', async (smokeCase) => {
       const env = makeTestEnv(smokeCase);
       const fakeMpv = spawn(smokeCase.fakeMpvPath, [`--input-ipc-server=${smokeCase.socketPath}`], {
-        env,
+        env: { ...env, SUBMINER_TEST_FAKE_MPV_LIFETIME_MS: String(LONG_SMOKE_TEST_TIMEOUT_MS) },
         stdio: 'ignore',
       });
 
       try {
-        await waitForSocketReady(smokeCase.socketPath);
+        assert.ok(
+          await waitForSocketReady(smokeCase.socketPath),
+          'fake mpv socket did not become ready',
+        );
         const result = runLauncher(
           smokeCase,
           ['mpv', 'status', '--log-level', 'debug'],

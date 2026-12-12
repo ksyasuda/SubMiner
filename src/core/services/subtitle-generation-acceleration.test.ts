@@ -24,9 +24,13 @@ async function executable(directory: string, name: string, body: string) {
   return file;
 }
 
-function shEcho(text: string, stream: 1 | 2 = 1): string {
+function shQuote(text: string): string {
   const escaped = text.replace(/'/g, `'\\''`);
-  return `printf '%s' '${escaped}' >&${stream}`;
+  return `'${escaped}'`;
+}
+
+function shEcho(text: string, stream: 1 | 2 = 1): string {
+  return `printf '%s' ${shQuote(text)} >&${stream}`;
 }
 
 const cudaOutput =
@@ -55,7 +59,7 @@ test('NVIDIA and CUDA discovery work without downloading or loading a model', ()
          shift
        done
        [ "$(wc -c < "$model" | tr -d ' ')" = "4" ] || exit 1
-       printf '%s' "$model" > ${JSON.stringify(path.join(directory, 'probe-path'))}
+       printf '%s' "$model" > ${shQuote(path.join(directory, 'probe-path'))}
        ${shEcho(cudaOutput, 2)}
        exit 3`,
     );
