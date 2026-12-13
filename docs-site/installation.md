@@ -12,7 +12,9 @@ Getting started takes three steps:
 
 ## 1. Install requirements
 
-Only mpv is required. Install ffmpeg too unless you are fine with cards that have no audio or screenshot. If you skip it, first-run setup can download a copy for SubMiner.
+Only mpv is required. We recommend installing ffmpeg for card audio and screenshots, embedded subtitle extraction, and syncing against speech. First-run setup can download it for you.
+
+[Automatic subtitle sync](/mining-workflow#fix-subtitle-timing-subsync) is built in. You can sync one subtitle file to another without installing `alass` or `ffsubsync`.
 
 | Dependency               | Needed for                                                                                                                          | Platforms    |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- | ------------ |
@@ -23,7 +25,6 @@ Only mpv is required. Install ffmpeg too unless you are fine with cards that hav
 | yt-dlp                   | YouTube playback.                                                                                                                   | All          |
 | xz                       | [TsukiHime](/tsukihime-integration) subtitle downloads. Most Linux distros already have it.                                         | All          |
 | guessit                  | Better title, season, and episode detection for [AniSkip](/aniskip-integration) and [AniList](/anilist-integration).                | All          |
-| alass or ffsubsync       | Optional external subtitle sync engines. SubMiner includes built-in alass-based syncing and speech detection.                       | All          |
 | fzf, rofi                | The file pickers in the `subminer` command (rofi is Linux only).                                                                    | Linux, macOS |
 | chafa, ffmpegthumbnailer | Thumbnail previews in the pickers.                                                                                                  | Linux, macOS |
 
@@ -46,8 +47,6 @@ sudo pacman -S --needed mpv ffmpeg
 paru -S --needed mecab-git mecab-ipadic
 # Optional
 sudo pacman -S --needed yt-dlp fzf rofi chafa ffmpegthumbnailer
-# Optional: subtitle sync (install at least one)
-paru -S --needed alass python-ffsubsync
 # Only for desktops other than Hyprland or Sway
 sudo pacman -S --needed xdotool xorg-xwininfo
 ```
@@ -65,9 +64,6 @@ sudo apt install mecab libmecab-dev mecab-ipadic-utf8
 sudo apt install yt-dlp fzf rofi chafa ffmpegthumbnailer
 # Only for desktops other than Hyprland or Sway
 sudo apt install xdotool x11-utils
-# Optional: subtitle sync
-pip install ffsubsync
-cargo install alass-cli
 ```
 
 </details>
@@ -83,9 +79,6 @@ sudo dnf install mecab mecab-ipadic
 sudo dnf install yt-dlp fzf rofi chafa ffmpegthumbnailer
 # Only for desktops other than Hyprland or Sway
 sudo dnf install xdotool xorg-x11-utils
-# Optional: subtitle sync
-pip install ffsubsync
-cargo install alass-cli
 ```
 
 </details>
@@ -100,9 +93,6 @@ brew install mpv ffmpeg
 brew install mecab mecab-ipadic
 # Optional
 brew install yt-dlp fzf chafa ffmpegthumbnailer
-# Optional: subtitle sync
-brew install alass
-pip install ffsubsync
 ```
 
 `mecab` must be on your `PATH` when SubMiner starts. Homebrew puts it in `/opt/homebrew/bin` on Apple Silicon and `/usr/local/bin` on Intel.
@@ -295,6 +285,18 @@ To create cards:
 3. Restart Anki. Keep it open while you use SubMiner.
 
 SubMiner connects to AnkiConnect at its default address with no extra setup. To choose your deck and card fields, see [Anki integration](/anki-integration).
+
+## Optional external subtitle sync engines
+
+Skip this section for automatic sync. If you want to try another engine, run the command for that engine on your platform.
+
+| Platform                | alass                     | ffsubsync                          |
+| ----------------------- | ------------------------- | ---------------------------------- |
+| Arch Linux              | `paru -S --needed alass`  | `paru -S --needed python-ffsubsync` |
+| Ubuntu, Debian, Fedora  | `cargo install alass-cli` | `pip install ffsubsync`             |
+| macOS                   | `brew install alass`      | `pip install ffsubsync`             |
+
+Hold `Shift` and click **Sync** in the subtitle sidebar to choose the engine. If SubMiner cannot find it on `PATH`, set its [executable path](/configuration#subtitle-sync).
 
 ## Updates
 

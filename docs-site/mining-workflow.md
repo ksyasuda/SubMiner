@@ -67,7 +67,7 @@ With a gamepad and keyboard-only mode on, you can mine without a mouse: move acr
 
 ## Fix subtitle timing (subsync)
 
-If the subtitles are out of sync, press `Ctrl+Alt+S` or click **Sync** in the [subtitle sidebar](/subtitle-sidebar). SubMiner picks the best-aligned reference (another subtitle track, a sidecar file, or speech in the video's audio), retimes the active subtitle with its built-in aligner, and loads the result back into the same slot. No external tool is needed.
+If the subtitles are out of sync, press `Ctrl+Alt+S` or click **Sync** in the [subtitle sidebar](/subtitle-sidebar). SubMiner automatically picks the best-aligned reference, retimes the active subtitle with its built-in aligner, and loads the result back into the same slot. It can sync against another subtitle file without any extra tools. Extracting embedded tracks and syncing against speech require `ffmpeg`.
 
 When it cannot sync confidently, it opens the guided sync modal instead (`Shift+click` **Sync** opens it directly, and `subsync.mode: "manual"` always opens it). There you can pick another reference, browse for a subtitle file, try external [alass](https://github.com/kaegi/alass) or [ffsubsync](https://github.com/smacke/ffsubsync) if installed, or apply a manual offset.
 
