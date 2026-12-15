@@ -52,6 +52,36 @@ function group(...children: HTMLElement[]) {
   return row;
 }
 
+function disclosure(label: string, style: string) {
+  const section = createElement('details', style);
+  const title = createElement('summary');
+  title.textContent = label;
+  section.append(title);
+  return section;
+}
+
+const groupingLabels = {
+  disabled: 'Off',
+  manual: 'Review before merging',
+  auto: 'Merge automatically',
+};
+
+const cardKindLabels = {
+  'word-and-sentence': 'Word and sentence',
+  click: 'Click to reveal',
+  sentence: 'Sentence',
+  audio: 'Audio',
+  none: 'Leave card type unchanged',
+};
+
+function noteTypeLabel(model: string) {
+  if (!model) return 'Choose a note type';
+  const family = familyFor(model);
+  if (family === 'Lapis') return model + ' (recommended)';
+  if (family === 'Kiku') return model + ' (duplicate grouping)';
+  return model;
+}
+
 function setFamily(choice: SetupChoice, family: Family, { values, target }: SetupDiscovery) {
   choice.family = family;
   const prefix = 'ankiConnect.is' + family;
@@ -85,7 +115,13 @@ export function openAnkiSetup(
   const connection = createElement('div');
   const options = createElement('div');
   const preview = createElement('div');
-  const summary = text('p', '');
+  const summary = createElement('div');
+  const mappings = disclosure('Customize field mappings', 'setup-mappings');
+  mappings.append(preview);
+  const advanced = disclosure('Advanced options', 'setup-advanced');
+  const controls = createElement('div');
+  advanced.append(controls);
+  const instructions = disclosure('Install Anki or add a note type', 'setup-help');
   const help = text(
     'p',
     'In Anki, use Tools → Add-ons → Get Add-ons with code 2055492159. Restart Anki and leave it open.',
@@ -94,18 +130,15 @@ export function openAnkiSetup(
   for (const link of ['Anki', 'AnkiConnect', 'Lapis', 'Kiku', 'Senren'] as const) {
     guides.append(button(link + ' ↗', () => void request({ action: 'open', link }), 'setup-link'));
   }
-  body.append(
+  instructions.append(
     help,
     guides,
     text(
       'p',
-      'New to mining? Start with Lapis. Kiku adds duplicate grouping. Import the example deck with File → Import in Anki, then Refresh.',
+      'Download the example deck for your note type. In Anki, choose File → Import, then return here and click Refresh.',
     ),
-    connection,
-    options,
-    summary,
-    preview,
   );
+  body.append(connection, instructions, options, summary, mappings, advanced);
   dialog.append(header, body, footer);
   document.body.append(dialog);
   dialog.onclose = () => dialog.remove();
@@ -116,6 +149,7 @@ export function openAnkiSetup(
   let busy = false;
   let valid = false;
   let applying = false;
+  let refreshRequired = false;
   dialog.oncancel = (event) => {
     if (applying) event.preventDefault();
   };
@@ -127,10 +161,10 @@ export function openAnkiSetup(
 
   function lock(value: boolean) {
     busy = value;
-    body.inert = busy;
+    body.inert = busy || refreshRequired;
     header.inert = applying;
     refresh.disabled = busy;
-    test.disabled = busy || !valid;
+    test.disabled = busy || refreshRequired || !valid;
     apply.disabled = test.disabled || data?.target.readOnly;
   }
 
@@ -138,30 +172,38 @@ export function openAnkiSetup(
     try {
       const result = await api.ankiSetup(input);
       if (result.ok) return result;
+      if (result.refreshRequired) refreshRequired = true;
       report(result.error, true);
     } catch (error) {
+      if (input.action === 'apply') refreshRequired = true;
       report(String(error), true);
     }
   }
 
   async function discover() {
     valid = false;
+    refreshRequired = false;
     lock(true);
     connection.replaceChildren();
+    mappings.hidden = advanced.hidden = true;
+    instructions.open = false;
     options.replaceChildren();
     preview.replaceChildren();
     summary.textContent = '';
     report('Checking AnkiConnect and dictionary settings…');
     const result = await request({ action: 'discover' });
     if (!result?.discovery) {
+      instructions.open = true;
       lock(false);
       return;
     }
     data = result.discovery;
-    const { target, models, values, decks, server, proxy } = data;
+    const { target, models, values, decks, server } = data;
     const deck =
       decks.find((d) => d === values['ankiConnect.deck']) ??
-      decks.find((d) => d === target.deck) ??
+      decks.find(
+        (d) => d === target.deck && !(target.backend === 'Hachidori' && d === 'Default'),
+      ) ??
       '';
     const active = families.find((f) => values['ankiConnect.is' + f + '.enabled'] === true);
     const model =
@@ -182,20 +224,7 @@ export function openAnkiSetup(
       mapping: [],
       fields: [],
     };
-    connection.append(
-      text('h3', 'AnkiConnect connected · ' + values['ankiConnect.url']),
-      text(
-        'p',
-        target.backend +
-          ' · ' +
-          target.name +
-          ' · ' +
-          (target.model || 'No note type') +
-          ' → ' +
-          (proxy ? 'Proxy ' : 'Direct ') +
-          server,
-      ),
-    );
+    connection.append(text('h3', 'Anki connected · ' + target.backend));
     if (data.deferredProxy)
       connection.append(
         text(
@@ -203,7 +232,7 @@ export function openAnkiSetup(
           'The proxy starts with playback. This check uses its upstream. Test again with a video open to verify the proxy.',
         ),
       );
-    if (target.server !== server)
+    if (!target.readOnly && target.server !== server)
       connection.append(
         text(
           'p',
@@ -225,13 +254,15 @@ export function openAnkiSetup(
       connection.append(
         text('p', 'Automatic filling is off. SubMiner fields require a manual update.'),
       );
-    if (!models.some((m) => familyFor(m) === 'Lapis'))
+    if (!model) {
+      instructions.open = true;
       connection.append(
         text(
           'p',
-          'Lapis is missing. Use the Lapis link above to import it, or choose an installed note type.',
+          'For your first deck, import Lapis. Choose Kiku if you want to group duplicate cards.',
         ),
       );
+    }
     await loadFields(model);
   }
 
@@ -239,9 +270,11 @@ export function openAnkiSetup(
     valid = false;
     lock(true);
     choice.model = model;
+    choice.kind = 'none';
     choice.fields = [];
     choice.mapping = [];
     const family = familyFor(model);
+    mappings.open = advanced.open = family === 'Custom';
     const current =
       model === data.target.model && family === 'Custom'
         ? families.find((f) => data.values['ankiConnect.is' + f + '.enabled'] === true)
@@ -265,7 +298,7 @@ export function openAnkiSetup(
         const flag = wordFlags[kind];
         choice.kind = result.values.includes(flag) ? kind : 'none';
       }
-      report('Test checks the connection and fields without saving or creating a note.');
+      report('Test setup checks the connection and fields without creating a note.');
     } catch (error) {
       report(String(error), true);
     } finally {
@@ -278,61 +311,88 @@ export function openAnkiSetup(
   function renderOptions() {
     const { decks, models } = data;
     const { model, deck, family, kind, grouping } = choice;
-    options.replaceChildren(
-      group(
-        picker(
-          'Deck',
-          ['', ...decks],
-          deck,
-          (next) => {
-            choice.deck = next;
-            renderPreview();
-          },
-          (name) => name || 'Choose a deck',
-        ),
-        picker(
-          'Note type',
-          ['', ...models],
-          model,
-          (next) => void loadFields(next),
-          (name) => name || 'Choose a note type',
-        ),
-        picker('SubMiner features', families, family, (next) => {
-          setFamily(choice, next, data);
-          renderOptions();
+    const destination = group(
+      picker(
+        'Deck',
+        ['', ...decks],
+        deck,
+        (next) => {
+          choice.deck = next;
           renderPreview();
-        }),
+        },
+        (name) => name || 'Choose a deck',
       ),
+      picker('Note type', ['', ...models], model, (next) => void loadFields(next), noteTypeLabel),
     );
+    destination.classList.add('setup-destination');
+    options.replaceChildren(destination);
     if (!decks.length) options.append(text('p', 'Create a deck in Anki, then Refresh.'));
-    if (!model) return;
-    const modes = group();
+    advanced.hidden = mappings.hidden = !choice.fields.length;
+    if (!choice.fields.length) return;
+
+    const modes = group(
+      picker('SubMiner features', families, family, (next) => {
+        setFamily(choice, next, data);
+        renderOptions();
+        renderPreview();
+      }),
+    );
     if (family === 'Lapis' || family === 'Kiku') {
       modes.append(
-        picker('Word card mode', WORD_CARD_KINDS, kind, (next) => {
-          choice.kind = next;
-          renderPreview();
-        }),
-      );
-    }
-    if (family === 'Kiku' || family === 'Senren') {
-      modes.append(
-        picker('Duplicate field grouping', groupingModes, grouping, (next) => {
-          choice.grouping = next;
-          choice.deleteDuplicate = false;
-          renderOptions();
-          renderPreview();
-        }),
-      );
-    }
-    options.append(modes);
-    if (family === 'Kiku' || family === 'Senren') {
-      options.append(
-        text(
-          'p',
-          'Disabled skips duplicate checks. Manual lets you review both cards. Auto merges new examples into the existing card.',
+        picker(
+          'Word card mode',
+          WORD_CARD_KINDS.filter(
+            (mode) => mode === 'none' || choice.fields.includes(wordFlags[mode]),
+          ),
+          kind,
+          (next) => {
+            choice.kind = next;
+            renderPreview();
+          },
+          (mode) => cardKindLabels[mode],
         ),
       );
+    }
+    controls.replaceChildren(
+      modes,
+      text('p', 'If you renamed a note type, choose its original features here.'),
+      text(
+        'p',
+        'AnkiConnect · ' +
+          data.values['ankiConnect.url'] +
+          ' · ' +
+          (data.proxy ? 'Proxy ' : 'Direct ') +
+          data.server,
+      ),
+    );
+    if (family === 'Kiku' || family === 'Senren') {
+      options.append(
+        picker(
+          'Duplicate field grouping',
+          groupingModes,
+          grouping,
+          (next) => {
+            choice.grouping = next;
+            choice.deleteDuplicate = false;
+            renderOptions();
+            renderPreview();
+          },
+          (mode) => groupingLabels[mode],
+        ),
+      );
+      if (grouping !== 'disabled') {
+        options.append(
+          text('p', 'Grouping combines new examples with an existing card for the same word.'),
+        );
+        if (data.target.preventsDuplicates) {
+          options.append(
+            text(
+              'p',
+              'Hachidori blocks duplicates. Choose “Add anyway” when mining or change the duplicate setting in Hachidori.',
+            ),
+          );
+        }
+      }
       if (grouping === 'auto') {
         const checkbox = createElement('input');
         checkbox.type = 'checkbox';
@@ -358,8 +418,32 @@ export function openAnkiSetup(
     summary.textContent = '';
     valid = false;
     if (!fields.length) return;
-    if (!busy) report('Review the preview, then test or apply.');
-    preview.append(text('h3', 'Field preview'));
+    if (!busy) report('Review the mappings, then test or apply.');
+    const assigned = createElement('dl', 'setup-sources');
+    const addSource = (source: string, items: Role[]) => {
+      const labels = items.filter((role) => mapping.includes(role)).map((role) => roles[role][0]);
+      if (!labels.length) return;
+      const name = createElement('dt');
+      name.textContent = source;
+      const content = createElement('dd');
+      content.textContent = labels.join(' · ');
+      assigned.append(name, content);
+    };
+    addSource(target.backend, [
+      'word',
+      'reading',
+      'furigana',
+      'glossary',
+      'mainDefinition',
+      'wordAudio',
+    ]);
+    addSource('SubMiner', ['sentence', 'audio', 'image', 'miscInfo']);
+    if (assigned.childElementCount) summary.append(assigned);
+    if (mapping.includes('keep'))
+      summary.append(
+        text('p', 'Existing templates are preserved. Expand the field mappings to review them.'),
+      );
+
     for (const [i, name] of fields.entries()) {
       const old = model === target.model ? target.fields[name] : undefined;
       const role = mapping[i]!;
@@ -393,31 +477,38 @@ export function openAnkiSetup(
       preview.append(group(select, text('span', source)));
     }
     try {
-      if (!choice.deck) throw new Error('Choose a deck in Anki or create one and refresh.');
       const { preserve } = buildSetupPlan(choice, target);
-      summary.textContent =
-        (preserve
-          ? 'Keeps the previous format and adds a new one first. '
-          : 'Updates ' + target.name + '. ') +
-        'Apply saves SubMiner settings and ' +
-        (target.backend === 'Yomitan'
-          ? 'enables Anki in Yomitan'
-          : 'updates the local Hachidori template') +
-        (choice.family === 'Lapis' ? '. Sentence cards will use ' + model : '') +
-        '.';
       const missing = [];
       if (!mapping.includes('audio') && data.values['ankiConnect.media.generateAudio'] === true)
         missing.push('sentence audio');
       if (!mapping.includes('image') && data.values['ankiConnect.media.generateImage'] === true)
         missing.push('screenshots');
       if (missing.length) {
-        summary.textContent +=
-          ' To avoid missing media warnings, map ' +
-          missing.join(' and ') +
-          ' or turn off generation in Mining & Anki.';
+        const warning = text(
+          'p',
+          'Map ' + missing.join(' and ') + ' below or turn off generation in Mining & Anki.',
+        );
+        warning.className = 'setup-warning';
+        summary.append(warning);
       }
-      valid = true;
+      if (!target.readOnly) {
+        summary.append(
+          text(
+            'p',
+            (preserve
+              ? 'Keeps the previous format and adds a new one first. '
+              : 'Updates ' + target.name + '. ') +
+              (target.backend === 'Yomitan'
+                ? 'Apply enables Anki in Yomitan.'
+                : 'Apply updates the local Hachidori template.') +
+              (choice.family === 'Lapis' ? ' Sentence cards use ' + model + '.' : ''),
+          ),
+        );
+      }
+      valid = Boolean(choice.deck);
+      if (!valid) report('Choose a deck or create one in Anki and click Refresh.');
     } catch (error) {
+      mappings.open = true;
       report(error instanceof Error ? error.message : String(error), true);
     }
     lock(busy);
@@ -442,6 +533,11 @@ export function openAnkiSetup(
     }
     applying = false;
     lock(false);
+    if (refreshRequired) {
+      if (!status.textContent?.toLowerCase().includes('refresh'))
+        status.append(' Click Refresh before trying again.');
+      refresh.focus();
+    }
   }
 
   void discover();

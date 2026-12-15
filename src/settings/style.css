@@ -891,7 +891,7 @@ code {
 }
 
 .anki-setup h3 {
-  margin: 20px 0 6px;
+  margin: 0 0 6px;
   color: var(--ctp-teal);
 }
 
@@ -904,6 +904,48 @@ code {
 .setup-body p {
   color: var(--muted);
   margin: 6px 0;
+  overflow-wrap: anywhere;
+}
+
+.setup-body details {
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.setup-body summary {
+  padding: 9px 0 3px;
+  cursor: pointer;
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+
+.setup-body .setup-help {
+  border: 0;
+  margin: 0;
+}
+
+.setup-body .setup-help summary {
+  padding-top: 0;
+  font-weight: 500;
+}
+
+.setup-sources {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 5px 18px;
+  padding: 12px 14px;
+  border-left: 3px solid var(--ctp-teal);
+  border-radius: 0 8px 8px 0;
+  background: var(--ctp-mantle);
+}
+
+.setup-sources dt {
+  font-weight: 700;
+  color: var(--ctp-teal);
+}
+
+.setup-sources dd {
+  margin: 0;
   overflow-wrap: anywhere;
 }
 
@@ -923,6 +965,7 @@ code {
 }
 
 .setup-body label {
+  display: block;
   flex: 1 1 160px;
   min-width: 0;
   margin-top: 10px;
@@ -953,6 +996,7 @@ code {
   margin: 0;
 }
 
+.setup-body .setup-warning,
 .setup-delete {
   color: var(--warn);
 }
@@ -963,6 +1007,28 @@ code {
   overflow-wrap: anywhere;
   max-height: 18vh;
   overflow: auto;
+}
+
+.anki-setup .secondary-button:disabled,
+.anki-setup .setup-body[inert] select {
+  opacity: 0.6;
+  cursor: default;
+}
+
+@media (max-width: 630px) {
+  .anki-setup > .setup-row:last-child {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .anki-setup [role='status'] {
+    flex-basis: 100%;
+  }
+
+  .setup-body .setup-row:has(> span) {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
 }
 
 .anki-setup .error[role='status'] {

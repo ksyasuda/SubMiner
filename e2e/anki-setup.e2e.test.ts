@@ -6,7 +6,9 @@ test(
   'Anki setup applies Lapis and Kiku without writing notes or discarding unrelated edits',
   { timeout: 120_000 },
   async () => {
-    const session = await startE2eSession();
+    const session = await startE2eSession({
+      config: { ankiConnect: { isLapis: { enabled: false } } },
+    });
     try {
       await session.runAppCommand('--settings');
       const page = await session.openPage('settings/index.html');
@@ -45,12 +47,38 @@ test(
         );
       }
       await waitForCheck();
+      const mappingDetails = "document.querySelector('.setup-mappings')";
+      const advanced = "document.querySelector('.setup-advanced')";
+      assert.equal(await page.evaluate(`${mappingDetails}.open || ${advanced}.open`), false);
+      assert.match(
+        await page.evaluate<string>(
+          "document.querySelector('.setup-destination label:last-child option:checked').textContent",
+        ),
+        /Lapis .*recommended/,
+      );
+      assert.match(
+        await page.evaluate<string>("document.querySelector('.setup-sources').textContent"),
+        /Yomitan.*Word.*SubMiner.*Sentence audio.*Screenshot/,
+      );
       const before = await page.evaluate(
         'window.configSettingsAPI.getSnapshot().then(s => s.values)',
       );
-      await page.evaluate(
-        `[...document.querySelectorAll('.anki-setup button')].find(b => b.textContent === 'Test setup').click()`,
+      const setupButton = (name: string) =>
+        `[...document.querySelectorAll('.anki-setup button')].find(b => b.textContent === ${JSON.stringify(name)})`;
+      // Another discovery invalidates the current preview. Refresh is the recovery path.
+      await page.evaluate("window.configSettingsAPI.ankiSetup({ action: 'discover' })");
+      await page.evaluate(`${setupButton('Test setup')}.click()`);
+      await page.waitFor(`${status}.classList.contains('error')`, { description: 'stale preview' });
+      assert.match(await page.evaluate<string>(`${status}.textContent`), /Refresh/);
+      assert.equal(
+        await page.evaluate(
+          `${setupButton('Test setup')}.disabled && ${setupButton('Apply')}.disabled`,
+        ),
+        true,
       );
+      await page.evaluate(`${setupButton('Refresh')}.click()`);
+      await waitForCheck();
+      await page.evaluate(`${setupButton('Test setup')}.click()`);
       await waitForCheck();
       assert.match(await page.evaluate<string>(`${status}.textContent`), /Passed/);
       assert.deepEqual(
@@ -64,6 +92,11 @@ test(
         });
         assert.equal(await page.evaluate(`${status}?.textContent ?? ''`), '');
         assert.equal(await page.evaluate(saveLabel), 'Save 1');
+        const banner = await page.evaluate<string>(
+          "document.getElementById('statusBanner').textContent",
+        );
+        assert.match(banner, /Anki setup saved/);
+        assert.doesNotMatch(banner, /restart/i);
       }
       await apply();
       const target = await page.evaluate<{
@@ -77,7 +110,7 @@ test(
       assert.equal(target.model, 'Lapis');
       assert.equal(target.fields.ExpressionAudio?.value, '{audio}');
       assert.equal(target.fields.SentenceAudio?.value, '');
-      session.anki.models.push('Kiku');
+      session.anki.models.push('Kiku', 'Custom note');
       await click('.setup-entry button');
       await waitForCheck();
       const choose = (label: string, value: string) =>
@@ -86,8 +119,12 @@ test(
         select.value = ${JSON.stringify(value)};
         select.dispatchEvent(new Event('change'));
       })()`);
+      await choose('Note type', 'Custom note');
+      await waitForCheck();
+      assert.equal(await page.evaluate(`${mappingDetails}.open && ${advanced}.open`), true);
       await choose('Note type', 'Kiku');
       await waitForCheck();
+      assert.equal(await page.evaluate(`${mappingDetails}.open || ${advanced}.open`), false);
       assert.equal(await page.evaluate("!!document.querySelector('.setup-delete')"), false);
       await choose('Duplicate field grouping', 'auto');
       assert.equal(
