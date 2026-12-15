@@ -88,13 +88,16 @@ Any URL yt-dlp supports plays the same way: `subminer 'https://...'`. SubMiner a
 subminer stats                     # start the immersion stats dashboard
 subminer settings                  # open the settings window
 subminer yt                        # browse YouTube; picked videos play in mpv
-subminer doctor                    # check dependencies, config, and the mpv socket
+subminer doctor                    # check the install and test the mpv connection
+subminer mpv status                # check just the connection while mpv is running
 subminer generate-subs video.mkv   # make Japanese subtitles from the audio
 subminer logs -e                   # export a log ZIP for bug reports
 subminer app --setup               # reopen first-run setup
 subminer app --plugin-action <id>/<name>  # run a plugin action
 subminer -u                        # update SubMiner
 ```
+
+`subminer doctor` can pass with mpv closed. If the socket still says `not ready` while a video is playing, see [Troubleshooting](/troubleshooting#diagnose-first).
 
 Two flags help early on:
 

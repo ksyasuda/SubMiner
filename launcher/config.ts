@@ -139,6 +139,10 @@ export function parseArgs(
     fail(message);
   }
 
+  // Doctor's report includes successful checks even when normal launcher logs are quiet.
+  if (cliResult.invocations.doctorTriggered && parsed.logLevel !== 'debug') {
+    parsed.logLevel = 'info';
+  }
   applyRootOptionsToArgs(parsed, cliResult.options, cliResult.rootTarget);
   applyInvocationsToArgs(parsed, cliResult.invocations);
   return parsed;

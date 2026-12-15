@@ -132,6 +132,7 @@ export interface Args {
   mpvIdle: boolean;
   mpvSocket: boolean;
   mpvStatus: boolean;
+  mpvExecutablePath?: string;
   mpvArgs: string;
   appPassthrough: boolean;
   appArgs: string[];
@@ -156,6 +157,7 @@ export interface LauncherJellyfinConfig {
 }
 
 export interface LauncherMpvConfig {
+  executablePath?: string;
   launchMode?: MpvLaunchMode;
   profile?: string;
   socketPath?: string;

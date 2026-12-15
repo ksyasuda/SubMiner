@@ -48,7 +48,7 @@ test('parseLauncherMpvConfig reads launch mode preference', () => {
   const parsed = parseLauncherMpvConfig({
     mpv: {
       launchMode: ' maximized ',
-      executablePath: 'ignored-here',
+      executablePath: ' /opt/mpv ',
       socketPath: '/tmp/custom.sock',
       backend: 'x11',
       autoStartSubMiner: false,
@@ -58,6 +58,7 @@ test('parseLauncherMpvConfig reads launch mode preference', () => {
   });
 
   assert.equal(parsed.launchMode, 'maximized');
+  assert.equal(parsed.executablePath, '/opt/mpv');
   assert.equal(parsed.socketPath, '/tmp/custom.sock');
   assert.equal(parsed.backend, 'x11');
   assert.equal(parsed.autoStartSubMiner, false);
@@ -205,6 +206,7 @@ test('parseLauncherMpvConfig reads configured mpv profile', () => {
       },
     }),
     {
+      executablePath: undefined,
       launchMode: undefined,
       socketPath: undefined,
       backend: undefined,
