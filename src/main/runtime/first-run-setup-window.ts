@@ -208,14 +208,13 @@ function renderFfmpegCard(ffmpeg: FfmpegSetupStatus): string {
     </div>`;
 }
 
-function renderSetupStatus(
-  model: Omit<SetupDictionaryStatus, 'dictionaryBackend'> & {
-    dictionaryView?: DictionaryView;
-    dictionaryBackend?: DictionaryBackend;
-    message?: string | null;
-  },
-  hasLegacyPlugin: boolean,
-): string {
+type SetupStatusModel = Omit<SetupDictionaryStatus, 'dictionaryBackend'> & {
+  dictionaryView?: DictionaryView;
+  dictionaryBackend?: DictionaryBackend;
+  message?: string | null;
+};
+
+function renderSetupStatus(model: SetupStatusModel, hasLegacyPlugin: boolean): string {
   const dictionaryName = model.dictionaryBackend === 'hachidori' ? 'Hachidori' : 'Yomitan';
   const host = model.hachidoriHost;
   const finishButtonLabel =
@@ -747,7 +746,7 @@ export function createOpenFirstRunSetupWindowHandler<
     closeWindow?: boolean;
     skipRender?: boolean;
     refreshOnFocus?: () => Promise<DictionaryRefresh>;
-    dictionaryStatus?: DictionaryRefresh;
+    dictionaryResult?: { refresh: () => Promise<DictionaryRefresh>; message?: string | null };
   } | void>;
   markSetupInProgress: () => Promise<unknown>;
   markSetupCancelled: () => Promise<unknown>;
@@ -760,6 +759,11 @@ export function createOpenFirstRunSetupWindowHandler<
   encodeURIComponent: (value: string) => string;
   logError: (message: string, error: unknown) => void;
 }) {
+  // An import can outlive its window. Deliver its result to the current setup page.
+  let showDictionaryResult:
+    | ((status: DictionaryRefresh | undefined, message?: string | null) => Promise<void>)
+    | undefined;
+
   return (): void => {
     if (deps.maybeFocusExistingSetupWindow()) {
       return;
@@ -770,12 +774,14 @@ export function createOpenFirstRunSetupWindowHandler<
     setupWindow.show?.();
     setupWindow.focus();
 
+    let lastStatus: SetupStatusModel | undefined;
     let hasLegacyPlugin = false;
     const render = async (): Promise<void> => {
       const model = await deps.getSetupSnapshot();
       if (setupWindow.isDestroyed()) {
         return;
       }
+      lastStatus = model;
       hasLegacyPlugin = Boolean(model.legacyMpvPluginPaths?.length);
       const html = deps.buildSetupHtml(model);
       if (setupWindow.isDestroyed()) {
@@ -792,8 +798,9 @@ export function createOpenFirstRunSetupWindowHandler<
     // forms in place and discard a slow result if another action supersedes it.
     let actionId = 0;
     let refreshOnFocus: (() => Promise<DictionaryRefresh>) | undefined;
-    const updateStatus = (status: DictionaryRefresh) => {
+    const updateStatus = (status: SetupStatusModel) => {
       if (setupWindow.isDestroyed()) return;
+      lastStatus = status;
       const html = renderSetupStatus(status, hasLegacyPlugin);
       return setupWindow.webContents.executeJavaScript(
         `document.getElementById('setup-status').innerHTML = ${JSON.stringify(html)};`,
@@ -823,8 +830,18 @@ export function createOpenFirstRunSetupWindowHandler<
           }
           return;
         }
-        if (result?.dictionaryStatus) {
-          await updateStatus(result.dictionaryStatus);
+        if (result?.dictionaryResult) {
+          const { refresh, message } = result.dictionaryResult;
+          let status: DictionaryRefresh;
+          try {
+            status = await refresh();
+          } catch (error) {
+            deps.logError('Failed refreshing setup dictionary status', error);
+            const warning = 'Could not check dictionaries. Try Refresh status.';
+            await showDictionaryResult?.(undefined, message ? message + ' ' + warning : warning);
+            return;
+          }
+          await showDictionaryResult?.(status, message);
           return;
         }
         if (result?.refreshOnFocus) {
@@ -859,6 +876,7 @@ export function createOpenFirstRunSetupWindowHandler<
           deps.logError('Failed marking first-run setup cancelled', error);
         });
       }
+      showDictionaryResult = undefined;
       deps.clearSetupWindow();
       if (
         (setupCompleted && deps.shouldQuitWhenClosedCompleted?.()) ||
@@ -868,9 +886,14 @@ export function createOpenFirstRunSetupWindowHandler<
       }
     });
 
-    void deps
+    const ready = deps
       .markSetupInProgress()
       .then(() => render())
       .catch((error) => deps.logError('Failed opening first-run setup window', error));
+    showDictionaryResult = async (status, message) => {
+      await ready;
+      const current = status ?? lastStatus;
+      if (current) await updateStatus({ ...current, message });
+    };
   };
 }

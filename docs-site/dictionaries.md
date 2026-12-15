@@ -13,7 +13,7 @@ In first-run setup, choose **Install selected** to download dictionaries into th
 
 - Use **Import ZIP** to choose a local Yomitan-format archive. Leave it compressed.
 - Setup skips installed recommendations, including dated editions. Use **Enable dictionary** for a disabled dictionary. For updates, ordering and profiles, open the backend's own settings.
-- If a download fails, **Retry** applies to that item. Successful imports stay installed.
+- If a download fails, **Retry** applies to that item. Successful imports stay installed. If setup cannot check the library after an import, it shows the last known status. Choose **Refresh status** before retrying the import.
 - **Refresh status** checks for a definition of 食べる, 日本 or 猫 in the active profile. **Verified** means a lookup returned a definition. A names-only or specialized dictionary may miss all three. You can still finish setup with it.
 
 SubMiner leaves external read-only Yomitan profiles alone. Manage those dictionaries in the original profile.

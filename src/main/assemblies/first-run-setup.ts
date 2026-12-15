@@ -348,7 +348,7 @@ export function createFirstRunSetupAssembly(deps: FirstRunSetupAssemblyDeps) {
         submission.action === 'enable-dictionary'
       ) {
         const message = await onboarding.run(submission);
-        return { dictionaryStatus: { ...(await refreshDictionaries()), message } };
+        return { dictionaryResult: { refresh: refreshDictionaries, message } };
       }
       if (
         submission.action === 'link-hachidori-host' ||
