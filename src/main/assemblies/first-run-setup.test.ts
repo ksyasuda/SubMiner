@@ -35,6 +35,7 @@ function makeDeps(configDir: string): FirstRunSetupAssemblyDeps {
     trashItem: lazy('trashItem'),
     writeShortcutLink: lazy('writeShortcutLink'),
     createBrowserWindow: lazy('createBrowserWindow'),
+    getWorkAreaSize: () => ({ width: 1024, height: 600 }),
     openDictionarySettings: lazy('openDictionarySettings'),
     openConfigSettingsWindow: lazy('openConfigSettingsWindow'),
     onSetupStateChanged: lazy('onSetupStateChanged'),

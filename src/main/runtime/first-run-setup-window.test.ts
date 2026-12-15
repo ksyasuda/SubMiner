@@ -1,7 +1,10 @@
 import test from 'node:test';
+import { EventEmitter } from 'node:events';
+import { runInNewContext } from 'node:vm';
 import assert from 'node:assert/strict';
 import {
   buildFirstRunSetupHtml,
+  type FirstRunSetupHtmlModel,
   createHandleFirstRunSetupNavigationHandler,
   createOpenFirstRunSetupWindowHandler,
   parseFirstRunSetupSubmissionUrl,
@@ -517,88 +520,118 @@ test('opening first-run setup skips rendering if window is destroyed after snaps
   assert.deepEqual(calls, ['set', 'show', 'focus', 'in-progress', 'snapshot']);
 });
 
-test('first-run setup action can skip rerender after launching another window', async () => {
+const freshWindowsSetup: FirstRunSetupHtmlModel = {
+  configReady: true,
+  dictionaryCount: 0,
+  canFinish: false,
+  externalYomitanConfigured: false,
+  pluginStatus: 'required',
+  pluginInstallPathSummary: null,
+  mpvExecutablePath: '',
+  mpvExecutablePathStatus: 'blank',
+  windowsMpvShortcuts: {
+    supported: true,
+    startMenuEnabled: true,
+    desktopEnabled: true,
+    startMenuInstalled: false,
+    desktopInstalled: false,
+    status: 'optional',
+  },
+  ffmpeg: { kind: 'missing', missing: ['ffmpeg', 'ffprobe'], downloadable: true },
+  commandLineLauncher: createCommandLineLauncherSnapshot(),
+  message: null,
+};
+
+test('fresh Windows setup puts dictionary actions and the blocker before optional tools', () => {
+  const html = buildFirstRunSetupHtml(freshWindowsSetup);
+  const blocker = html.indexOf('Install at least one Yomitan dictionary');
+  for (const action of ['Open Yomitan Settings', 'Refresh status', 'Finish setup']) {
+    const index = html.indexOf(action);
+    assert.ok(index > 0 && index < blocker, action);
+  }
+  for (const control of [
+    'Download FFmpeg',
+    'mpv executable path',
+    'Windows mpv launcher',
+    'Command line launcher',
+  ]) {
+    assert.ok(blocker < html.indexOf(control), control);
+  }
+});
+
+test('returning from dictionary settings updates only setup status once without refocusing', async () => {
+  const windowEvents = new EventEmitter();
+  const navigation = new EventEmitter();
+  const status = { innerHTML: '' };
   const calls: string[] = [];
-  let navigateHandler: ((event: unknown, url: string) => void) | undefined;
-  const handler = createOpenFirstRunSetupWindowHandler({
+  const setup = createOpenFirstRunSetupWindowHandler({
     maybeFocusExistingSetupWindow: () => false,
-    createSetupWindow: () =>
-      ({
-        webContents: {
-          on: (_event: 'will-navigate', callback: (event: unknown, url: string) => void) => {
-            navigateHandler = callback;
-          },
+    createSetupWindow: () => ({
+      webContents: {
+        on: navigation.on.bind(navigation),
+        executeJavaScript: async (code) => {
+          runInNewContext(code, {
+            document: {
+              getElementById: (id: string) => {
+                assert.equal(id, 'setup-status');
+                return status;
+              },
+            },
+          });
         },
-        loadURL: async () => {
-          calls.push('load');
-        },
-        on: () => {},
-        isDestroyed: () => false,
-        close: () => {},
-        show: () => calls.push('show'),
-        focus: () => calls.push('focus'),
-      }) as never,
-    getSetupSnapshot: async () => ({
-      configReady: true,
-      dictionaryCount: 1,
-      canFinish: true,
-      externalYomitanConfigured: false,
-      pluginStatus: 'installed',
-      pluginInstallPathSummary: null,
-      mpvExecutablePath: '',
-      mpvExecutablePathStatus: 'blank',
-      windowsMpvShortcuts: {
-        supported: false,
-        startMenuEnabled: true,
-        desktopEnabled: true,
-        startMenuInstalled: false,
-        desktopInstalled: false,
-        status: 'optional',
       },
-      ffmpeg: READY_FFMPEG,
-      commandLineLauncher: createCommandLineLauncherSnapshot(),
-      message: null,
+      loadURL: async () => calls.push('load'),
+      on: windowEvents.on.bind(windowEvents),
+      isDestroyed: () => false,
+      close: () => {},
+      show: () => calls.push('show'),
+      focus: () => calls.push('focus'),
     }),
-    buildSetupHtml: () => '<html></html>',
-    parseSubmissionUrl: (url) => parseFirstRunSetupSubmissionUrl(url),
-    handleAction: async () => {
-      calls.push('action');
-      return { skipRender: true };
+    getSetupSnapshot: async () => freshWindowsSetup,
+    buildSetupHtml: buildFirstRunSetupHtml,
+    parseSubmissionUrl: parseFirstRunSetupSubmissionUrl,
+    handleAction: async ({ action }) => {
+      if (action === 'open-config-settings') return { skipRender: true };
+      return {
+        refreshOnFocus: async () => {
+          calls.push('check');
+          return {
+            dictionaryBackend: 'yomitan',
+            configReady: true,
+            dictionaryCount: 1,
+            canFinish: true,
+            externalYomitanConfigured: false,
+          };
+        },
+      };
     },
-    markSetupInProgress: async () => {
-      calls.push('in-progress');
-    },
+    markSetupInProgress: async () => undefined,
     markSetupCancelled: async () => undefined,
-    isSetupCompleted: () => true,
+    isSetupCompleted: () => false,
     shouldQuitWhenClosedIncomplete: () => false,
     quitApp: () => {},
     clearSetupWindow: () => {},
-    setSetupWindow: () => {
-      calls.push('set');
-    },
-    encodeURIComponent: (value) => value,
-    logError: () => {},
+    setSetupWindow: () => {},
+    encodeURIComponent,
+    logError: (message, error) => assert.fail(message + String(error)),
   });
 
-  handler();
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  navigateHandler?.(
-    { preventDefault: () => calls.push('preventDefault') },
-    'subminer://first-run-setup?action=open-config-settings',
-  );
-  await new Promise((resolve) => setTimeout(resolve, 0));
-
-  assert.deepEqual(calls, [
-    'set',
-    'show',
-    'focus',
-    'in-progress',
-    'load',
-    'show',
-    'focus',
-    'preventDefault',
-    'action',
-  ]);
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  setup();
+  await settle();
+  calls.length = 0;
+  navigation.emit('will-navigate', {}, 'subminer://first-run-setup?action=open-config-settings');
+  await settle();
+  windowEvents.emit('focus');
+  navigation.emit('will-navigate', {}, 'subminer://first-run-setup?action=open-yomitan-settings');
+  await settle();
+  assert.deepEqual(calls, []);
+  windowEvents.emit('focus');
+  windowEvents.emit('focus');
+  await settle();
+  assert.deepEqual(calls, ['check']);
+  assert.match(status.innerHTML, /1 installed/);
+  assert.match(status.innerHTML, /<button class="primary" +onclick=[^>]+>Finish setup/);
 });
 
 test('closing incomplete first-run setup quits app outside background mode', async () => {

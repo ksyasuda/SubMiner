@@ -31,13 +31,16 @@ export interface SetupWindowsMpvShortcutSnapshot {
   message: string | null;
 }
 
-export interface SetupStatusSnapshot {
+export interface SetupDictionaryStatus {
   dictionaryBackend: DictionaryBackend;
   hachidoriHost?: HachidoriHostStatus;
   configReady: boolean;
   dictionaryCount: number;
   canFinish: boolean;
   externalYomitanConfigured: boolean;
+}
+
+export interface SetupStatusSnapshot extends SetupDictionaryStatus {
   pluginStatus: 'installed' | 'required' | 'failed';
   pluginInstallPathSummary: string | null;
   legacyMpvPluginPaths: string[];
@@ -55,6 +58,7 @@ export interface PluginInstallResult {
 }
 
 export interface FirstRunSetupService {
+  getDictionaryStatus: () => Promise<SetupDictionaryStatus>;
   ensureSetupStateInitialized: () => Promise<SetupStatusSnapshot>;
   getSetupStatus: () => Promise<SetupStatusSnapshot>;
   refreshStatus: (message?: string | null) => Promise<SetupStatusSnapshot>;
@@ -217,7 +221,6 @@ export function getFirstRunSetupCompletionMessage(snapshot: {
   configReady: boolean;
   dictionaryCount: number;
   externalYomitanConfigured: boolean;
-  pluginStatus: SetupStatusSnapshot['pluginStatus'];
 }): string | null {
   if (!snapshot.configReady) {
     return 'Create or provide the config file before finishing setup.';
@@ -375,15 +378,23 @@ export function createFirstRunSetupService(deps: {
     return state;
   };
 
+  const getDictionaryStatus = async (): Promise<SetupDictionaryStatus> => {
+    const status = await resolveYomitanSetupStatus({
+      configFilePaths,
+      getYomitanDictionaryCount: deps.getYomitanDictionaryCount,
+      getDictionaryBackend,
+      getHachidoriHostStatus: deps.getHachidoriHostStatus,
+      isExternalYomitanConfigured: deps.isExternalYomitanConfigured,
+    });
+    return {
+      ...status,
+      dictionaryBackend: getDictionaryBackend(),
+      canFinish: isYomitanSetupSatisfied(status),
+    };
+  };
+
   const buildSnapshot = async (state: SetupState, message: string | null = null) => {
-    const { configReady, dictionaryCount, externalYomitanConfigured, hachidoriHost } =
-      await resolveYomitanSetupStatus({
-        configFilePaths,
-        getYomitanDictionaryCount: deps.getYomitanDictionaryCount,
-        getDictionaryBackend,
-        getHachidoriHostStatus: deps.getHachidoriHostStatus,
-        isExternalYomitanConfigured: deps.isExternalYomitanConfigured,
-      });
+    const dictionaryStatus = await getDictionaryStatus();
     const pluginInstalled = await deps.detectPluginInstalled();
     const legacyMpvPluginCandidates = (await deps.detectLegacyMpvPluginCandidates?.()) ?? [];
     const detectedWindowsMpvShortcuts = isWindows
@@ -400,16 +411,7 @@ export function createFirstRunSetupService(deps: {
       installedWindowsMpvShortcuts,
     );
     return {
-      dictionaryBackend: getDictionaryBackend(),
-      hachidoriHost,
-      configReady,
-      dictionaryCount,
-      canFinish: isYomitanSetupSatisfied({
-        configReady,
-        dictionaryCount,
-        externalYomitanConfigured,
-      }),
-      externalYomitanConfigured,
+      ...dictionaryStatus,
       pluginStatus: getPluginStatus(state, pluginInstalled),
       pluginInstallPathSummary: state.pluginInstallPathSummary,
       legacyMpvPluginPaths: legacyMpvPluginCandidates.map((candidate) => candidate.path),
@@ -440,6 +442,7 @@ export function createFirstRunSetupService(deps: {
   };
 
   return {
+    getDictionaryStatus,
     ensureSetupStateInitialized: async () => {
       const stored = readStoredState();
       // Persist the active backend stamp so the launcher can tell which backend
@@ -448,19 +451,8 @@ export function createFirstRunSetupService(deps: {
         getSetupStateDictionaryBackend(stored) === getDictionaryBackend()
           ? stored
           : writeState(projectState(stored));
-      const { configReady, dictionaryCount, externalYomitanConfigured, hachidoriHost } =
-        await resolveYomitanSetupStatus({
-          configFilePaths,
-          getYomitanDictionaryCount: deps.getYomitanDictionaryCount,
-          getDictionaryBackend,
-          getHachidoriHostStatus: deps.getHachidoriHostStatus,
-          isExternalYomitanConfigured: deps.isExternalYomitanConfigured,
-        });
-      const canFinish = isYomitanSetupSatisfied({
-        configReady,
-        dictionaryCount,
-        externalYomitanConfigured,
-      });
+      const { configReady, dictionaryCount, externalYomitanConfigured, hachidoriHost, canFinish } =
+        await getDictionaryStatus();
       // A linked host is usually still connecting at startup, so an unreachable host
       // says nothing about its dictionaries; only a reachable empty host reopens setup.
       const hostUnreachable =

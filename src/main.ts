@@ -697,6 +697,7 @@ const firstRunSetup = createFirstRunSetupAssembly({
   writeShortcutLink: (shortcutPath, operation, details) =>
     shell.writeShortcutLink(shortcutPath, operation, details),
   createBrowserWindow: (options) => new BrowserWindow(options),
+  getWorkAreaSize: () => screen.getPrimaryDisplay().workAreaSize,
   openDictionarySettings: () => yomitan.openDictionarySettings(),
   openConfigSettingsWindow: () => settings.window.openWindow(),
   onSetupStateChanged: () => tray.refreshMenu(),
