@@ -31,7 +31,7 @@ Open **SubMiner Settings → Mining & Anki → Set up Anki**. You can also open 
 
 The assistant targets the first enabled Yomitan term format or the first Hachidori template. When switching note types or replacing existing marker text, it keeps the old format and adds the new one first. Other formats and profiles keep their mappings and decks. External Yomitan profiles are read-only. Use the preview to configure them manually or switch to the bundled profile and restart.
 
-If settings change during setup, **Refresh** and check the new preview before applying. For a connection failure, check AnkiConnect in **Tools → Add-ons**, restart Anki, then check the [proxy](#proxy-troubleshooting). If a save cannot be verified, compare the dictionary settings with **Mining & Anki** before mining.
+If settings change during setup, **Refresh** and check the new preview before applying. For a connection failure, check AnkiConnect in **Tools → Add-ons**, restart Anki, then check the [proxy](#proxy-troubleshooting). If the assistant reports that the config was saved but a live update failed, it keeps the new dictionary settings. Restart SubMiner before mining. If a save cannot be verified, compare the dictionary settings with **Mining & Anki** before mining.
 
 ## How cards get filled
 

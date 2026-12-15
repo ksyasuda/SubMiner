@@ -148,12 +148,20 @@ export function createAnkiSetupHandler(deps: SetupDeps) {
         `Could not verify the dictionary save. Check its settings and refresh. ${message(error)}`,
       );
     }
+    let saveAttempted = false;
     try {
       ensureCurrent();
+      saveAttempted = true;
       const saved = deps.savePatch(patch);
       if (!saved.ok) throw new Error(saved.error ?? 'Config save failed.');
       return { ok: true, saved };
     } catch (error) {
+      // Runtime updates can fail after the config has already been committed.
+      if (saveAttempted && deps.readConfigFile() !== file) {
+        throw new Error(
+          `${message(error)} Config was saved. Dictionary settings were kept. Restart SubMiner before retrying.`,
+        );
+      }
       try {
         await restore();
       } catch (rollback) {

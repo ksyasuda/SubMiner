@@ -21,7 +21,8 @@ async function fixture(running = true) {
   let file = '{"unrelated":true}';
   const writes: string[] = [];
   const endpoints: string[] = [];
-  let failSave = false;
+  let failSave: 'before' | 'after' | undefined;
+  let changeDuringApply = false;
   let failure = '';
   const setup = createAnkiSetupHandler({
     getConfig: () => config,
@@ -55,6 +56,7 @@ async function fixture(running = true) {
       apply: async (plan) => {
         endpoints.push(plan.server);
         writes.push('backend');
+        if (changeDuringApply) file = '{"external":true}';
         return async () => {
           writes.push('restore');
         };
@@ -67,7 +69,8 @@ async function fixture(running = true) {
         operations: patch.operations,
         previousWarnings: [],
       });
-      if (result.ok && !failSave) file = result.content;
+      if (result.ok && failSave !== 'before') file = result.content;
+      if (failSave === 'after') throw new Error('Runtime update failed.');
       return { ok: result.ok && !failSave, hotReloadFields: [], restartRequiredFields: [] };
     },
   });
@@ -93,11 +96,14 @@ async function fixture(running = true) {
     fields,
     endpoints,
     file: () => JSON.parse(file),
-    failSave: () => {
-      failSave = true;
+    failSave: (stage: 'before' | 'after') => {
+      failSave = stage;
     },
     failTest: () => {
       failure = 'unreachable';
+    },
+    changeFileDuringApply: () => {
+      changeDuringApply = true;
     },
     changeFile: () => {
       file = '{}';
@@ -159,11 +165,31 @@ test('unavailable proxy, changed config, read-only profile and stale non-first f
 
 test('failed config save restores the dictionary and invalidates the preview', async () => {
   const h = await fixture();
-  h.failSave();
+  h.failSave('before');
   const request = { action: 'apply', choice: h.choice } as const;
   assert.equal((await h.setup(request)).ok, false);
   assert.equal((await h.setup(request)).ok, false);
   assert.deepEqual(h.writes, ['backend', 'config', 'restore']);
+});
+
+test('a config edit during dictionary apply is preserved and rolls back the dictionary', async () => {
+  const h = await fixture();
+  h.changeFileDuringApply();
+  const result = await h.setup({ action: 'apply', choice: h.choice });
+  assert.ok(!result.ok);
+  assert.match(result.error, /Config changed.*Restored dictionary settings/);
+  assert.deepEqual(h.file(), { external: true });
+  assert.deepEqual(h.writes, ['backend', 'restore']);
+});
+
+test('an error after the config write keeps the matching dictionary settings', async () => {
+  const h = await fixture();
+  h.failSave('after');
+  const result = await h.setup({ action: 'apply', choice: h.choice });
+  assert.ok(!result.ok);
+  assert.match(result.error, /Runtime update failed.*Config was saved/);
+  assert.equal(h.file().ankiConnect.deck, h.choice.deck);
+  assert.deepEqual(h.writes, ['backend', 'config']);
 });
 
 test('Senren and custom models use actual installed field names and preserve the old format', async () => {

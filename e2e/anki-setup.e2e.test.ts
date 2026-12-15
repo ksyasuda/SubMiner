@@ -15,7 +15,17 @@ test(
       await page.waitFor("document.querySelectorAll('.category-button').length > 2", {
         description: 'settings categories',
       });
-      await click('.field-row .reset-button');
+      const search = (query: string) =>
+        page.evaluate(`(() => {
+          const input = document.getElementById('searchInput');
+          input.value = ${JSON.stringify(query)};
+          input.dispatchEvent(new Event('input'));
+        })()`);
+      const unrelated = 'subtitleStyle.autoPauseVideoOnHover';
+      await search('Pause Video On Hover - Subtitles');
+      assert.equal(await page.evaluate("document.querySelector('.field-row input').checked"), true);
+      await click('.field-row input');
+      await search('');
       const saveLabel = "document.getElementById('saveButton').textContent";
       assert.equal(await page.evaluate(saveLabel), 'Save 1');
       await page.evaluate(
@@ -85,9 +95,12 @@ test(
         false,
       );
       await apply();
+      await click('#saveButton');
+      await page.waitFor(`${saveLabel} === 'Save'`, { description: 'saving the pending edit' });
       const values = await page.evaluate<Record<string, unknown>>(
         'window.configSettingsAPI.getSnapshot().then(s => s.values)',
       );
+      assert.equal(values[unrelated], false);
       assert.equal(values['ankiConnect.isKiku.enabled'], true);
       assert.equal(values['ankiConnect.isLapis.enabled'], false);
       assert.equal(values['ankiConnect.isKiku.fieldGrouping'], 'auto');
