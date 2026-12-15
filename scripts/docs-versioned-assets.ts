@@ -11,14 +11,18 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-export function collectSharedAssetPaths(publicAssetsDir: string): Set<string> {
-  if (!existsSync(publicAssetsDir)) {
-    return new Set();
-  }
+export function collectSharedAssetPaths(mainDir: string, stableDir: string): Set<string> {
+  const shared = new Set<string>();
+  if (!existsSync(mainDir)) return shared;
 
-  return new Set(
-    walkFiles(publicAssetsDir).map((file) => relative(publicAssetsDir, file).split('\\').join('/')),
-  );
+  for (const file of walkFiles(mainDir)) {
+    const path = relative(mainDir, file).split('\\').join('/');
+    const stableFile = join(stableDir, path);
+    if (existsSync(stableFile) && readFileSync(file).equals(readFileSync(stableFile))) {
+      shared.add(path);
+    }
+  }
+  return shared;
 }
 
 export function rewriteSharedAssetReferences(

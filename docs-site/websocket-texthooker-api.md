@@ -1,3 +1,8 @@
+---
+title: Stream Japanese subtitles to a texthooker with WebSockets
+description: Enable the local texthooker page, receive plain or annotated subtitle text, and build your own client using the SubMiner WebSocket API.
+---
+
 # WebSocket and texthooker API
 
 SubMiner streams the current subtitle over local WebSockets and serves a texthooker page, so browser tools and your own scripts can follow along. This page is the reference for building a client. If you only want subtitles in a browser tab for Yomitan, see [Texthooker page](#texthooker-integration-guide).

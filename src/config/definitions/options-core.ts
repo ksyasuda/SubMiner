@@ -729,7 +729,7 @@ export function buildCoreConfigOptionRegistry(
       kind: 'string',
       defaultValue: defaultConfig.shortcuts.toggleVisibleOverlayGlobal,
       description:
-        'Global accelerator that toggles overlay visibility from anywhere on the system. Use null to disable.',
+        'Toggle overlay visibility while the overlay or mpv with the SubMiner plugin has focus. Use null to disable.',
     },
     {
       path: 'shortcuts.copySubtitle',

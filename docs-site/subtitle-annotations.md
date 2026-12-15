@@ -1,8 +1,13 @@
+---
+title: Highlight Japanese vocabulary and JLPT levels in mpv
+description: Color words by frequency or JLPT level, recognize names, and use your Anki vocabulary to highlight lines with one new word.
+---
+
 # Subtitle annotations
 
 SubMiner can color and underline words in the subtitle overlay: words you already know, the one new word in an N+1 line, common words, JLPT levels, and character names. Each layer is off by default and works on its own, so turn on only the ones you want.
 
-Yomitan splits the subtitle into words, so your installed Yomitan dictionaries and their order decide where word boundaries fall. Grammar words such as particles (`は`), auxiliaries (`です`), and endings like `んです` stay hoverable but never get annotation colors.
+The [active dictionary backend](/dictionaries) splits subtitles into words. The installed dictionaries and their order can affect word boundaries. Grammar words such as particles (`は`), auxiliaries (`です`), and endings like `んです` stay hoverable but never get annotation colors.
 
 Defaults for every key below are in the [configuration reference](/configuration).
 
@@ -63,7 +68,7 @@ Needs: the same Anki setup as [known words](#known-words) (`ankiConnect.knownWor
 
 Colors words by how common they are, so a rare word in an easy line stands out.
 
-Needs: at least one frequency dictionary installed in Yomitan. When several are installed, SubMiner uses them in your Yomitan priority order. Occurrence-count dictionaries are skipped. You can also point `sourcePath` at a folder of Yomitan-format frequency files as a fallback.
+In Yomitan, install a frequency dictionary. When several are installed, SubMiner uses them in your Yomitan priority order. Occurrence-count dictionaries are skipped. You can also point `sourcePath` at a folder of Yomitan-format frequency files as a fallback. Hachidori uses ranks returned with dictionary entries. See [linked host behavior](/dictionaries#external-dictionary-host).
 
 | Key                                              | What it does                                                           |
 | ------------------------------------------------ | ---------------------------------------------------------------------- |

@@ -1,3 +1,8 @@
+---
+title: Find anime subtitle tracks using TsukiHime
+description: Search anime releases in the SubMiner overlay and download a matching subtitle track for playback in mpv.
+---
+
 # TsukiHime integration
 
 [TsukiHime](https://tsukihime.org) extracts the subtitle tracks from anime torrent releases and hosts them for download. SubMiner searches it from the overlay, so you can grab Japanese or secondary-language subtitles for the current episode without a torrent client. Most releases carry only English subtitles, so [Jimaku](/jimaku-integration) is usually the better source for Japanese.

@@ -1,3 +1,8 @@
+---
+title: SubMiner playback and mining demos
+description: Watch SubMiner look up Japanese words, find subtitles, and create Anki cards in recorded mpv sessions.
+---
+
 # Feature demos
 
 Short recordings from real playback sessions.
@@ -58,7 +63,7 @@ Mirror subtitles to an external texthooker page so browser extensions can read t
 ::: info VIDEO COMING SOON
 :::
 
-<style>
+<style scoped>
 video {
   width: 100%;
   border-radius: 12px;

@@ -1,3 +1,8 @@
+---
+title: Write a JavaScript plugin for SubMiner
+description: Add keyboard actions and overlay panels, react to playback events, and build a plugin that explains the current subtitle.
+---
+
 # Plugins
 
 Plugins are JavaScript files that SubMiner loads at startup. A plugin can react to playback, run code on a timer, add actions you bind to keys, run programs, and show results in an overlay panel, all without rebuilding SubMiner.

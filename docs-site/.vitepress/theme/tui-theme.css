@@ -35,7 +35,7 @@
     sans-serif;
   --tui-transition: 180ms ease;
 
-  /* Theme-specific values — overridden in .dark below */
+  /* Dark mode overrides these values below. */
   --tui-nav-bg: color-mix(in srgb, var(--vp-c-bg-alt) 88%, transparent);
   --tui-table-hover-bg: color-mix(in srgb, var(--vp-c-bg-soft) 80%, transparent);
   --tui-link-underline: color-mix(in srgb, var(--vp-c-brand-1) 40%, transparent);
@@ -551,6 +551,12 @@ body {
   content: ']';
   opacity: 0.5;
   margin-left: 2px;
+}
+
+.VPHero .hero-platforms {
+  margin-top: 16px;
+  color: var(--vp-c-text-2);
+  font: 500 13px/1.5 var(--tui-font-mono);
 }
 
 .VPHero .image-container .image-bg {

@@ -1,4 +1,6 @@
 ---
+title: Configure the mpv overlay, dictionaries, and Anki settings
+description: Find SubMiner's config.jsonc options, default values, and restart requirements for subtitle styling, keyboard shortcuts, integrations, and playback.
 outline: [2, 3]
 ---
 
@@ -8,7 +10,7 @@ outline: [2, 3]
 import { withBase } from 'vitepress';
 </script>
 
-All SubMiner settings live in one file, `config.jsonc`. Most of them are also editable in the Settings window, so you rarely need to edit the file by hand. This page lists every config block with its keys and defaults.
+Most SubMiner settings are available in the [Settings window](#settings) and saved in `config.jsonc`. Start with [common settings](/common-settings) for short examples. [Dictionary settings](/dictionaries) and [sync devices](/sync#sync-window) are managed separately.
 
 ## Config file {#configuration-file}
 
@@ -61,7 +63,7 @@ These apply live:
 - `ankiConnect.knownWords` (`highlightEnabled`, `refreshMinutes`, `addMinedWordsImmediately`, `matchMode`, `decks`) and `ankiConnect.nPlusOne.*`
 - `ankiConnect.isLapis.sentenceCardModel`, `isKiku.fieldGrouping`, `isSenren.fieldGrouping`, `lapisKiku.wordCardKind`
 
-These are read at the start of the next operation, so changes take effect on the next request or run: `jimaku`, `tmdb`, `subsync`, `subtitleGeneration`, `notifications`.
+These are read at the start of the next operation, so changes take effect on the next request or run: `jimaku`, `tmdb`, `subsync`, `subtitleGeneration`, `notifications`, `jellyfin.episodePlaylist`.
 
 Everything else needs a restart.
 
@@ -71,7 +73,7 @@ Everything else needs a restart.
 
 `dictionaryBackend` accepts `"yomitan"` or `"hachidori"`. The default is defined in the [generated configuration example](/config.example.jsonc). Restart SubMiner after changing it. The tray shows the selected backend's settings, and the global dictionary-settings shortcut follows the same selection.
 
-Each backend stores its own dictionaries and mining settings. `yomitan.externalProfilePath` applies only to Yomitan. See [Hachidori setup](./usage.md#hachidori-setup) before switching an existing installation.
+Each backend stores its own dictionaries and mining settings. `yomitan.externalProfilePath` applies only to Yomitan. See [Hachidori setup](/dictionaries#hachidori-setup) before switching an existing installation.
 
 ### Logging
 
@@ -314,7 +316,7 @@ Adds a modal for choosing mpv's primary and secondary subtitle tracks. Open it w
 
 ### Controller support
 
-Gamepad input for the overlay, through the browser Gamepad API. Most actions only work while keyboard-only mode is on; the toggle for that mode, the secondary subtitle hold (`controller.bindings.holdSecondarySub`), pause (`toggleMpvPause`) and the subtitle line actions (`previousSubtitle`, `nextSubtitle`, `replaySubtitle`, `playNextSubtitle`) work either way. Use the `Alt+C` modal to pick a controller and learn bindings, and `Alt+Shift+C` to see raw button and axis values. Default button actions are in [Controller support](/usage#controller-support).
+Gamepad input for the overlay, through the browser Gamepad API. Most actions only work while keyboard-only mode is on; the toggle for that mode, the secondary subtitle hold (`controller.bindings.holdSecondarySub`), pause (`toggleMpvPause`) and the subtitle line actions (`previousSubtitle`, `nextSubtitle`, `replaySubtitle`, `playNextSubtitle`) work either way. Use the `Alt+C` modal to pick a controller and learn bindings, and `Alt+Shift+C` to see raw button and axis values. Default button actions are in [Controller support](/controller).
 
 | Key                                | Default  | What it does                                                                                                                                                                                                                  |
 | ---------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -329,7 +331,7 @@ Gamepad input for the overlay, through the browser Gamepad API. Most actions onl
 | `controller.repeatDelayMs`         | `320`    | Delay before a held button repeats                                                                                                                                                                                            |
 | `controller.repeatIntervalMs`      | `120`    | Repeat interval for held buttons                                                                                                                                                                                              |
 
-Bindings, including the media timing review and duplicate card dialog layouts, are set with `Alt+C` learn mode, which saves them per controller. Learn can also record a [combo](/usage#controller-support), saved on the binding as an optional `hold` input in the same form:
+Bindings, including the media timing review and duplicate card dialog layouts, are set with `Alt+C` learn mode, which saves them per controller. Learn can also record a [combo](/controller#combos), saved on the binding as an optional `hold` input in the same form:
 
 ```jsonc
 "nextAudio": { "kind": "button", "buttonIndex": 15, "hold": { "kind": "button", "buttonIndex": 4 } }
@@ -339,7 +341,7 @@ Bindings, including the media timing review and duplicate card dialog layouts, a
 
 ### AnkiConnect
 
-Creates and updates Anki cards with sentence, audio, and screenshot. Needs the [AnkiConnect](https://github.com/FooSoft/anki-connect) add-on and ffmpeg. See [Anki integration](/anki-integration) for setup, the proxy, and media options in detail.
+Creates and updates Anki cards with sentence, audio, and screenshot. Requires [AnkiConnect](https://ankiweb.net/shared/info/2055492159) and uses FFmpeg for media. See [Anki integration](/anki-integration) for setup, the proxy, and media options in detail.
 
 ```json
 {
@@ -477,7 +479,7 @@ Search and download Japanese subtitles from [Jimaku](https://jimaku.cc). See [Ji
 
 | Key                                         | Default               | What it does                                                                      |
 | ------------------------------------------- | --------------------- | --------------------------------------------------------------------------------- |
-| `jimaku.apiKey`                             | `""`                  | API key. Optional, but raises your rate limit                                     |
+| `jimaku.apiKey`                             | `""`                  | Required for searches unless `apiKeyCommand` supplies it                           |
 | `jimaku.apiKeyCommand`                      | `""`                  | Shell command that prints the key. Use instead of `apiKey`                        |
 | `jimaku.apiBaseUrl`                         | `"https://jimaku.cc"` | API base URL                                                                      |
 | `jimaku.languagePreference`                 | `"ja"`                | Preferred language: `ja`, `en`, or `none`                                         |
@@ -521,9 +523,7 @@ Transcribes Japanese subtitles locally with whisper.cpp. Open it with `Ctrl+Shif
 
 ### Subtitle sync
 
-Built-in alass-based subtitle alignment works out of the box with no extra sync binary required. Press `Ctrl+Alt+S` (`shortcuts.triggerSubsync`) or click **Sync** in the [subtitle sidebar](/subtitle-sidebar) to sync automatically: SubMiner inspects loaded, embedded, and sidecar subtitle tracks, strips signs and songs, checks reference alignment against the video's audio (falling back to built-in speech detection when no aligned reference subtitle is available), and opens the guided modal whenever it cannot finish cleanly on its own.
-
-Optional external [`alass`](https://github.com/kaegi/alass) and [`ffsubsync`](https://github.com/smacke/ffsubsync) binaries are also supported in the guided modal when installed.
+Press `Ctrl+Alt+S` or click **Sync** in the [subtitle sidebar](/subtitle-sidebar). See [Subtitle sync](/subtitle-sync) for reference selection, external engines, and restoring a backup.
 
 | Key                      | Default  | What it does                                                                                                                      |
 | ------------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------- |
@@ -599,7 +599,7 @@ Records watch sessions, subtitle lines, and mining in a local SQLite database th
 | `immersionTracking.queueCap`                     | `1000`       | Queue size. The oldest writes drop when full                      |
 | `immersionTracking.payloadCapBytes`              | `256`        | Maximum event payload size before truncation                      |
 | `immersionTracking.maintenanceIntervalMs`        | `86400000`   | How often pruning and rollups run (24 h)                          |
-| `immersionTracking.retentionMode`                | `"preset"`   | `preset` uses `retentionPreset`. `advanced` uses `retention.*`    |
+| `immersionTracking.retentionMode`                | `"preset"`   | [Presets and explicit overrides](/immersion-tracking#retention)    |
 | `immersionTracking.retentionPreset`              | `"balanced"` | `minimal`, `balanced`, or `deep-history`                          |
 | `immersionTracking.retention.eventsDays`         | `0`          | Days to keep raw events. `0` keeps everything                     |
 | `immersionTracking.retention.telemetryDays`      | `0`          | Days to keep telemetry                                            |
@@ -617,7 +617,7 @@ A local web dashboard at `http://127.0.0.1:<serverPort>`, also available as an o
 
 | Key                     | Default       | What it does                                                       |
 | ----------------------- | ------------- | ------------------------------------------------------------------ |
-| `stats.toggleKey`       | `"Backquote"` | Key that toggles the stats overlay (overlay focus only)            |
+| `stats.toggleKey`       | `"Backquote"` | Key that toggles the stats overlay                                 |
 | `stats.markWatchedKey`  | `"KeyW"`      | Key that marks the video watched and plays the next playlist entry |
 | `stats.serverPort`      | `6969`        | Dashboard port                                                     |
 | `stats.autoStartServer` | `true`        | Start the dashboard server once tracking is active                 |

@@ -1,3 +1,8 @@
+---
+title: Electron IPC and mpv runtime contracts
+description: Find SubMiner’s channel definitions, payload validators, runtime sockets, and the steps for adding a new IPC action.
+---
+
 # IPC + runtime contracts
 
 The Electron main and renderer processes talk only through IPC channels. The renderer is an untrusted surface: it loads Yomitan and renders subtitle text SubMiner did not write. Every payload that crosses the bridge goes through a validator before domain code sees it.

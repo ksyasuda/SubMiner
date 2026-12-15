@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DefaultTheme, HeadConfig, TransformContext, UserConfig } from 'vitepress';
+import { currentGuides } from './stable-pages';
 
 const DOCS_HOSTNAME = 'https://docs.subminer.moe';
 const PLAUSIBLE_PROXY_HOSTNAME = 'https://worker.sudacode.com';
@@ -148,13 +149,14 @@ function sitemapUrlToPage(url: string): string {
   return route ? `${route}.md` : 'index.md';
 }
 
-// VitePress derives <lastmod> by running `git log` inside its source dir. Production
-// builds point that at an untracked snapshot of the release tag, so the lookup comes
-// back empty and the sitemap ships with no dates at all. Resolve it from the tracked
-// checkout at the ref being built instead.
+// Production renders untracked snapshots. Look up each page in its source history.
 function lastModifiedFor(url: string): string | undefined {
-  const ref = docsVersion && docsVersion !== 'main' ? docsVersion : 'HEAD';
-  const result = spawnSync('git', ['log', '-1', '--format=%cI', ref, '--', sitemapUrlToPage(url)], {
+  const page = sitemapUrlToPage(url);
+  const ref =
+    currentGuides.has(page) || !docsVersion || docsVersion === 'main' ? 'HEAD' : docsVersion;
+  // The versions list is generated from tags and changes with each stable release.
+  const paths = page === 'versions.md' ? [] : [page];
+  const result = spawnSync('git', ['log', '-1', '--format=%cI', ref, '--', ...paths], {
     cwd: repoDocsDir,
     encoding: 'utf8',
   });
@@ -179,7 +181,9 @@ const sitemap: UserConfig['sitemap'] = isIndexableChannel
 const nav: DefaultTheme.NavItem[] = [
   { text: 'Home', link: '/' },
   { text: 'Get Started', link: '/installation' },
-  { text: 'Mining', link: '/mining-workflow' },
+  hasPageForLink('/first-card')
+    ? { text: 'First Card', link: '/first-card' }
+    : { text: 'Mining', link: '/mining-workflow' },
   { text: 'Configuration', link: '/configuration' },
   { text: 'Changelog', link: '/changelog' },
   { text: 'Troubleshooting', link: '/troubleshooting' },
@@ -192,36 +196,61 @@ const sidebar: DefaultTheme.SidebarItem[] = [
     items: [
       { text: 'Overview', link: '/' },
       { text: 'Installation', link: '/installation' },
-      { text: 'Usage', link: '/usage' },
+      { text: 'Yomitan in mpv', link: '/mpv-yomitan' },
+      { text: 'Your First Card', link: '/first-card' },
+      { text: 'Everyday Usage', link: '/usage' },
+    ],
+  },
+  {
+    text: 'Mining & Learning',
+    items: [
+      { text: 'Dictionary Setup', link: '/dictionaries' },
       { text: 'Mining Workflow', link: '/mining-workflow' },
-      { text: 'Launcher Script', link: '/launcher-script' },
+      { text: 'Anki Integration', link: '/anki-integration' },
+      { text: 'Subtitle Annotations', link: '/subtitle-annotations' },
+      { text: 'Character Dictionary', link: '/character-dictionary' },
+      { text: 'Keyboard Shortcuts', link: '/shortcuts' },
+      { text: 'Controller Setup', link: '/controller' },
+    ],
+  },
+  {
+    text: 'Subtitles',
+    items: [
+      { text: 'Tracks & Formats', link: '/subtitles' },
+      { text: 'Subtitle Sidebar', link: '/subtitle-sidebar' },
+      { text: 'Jimaku', link: '/jimaku-integration' },
+      { text: 'TsukiHime', link: '/tsukihime-integration' },
+      { text: 'Subtitle Sync', link: '/subtitle-sync' },
+      { text: 'Subtitle Generation', link: '/subtitle-generation' },
+    ],
+  },
+  {
+    text: 'Playback & Integrations',
+    items: [
+      { text: 'mpv Plugin', link: '/mpv-plugin' },
+      { text: 'YouTube', link: '/youtube-integration' },
+      { text: 'Jellyfin', link: '/jellyfin-integration' },
+      { text: 'AniList', link: '/anilist-integration' },
+      { text: 'AniSkip', link: '/aniskip-integration' },
+    ],
+  },
+  {
+    text: 'Tracking & Data',
+    items: [
+      { text: 'Immersion Tracking', link: '/immersion-tracking' },
+      { text: 'Sync Between Machines', link: '/sync' },
+      { text: 'Backup & Migration', link: '/backup' },
+      { text: 'Privacy & Network Activity', link: '/privacy' },
     ],
   },
   {
     text: 'Reference',
     items: [
       { text: 'Configuration', link: '/configuration' },
-      { text: 'Keyboard Shortcuts', link: '/shortcuts' },
-      { text: 'Subtitle Annotations', link: '/subtitle-annotations' },
-      { text: 'Subtitle Sidebar', link: '/subtitle-sidebar' },
-      { text: 'Immersion Tracking', link: '/immersion-tracking' },
+      { text: 'Common Settings', link: '/common-settings' },
+      { text: 'Launcher Commands', link: '/launcher-script' },
       { text: 'Troubleshooting', link: '/troubleshooting' },
-    ],
-  },
-  {
-    text: 'Integrations',
-    items: [
-      { text: 'MPV Plugin', link: '/mpv-plugin' },
-      { text: 'Anki', link: '/anki-integration' },
-      { text: 'Jellyfin', link: '/jellyfin-integration' },
-      { text: 'YouTube', link: '/youtube-integration' },
-      { text: 'Jimaku', link: '/jimaku-integration' },
-      { text: 'Subtitle Generation', link: '/subtitle-generation' },
-      { text: 'TsukiHime', link: '/tsukihime-integration' },
-      { text: 'AniList', link: '/anilist-integration' },
-      { text: 'AniSkip', link: '/aniskip-integration' },
-      { text: 'Character Dictionary', link: '/character-dictionary' },
-      { text: 'Plugins', link: '/plugins' },
+      { text: 'Changelog', link: '/changelog' },
     ],
   },
   {
@@ -229,9 +258,9 @@ const sidebar: DefaultTheme.SidebarItem[] = [
     items: [
       { text: 'Building & Testing', link: '/development' },
       { text: 'Architecture', link: '/architecture' },
+      { text: 'Plugins', link: '/plugins' },
       { text: 'IPC + Runtime Contracts', link: '/ipc-contracts' },
       { text: 'WebSocket + Texthooker API', link: '/websocket-texthooker-api' },
-      { text: 'Changelog', link: '/changelog' },
     ],
   },
 ];
@@ -239,7 +268,7 @@ const sidebar: DefaultTheme.SidebarItem[] = [
 const config: UserConfig = {
   title: 'SubMiner Docs',
   description:
-    'SubMiner: an MPV immersion-mining overlay with Yomitan and AnkiConnect integration.',
+    'Learn Japanese in mpv with Yomitan or Hachidori, Anki mining, and immersion tracking.',
   base,
   ...(outDir ? { outDir } : {}),
   head: [

@@ -3,7 +3,7 @@
 # Verification
 
 Status: active  
-Last verified: 2026-10-05
+Last verified: 2026-12-12
 Owner: Kyle Yasuda  
 Read when: selecting the right verification lane for a change
 
@@ -34,8 +34,8 @@ Read when: selecting the right verification lane for a change
   discovered `src/**` test lane. The coverage runner returns the failing test's
   status, so CI does not rerun that lane through `test:fast`. Launcher unit and
   script tests still run separately because they are outside the coverage lane.
-- Launcher smoke artifacts are uploaded after `test:env` fails. CI does not rerun
-  launcher smoke solely to collect the same artifacts.
+- On failure the reusable gate uploads available launcher smoke artifacts from
+  `.tmp/launcher-smoke/` without running launcher smoke again.
 
 ## Default Handoff Gate
 

@@ -1,13 +1,14 @@
 ---
 layout: home
 
-title: SubMiner
-titleTemplate: Immersion Mining Workflow for MPV
+title: Set up Yomitan and Anki in mpv
+description: Set up Yomitan in mpv, look up Japanese subtitles, and mine Anki cards with audio and screenshots. Find guides for Windows, macOS, and Linux.
 
 hero:
   name: SubMiner
-  text: Immersion Mining for MPV
-  tagline: Watch, look up a word, and get an Anki card with audio and a screenshot. Without pausing your show.
+  text: Learn Japanese in mpv
+  tagline: Look up Japanese subtitles with Yomitan and make Anki cards with audio and screenshots from the scene.
+  platforms: Windows · macOS · Linux
   image:
     src: /assets/SubMiner.png
     alt: SubMiner logo
@@ -16,73 +17,73 @@ hero:
       text: Install
       link: /installation
     - theme: alt
-      text: Explore workflow
-      link: /mining-workflow
+      text: Mine your first word
+      link: /first-card
 
 features:
   - icon:
       src: /assets/mpv.svg
       alt: mpv icon
     title: Built for mpv
-    details: Reads subtitle state over mpv's IPC socket. Launch with the wrapper script or the mpv plugin. There is no separate bridge process to run.
+    details: Open a video with SubMiner or connect to your existing mpv setup. Use the mouse, keyboard, or a controller.
     link: /usage
     linkText: How it works
   - icon:
       src: /assets/yomitan-icon.svg
       alt: Yomitan logo
-    title: Bundled Yomitan
-    details: A Yomitan instance is bundled and preconfigured. Hover a word in the subtitle overlay to look it up and mine it.
-    link: /mining-workflow
-    linkText: Mining workflow
+    title: Yomitan Integration
+    details: Hover over a word to see its reading and definition in Yomitan. You can also use Hachidori.
+    link: /mpv-yomitan
+    linkText: Set up Yomitan
   - icon:
       src: /assets/anki-card.svg
       alt: Anki card icon
-    title: Anki card enrichment
-    details: New cards get the subtitle line, an audio clip cut to the line timing, and a screenshot from that moment.
+    title: Anki Card Mining
+    details: Save a word or a whole sentence to Anki with the subtitle, dialogue audio, and a screenshot from the scene.
     link: /anki-integration
     linkText: Anki integration
   - icon:
       src: /assets/highlight.svg
       alt: Highlight icon
-    title: Reading annotations
-    details: N+1 targeting, character-name matching, frequency highlighting, and JLPT tagging, drawn onto the subtitle line as it plays.
+    title: Reading Annotations
+    details: Highlight words by frequency or JLPT level, recognize character names, and spot lines with one new word.
     link: /subtitle-annotations
     linkText: Annotation details
   - icon:
-      src: /assets/video.svg
-      alt: Video playback icon
-    title: YouTube playback
-    details: Pass a YouTube URL or a ytsearch target. SubMiner picks a subtitle track for the video and loads it.
-    link: /usage#youtube-playback
-    linkText: YouTube playback
-  - icon:
-      src: /assets/jellyfin.svg
-      alt: Jellyfin icon
-    title: Jellyfin integration
-    details: Browse your Jellyfin library from the overlay and play a title through mpv. Subtitles and mining work the same as with local files.
-    link: /jellyfin-integration
-    linkText: Jellyfin setup
-  - icon:
       src: /assets/subtitle-download.svg
       alt: Subtitle download icon
-    title: Subtitle download and sync
-    details: Search Jimaku or TsukiHime and download a track, then sync it automatically with SubMiner's built-in alass-based aligner and speech fallback (or optional external alass/ffsubsync). Both run from the overlay.
-    link: /jimaku-integration
-    linkText: Jimaku integration
+    title: Subtitle Download & Sync
+    details: Download a track from Jimaku or TsukiHime, then align it to another track or the dialogue.
+    link: /subtitle-sync
+    linkText: How to sync subtitles
+  - icon:
+      src: /assets/subtitle-generation.svg
+      alt: Microphone with an audio waveform
+    title: Subtitle Generation
+    details: No Japanese subtitles? Use Whisper on your computer to transcribe the dialogue and load the subtitles in mpv.
+    link: /subtitle-generation
+    linkText: Set up Whisper
   - icon:
       src: /assets/tokenization.svg
       alt: Tracking chart icon
-    title: Stats dashboard
-    details: A local dashboard with session history, streak calendars, word frequency, and per-series progress. You can mine cards from lines you already watched.
+    title: Immersion Tracking
+    details: Track watch time and vocabulary growth in a local dashboard. Search past subtitles to mine words you missed.
     link: /immersion-tracking
-    linkText: Dashboard & tracking
+    linkText: Explore the dashboard
   - icon:
-      src: /assets/cross-platform.svg
-      alt: Cross-platform icon
-    title: Cross-platform
-    details: Runs on Linux (Hyprland, Sway, X11), macOS, and Windows. Overlay positioning is handled per compositor rather than assuming one window manager.
-    link: /installation
-    linkText: Platform setup
+      src: /assets/video.svg
+      alt: YouTube play button
+    title: YouTube Playback
+    details: Open a YouTube link or search from the launcher. SubMiner loads Japanese captions so you can look up words in mpv.
+    link: /youtube-integration
+    linkText: Set up YouTube
+  - icon:
+      src: /assets/jellyfin.svg
+      alt: Jellyfin logo
+    title: Jellyfin Integration
+    details: Browse your library or cast an episode from a Jellyfin client. Look up words and mine cards as you stream.
+    link: /jellyfin-integration
+    linkText: Connect Jellyfin
 ---
 
 <script setup>
@@ -98,19 +99,19 @@ const demoAssetVersion = '20260819-1';
       <div class="workflow-step" style="animation-delay: 0ms">
         <div class="step-number">01</div>
         <div class="step-title">Start</div>
-        <div class="step-desc">Launch through the wrapper, or from an mpv setup you already have.</div>
+        <div class="step-desc">Open a video with Japanese subtitles in mpv.</div>
       </div>
       <div class="workflow-connector" aria-hidden="true"></div>
       <div class="workflow-step" style="animation-delay: 60ms">
         <div class="step-number">02</div>
         <div class="step-title">Lookup</div>
-        <div class="step-desc">Hover a token in the overlay to open the Yomitan popup for that word.</div>
+        <div class="step-desc">Hover a word to see its reading and definition.</div>
       </div>
       <div class="workflow-connector" aria-hidden="true"></div>
       <div class="workflow-step" style="animation-delay: 120ms">
         <div class="step-number">03</div>
         <div class="step-title">Mine</div>
-        <div class="step-desc">Add the word from Yomitan, or mine the whole line as a sentence card.</div>
+        <div class="step-desc">Add the word from the popup or mine the whole line as a sentence card.</div>
       </div>
       <div class="workflow-connector" aria-hidden="true"></div>
       <div class="workflow-step" style="animation-delay: 180ms">

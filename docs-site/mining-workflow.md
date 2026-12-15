@@ -1,18 +1,23 @@
+---
+title: Mine Japanese words and sentences from mpv subtitles
+description: Create word and sentence cards in Anki, combine several subtitle lines, update your last note, and handle repeated words.
+---
+
 # Mining workflow
 
-SubMiner turns lines from the video you are watching into Anki cards. You look up a word on the overlay, add it with Yomitan, and SubMiner fills in the sentence, an audio clip, and a screenshot. For Anki setup, field mapping, and media options, see [Anki integration](/anki-integration).
+[Set up your first card](/first-card) before you start. A **word card** comes from a dictionary entry. A **sentence card** starts with the whole subtitle line and skips the lookup.
 
 ## Look up a word
 
 1. Hover the subtitle line on the overlay. Each word is its own hover target.
-2. Press your Yomitan scan key or modifier (whatever your Yomitan profile uses, for example `Shift`).
-3. The Yomitan popup opens for that word.
+2. Hold your scan modifier if your dictionary profile requires it (try `Shift`).
+3. Pick the definition you want in the Yomitan or Hachidori popup.
 
-Playback pauses while you hover the subtitle and while the Yomitan popup is open. Turn this off with `subtitleStyle.autoPauseVideoOnHover` and `subtitleStyle.autoPauseVideoOnYomitanPopup`.
+Playback pauses while you hover the subtitle and while the dictionary popup is open. Turn this off with `subtitleStyle.autoPauseVideoOnHover` and `subtitleStyle.autoPauseVideoOnYomitanPopup`.
 
 ## Add a word card
 
-Click the add button in the Yomitan popup. SubMiner sees the new note and fills it in:
+Click the add button in the dictionary popup. SubMiner fills in these fields on the new note.
 
 | Field    | Content                                                |
 | -------- | ------------------------------------------------------ |
@@ -21,7 +26,7 @@ Click the add button in the Yomitan popup. SubMiner sees the new note and fills 
 | Image    | A screenshot, or an animated AVIF clip of the line     |
 | MiscInfo | Source file name and timestamp                         |
 
-Which note fields receive each item is set in [`ankiConnect.fields`](/anki-integration#field-mapping). With the default proxy mode the card is filled as soon as Yomitan adds it. If you disable the proxy, SubMiner polls Anki and fills the card a few seconds later.
+Which note fields receive each item is set in [`ankiConnect.fields`](/anki-integration#field-mapping). With the default proxy mode the card is filled as soon as the dictionary adds it. If you disable the proxy, SubMiner polls Anki and fills the card a few seconds later.
 
 ## Update the last card by hand
 
@@ -61,17 +66,17 @@ The overlay has a primary subtitle bar (the Japanese line you mine from) and a s
 
 Set the starting modes with `subtitleStyle.primaryDefaultMode` and `secondarySub.defaultMode`. The full list of keys is on [Keyboard shortcuts](/shortcuts).
 
+## Keyboard-only mining
+
+Focus the overlay, press `Ctrl/Cmd+Shift+Y`, and move with `H` or `L`. Press `Ctrl/Cmd+Y` to look up the selected word and `M` to mine the popup entry. Press `Ctrl/Cmd+Shift+Y` again to leave. See [all keyboard-only controls](/shortcuts#keyboard-only-mining).
+
 ## Controller
 
-With a gamepad and keyboard-only mode on, you can mine without a mouse: move across words with the left stick, look up with `A`, mine with `X`, and close the popup with `B`. The keyboard keeps working alongside it. See [controller support](/usage#controller-support).
+With [controller support](/controller) enabled, press **Y** to enter keyboard-only mode. Select a word with the left stick, look it up with **A**, mine with **X**, and close the popup with **B**.
 
 ## Fix subtitle timing (subsync)
 
-If the subtitles are out of sync, press `Ctrl+Alt+S` or click **Sync** in the [subtitle sidebar](/subtitle-sidebar). SubMiner automatically picks the best-aligned reference, retimes the active subtitle with its built-in aligner, and loads the result back into the same slot. It can sync against another subtitle file without any extra tools. Extracting embedded tracks and syncing against speech require `ffmpeg`.
-
-When it cannot sync confidently, it opens the guided sync modal instead (`Shift+click` **Sync** opens it directly, and `subsync.mode: "manual"` always opens it). There you can pick another reference, browse for a subtitle file, try external [alass](https://github.com/kaegi/alass) or [ffsubsync](https://github.com/smacke/ffsubsync) if installed, or apply a manual offset.
-
-Audio-based sync and ffsubsync need a local video file, so remote streams such as Jellyfin or yt-dlp URLs can only sync against a subtitle reference. Their streamed subtitle tracks are downloaded for the sync, and the retimed copy loads from a temp file. See [Troubleshooting](/troubleshooting#subtitle-sync-subsync) if a sync keeps falling back to the modal.
+Press `Ctrl+Alt+S` or click **Sync** in the [subtitle sidebar](/subtitle-sidebar). **Sync rewrites local external subtitles by default** and saves the first original as `<file>.orig`. Set `subsync.replace` to `false` before syncing to keep the source untouched. See [Subtitle sync](/subtitle-sync) for reference selection, guided alignment, and undo instructions.
 
 ## Texthooker
 

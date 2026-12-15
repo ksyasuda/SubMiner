@@ -1,8 +1,13 @@
+---
+title: Mine Anki cards from mpv with Yomitan or Hachidori
+description: Map AnkiConnect fields, review audio timing, capture screenshots, and handle duplicate cards with Lapis, Kiku, Senren, or your own note type.
+---
+
 # Anki integration
 
 SubMiner talks to Anki through the [AnkiConnect](https://ankiweb.net/shared/info/2055492159) add-on. It fills new cards with the sentence, an audio clip, and a screenshot, and can create sentence cards and merge duplicate words. It is built for the [Lapis](https://github.com/donkuri/lapis), [Kiku](https://kiku.youyoumu.my.id/), and [Senren](https://github.com/BrenoAqua/Senren) note types, but works with any note type once you map its fields.
 
-For the day-to-day flow, see [Mining workflow](/mining-workflow). Every key on this page, with its default, is listed in the [AnkiConnect config reference](/configuration#ankiconnect).
+New to mining? [Create your first card](/first-card). For the day-to-day flow, see [Mining workflow](/mining-workflow). Every key on this page, with its default, is listed in the [AnkiConnect config reference](/configuration#ankiconnect).
 
 ## Prerequisites
 
@@ -10,8 +15,9 @@ For the day-to-day flow, see [Mining workflow](/mining-workflow). Every key on t
 2. Install AnkiConnect (add-on code `2055492159`).
 3. Install FFmpeg and make sure it is on your `PATH`, or download it from first-run setup. SubMiner uses it for audio and images.
 4. Keep Anki running while you mine.
+5. In the bundled Yomitan, turn on **Enable Anki integration** and [configure a card format](/first-card#_3-connect-yomitan-to-your-deck). For Hachidori, [check the first template](#hachidori-settings-from-subminer).
 
-If you changed AnkiConnect's port, set `ankiConnect.url` to match.
+If you changed AnkiConnect's port, check both `ankiConnect.url` and the proxy's `ankiConnect.proxy.upstreamUrl`.
 
 ## How cards get filled
 
@@ -46,7 +52,7 @@ Clients must send notes to the proxy (`http://127.0.0.1:8766` here), not to Anki
 
 ### Hachidori settings from SubMiner
 
-With the [Hachidori backend](/usage#hachidori-setup), SubMiner fills Hachidori's first Anki template from your `ankiConnect` settings on startup and whenever you open Hachidori Settings:
+With the [Hachidori backend](/dictionaries#hachidori-setup), SubMiner fills Hachidori's first Anki template from your `ankiConnect` settings on startup and whenever you open Hachidori Settings:
 
 - The deck always follows `ankiConnect.deck`, because polling only looks for new cards in that deck.
 - While the template still has Hachidori's default `hachidori` tag, the configured tags are added ahead of it so cards carry both. Tags you edit in Hachidori settings are kept as written.
@@ -132,7 +138,7 @@ Hachidori prepares downloadable word audio before it saves a note through the pr
 
 Animated AVIF needs an FFmpeg build with an AV1 encoder (`libaom-av1`, `libsvtav1`, or `librav1e`).
 
-Media settings apply to the next card without a restart.
+Changes to `normalizeAudio`, `mirrorMpvVolume`, and `reviewTiming` apply to the next card. Restart SubMiner after changing other media settings, such as image format or audio padding. See [hot-reload](/configuration#hot-reload-behavior).
 
 ### Review media timing
 
@@ -162,7 +168,7 @@ When you cancel, you can go back to editing, keep the original timing, create th
 
 #### With a controller
 
-With [controller support](/usage#controller-support) on, the dialog has its own controller layout, and each button shows its controller shortcut once SubMiner has seen a controller, which takes one button press after connecting it. It works with or without keyboard-only mode, and the controller's usual actions pause until the dialog closes. Buttons that were already held when the dialog opened, such as the mine button, wait for a fresh press.
+With [controller support](/controller) on, the dialog has its own controller layout, and each button shows its controller shortcut once SubMiner has seen a controller, which takes one button press after connecting it. It works with or without keyboard-only mode, and the controller's usual actions pause until the dialog closes. Buttons that were already held when the dialog opened, such as the mine button, wait for a fresh press.
 
 `A`, `B`, `X` and `Y` mean the letters printed on your controller. Pick your controller's **Button Style** in `Alt+C`: choose Nintendo if A is on the right and B at the bottom (Switch-style and many 8BitDo pads). On PlayStation, `A` is ╳, `B` ○, `X` □ and `Y` △, and the shortcuts on screen show those symbols.
 
@@ -267,7 +273,7 @@ The manual dialog cancels itself after 90 seconds. Identical entries are not ded
 
 ### With a controller {#field-grouping-with-a-controller}
 
-With [controller support](/usage#controller-support) on, the dialog has its own controller layout, and each control shows its controller shortcut once SubMiner has seen a controller. Like the [media timing review](#with-a-controller), it works with or without keyboard-only mode, `A`/`B`/`X`/`Y` are the printed letters (set by **Button Style** in `Alt+C`), and a button already held when the dialog opens waits for a fresh press.
+With [controller support](/controller) on, the dialog has its own controller layout, and each control shows its controller shortcut once SubMiner has seen a controller. Like the [media timing review](#with-a-controller), it works with or without keyboard-only mode, `A`/`B`/`X`/`Y` are the printed letters (set by **Button Style** in `Alt+C`), and a button already held when the dialog opens waits for a fresh press.
 
 | Controller         | Choosing the card                 | Merge preview           |
 | ------------------ | --------------------------------- | ----------------------- |

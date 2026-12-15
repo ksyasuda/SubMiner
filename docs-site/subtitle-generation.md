@@ -1,11 +1,16 @@
+---
+title: Generate Japanese subtitles locally with Whisper
+description: Transcribe Japanese dialogue into an SRT file using whisper.cpp. Choose a model, prepare FFmpeg, and load the subtitles in mpv.
+---
+
 # Japanese subtitle generation
 
 When a video has no Japanese subtitles, SubMiner can transcribe its audio into a Japanese SRT with [whisper.cpp](https://github.com/ggml-org/whisper.cpp). Everything runs on your computer. You only need internet access to download a model.
 
 ## Setup
 
-1. Install whisper.cpp's `whisper-cli` and FFmpeg (including `ffprobe`). SubMiner downloads models but not these programs.
-2. Make sure they are on your `PATH`, or set their paths under **Settings > Integrations > Japanese Subtitle Generation** (`whisperPath`, `ffmpegPath`, `ffprobePath`).
+1. Install whisper.cpp's `whisper-cli`. You also need FFmpeg and `ffprobe`, which [first-run setup](/installation#_3-launch-and-first-run-setup) can download.
+2. Make sure manually installed tools are on your `PATH`, or set their paths under **Settings > Integrations > Japanese Subtitle Generation** (`whisperPath`, `ffmpegPath`, `ffprobePath`).
 3. Pick a model. Either choose one in the generation modal and click **Download model**, or set `subtitleGeneration.modelPath` to a multilingual whisper.cpp GGML `.bin` file you already have. English-only models and Python Whisper checkpoints do not work.
 
 Downloaded models go to `models/whisper/` next to your SubMiner config file. A configured `modelPath` always wins over the modal's choice.

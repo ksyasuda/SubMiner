@@ -1,3 +1,8 @@
+---
+title: Troubleshoot mpv, Yomitan, and Anki in SubMiner
+description: Diagnose a missing overlay, empty subtitle bar, or dictionary popup that won’t open. Check AnkiConnect and restore missing card media.
+---
+
 # Troubleshooting
 
 Find your symptom below. If you saw an error message, search this page for its text.
@@ -34,7 +39,7 @@ The default level is `warn`. `--dev` and `--debug` switch the app into dev mode 
 
 SubMiner reads subtitles from mpv over an IPC socket (a named pipe on Windows). If the paths do not match, the overlay appears but stays empty.
 
-- The `subminer` launcher sets the socket for you. If you start mpv yourself, pass `--input-ipc-server=/tmp/subminer-socket`.
+- The `subminer` launcher sets the socket for you. If you [start mpv yourself](/installation#launching-mpv-yourself), check the socket or Windows named pipe and start the overlay.
 - If you changed `mpv.socketPath`, use the same path in your mpv config.
 
 SubMiner reconnects on its own if mpv restarts.
@@ -77,7 +82,7 @@ If the position is only slightly off, right-click and drag the subtitle text to 
 
 ## Hovering a word shows no popup
 
-If you have not set up dictionaries yet, start with [Yomitan setup](/usage#yomitan-setup).
+If you have not set up dictionaries yet, start with [Yomitan setup](/dictionaries#yomitan-setup).
 
 - Open Yomitan settings (`Alt+Shift+Y` or `SubMiner.AppImage --yomitan`) and confirm at least one dictionary is imported and enabled.
 - If `yomitan.externalProfilePath` is set, manage dictionaries in that external profile. SubMiner opens it read-only and has no settings window of its own in that mode.
@@ -101,11 +106,15 @@ The bundled Yomitan is missing. Re-download the AppImage, or place an unpacked Y
 
 ## "MeCab not found on system"
 
-This is informational. Tokenization uses Yomitan, not MeCab. Install MeCab only if you want to silence the message:
+Lookups still work without MeCab. It adds part-of-speech information that helps SubMiner avoid highlighting grammar words. To install it, use the command for your platform.
 
-- Arch: `sudo pacman -S mecab mecab-ipadic`
+- Arch: `paru -S --needed mecab-git mecab-ipadic`
 - Ubuntu/Debian: `sudo apt install mecab libmecab-dev mecab-ipadic-utf8`
 - macOS: `brew install mecab mecab-ipadic`
+
+## No Add button in the popup
+
+Open the active dictionary settings with `Alt+Shift+Y`. For Yomitan, check **Enable Anki integration** and the **Expression** card format. For Hachidori, check the first template. See [your first card](/first-card) for the deck, model, and field setup.
 
 ## "AnkiConnect: unable to connect"
 
@@ -130,7 +139,7 @@ SubMiner has no timing for the current line yet. This happens when paused before
 
 ## "FFmpeg not found"
 
-Audio clips and screenshots need FFmpeg. Without it, cards are still created with empty media fields.
+Audio clips and screenshots need FFmpeg. Reopen setup with `subminer app --setup` and choose **Download FFmpeg**, or install it through your package manager.
 
 - Arch: `sudo pacman -S ffmpeg`
 - Ubuntu/Debian: `sudo apt install ffmpeg`
@@ -144,7 +153,7 @@ Audio clips and screenshots need FFmpeg. Without it, cards are still created wit
 
 ## Subtitle sync (subsync)
 
-SubMiner includes a built-in alass-based aligner and speech-activity fallback (using `ffmpeg`, or Silero VAD if configured for [subtitle generation](/subtitle-generation)), so external `alass` and `ffsubsync` are optional.
+Start with the [built-in sync guide](/subtitle-sync). The external engines are optional.
 
 **Automatic sync opens the guided modal instead of applying immediately**:
 
@@ -194,7 +203,7 @@ Another app or your desktop already uses `Alt+Shift+Y` (Yomitan settings). Free 
 
 ## Overlay shortcuts do nothing
 
-Overlay shortcuts only work while the overlay has focus. Click the overlay, or press `Alt+Shift+O` with mpv or the overlay focused.
+Fixed overlay controls need overlay focus. The [mpv plugin](/mpv-plugin) also handles configured shortcuts while mpv has focus. Click the overlay, or press `Alt+Shift+O` with mpv or the overlay focused.
 
 ## An mpv key does nothing over the overlay
 

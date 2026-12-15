@@ -1,3 +1,8 @@
+---
+title: Read and replay subtitles in the mpv sidebar
+description: Open the transcript next to your video, copy Japanese dialogue, and jump back to a subtitle line without searching the timeline.
+---
+
 # Subtitle sidebar
 
 The subtitle sidebar lists every line of the current subtitle file in a scrollable panel next to mpv. Use it to reread lines you missed, look ahead, jump to any line, or copy a stretch of dialogue.
@@ -7,12 +12,12 @@ The subtitle sidebar lists every line of the current subtitle file in a scrollab
 Press `\` to open or close it. The sidebar is on by default. Set `subtitleSidebar.enabled` to `false` to turn it off, or `subtitleSidebar.autoOpen` to `true` to open it at startup.
 
 - Click a line to seek to it. With a line focused from the keyboard, `Enter` seeks to it.
-- Click **Sync** in the sidebar header to automatically sync the active subtitle track (`Shift+click` opens the guided sync modal directly).
+- Click **Sync** to [align the active track](/subtitle-sync). Local subtitle files are rewritten with a one-time `.orig` backup unless you set `subsync.replace` to `false`. Hold `Shift` while clicking for guided sync.
 - The current line is highlighted and kept in view as playback moves (`autoScroll`).
 - Hovering the list pauses playback (`pauseVideoOnHover`).
 - Switching media or subtitle track updates the list.
 
-The sidebar needs a subtitle file SubMiner can parse. Tracks that mpv renders itself, such as embedded ASS tracks, leave it empty. With no lines loaded, the sidebar shows a **Generate Japanese subtitles** button that opens [subtitle generation](/subtitle-generation). You can also open generation any time with `Ctrl+Shift+G`.
+The sidebar needs a text file or a track SubMiner can extract. For local video, FFmpeg can extract embedded ASS and other [supported text tracks](/subtitles#which-subtitles-work). Image subtitles and some remote tracks have no usable transcript. With no lines loaded, the sidebar shows a **Generate Japanese subtitles** button that opens [subtitle generation](/subtitle-generation). You can also open generation any time with `Ctrl+Shift+G`.
 
 For karaoke and animated ASS subtitles, SubMiner merges the per-frame effect lines into one clean line per cue.
 

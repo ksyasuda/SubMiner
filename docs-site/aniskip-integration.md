@@ -1,3 +1,8 @@
+---
+title: Skip anime openings and endings in mpv with AniSkip
+description: Use chapter markers and AniSkip timestamps to skip intros and outros, configure your skip key, and fix mismatched episodes.
+---
+
 # AniSkip integration
 
 SubMiner finds an anime's opening and ending so you can skip either with one key. It reads the file's own chapters first and asks [AniSkip](https://aniskip.com) for anything they lack.

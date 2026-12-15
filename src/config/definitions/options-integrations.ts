@@ -445,7 +445,7 @@ export function buildIntegrationConfigOptionRegistry(
       kind: 'string',
       defaultValue: defaultConfig.jimaku.apiKey,
       description:
-        'Jimaku API key. Optional but recommended for higher rate limits. Get one for free at https://jimaku.cc.',
+        'Jimaku searches require an API key. Set apiKey or apiKeyCommand. Get a free key at https://jimaku.cc.',
     },
     {
       path: 'jimaku.apiKeyCommand',

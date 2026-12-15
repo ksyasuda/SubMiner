@@ -1,3 +1,8 @@
+---
+title: Find Japanese subtitles in mpv with Jimaku
+description: Set up a Jimaku API key, find matching anime or live-action subtitles, and load a track directly from the overlay.
+---
+
 # Jimaku integration
 
 [Jimaku](https://jimaku.cc) is a community archive of Japanese subtitles for anime and live action. SubMiner searches it from the overlay, downloads the file you pick, and loads it into mpv.

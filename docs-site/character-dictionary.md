@@ -1,6 +1,11 @@
+---
+title: Recognize anime character names in Japanese subtitles
+description: Build a character dictionary from AniList to see names, portraits, voice actors, and roles in your dictionary popup.
+---
+
 # Character dictionary
 
-SubMiner builds a Yomitan dictionary of the characters in the show you are watching, using data from [AniList](https://anilist.co). Character names in subtitles get their own color, and hovering one shows the character's portrait, role, voice actor, and description.
+SubMiner builds a dictionary of the characters in the show you are watching, using data from [AniList](https://anilist.co). Character names in subtitles get their own color, and hovering one shows the character's portrait, role, voice actor, and description.
 
 Ordinary dictionaries rarely contain character names, so without this every name counts as an unknown word and throws off [N+1 highlighting](/subtitle-annotations#n-1-word-highlighting).
 
@@ -21,7 +26,7 @@ Ordinary dictionaries rarely contain character names, so without this every name
 
 No AniList account is needed. Logging in to AniList is only for [watch progress sync](/anilist-integration).
 
-The character dictionary does not work when `yomitan.externalProfilePath` is set, because SubMiner then uses another app's Yomitan profile read-only.
+When using Yomitan with `yomitan.externalProfilePath`, the profile is read-only and character dictionaries are unavailable. Hachidori can also [send the dictionary to a linked host](/dictionaries#external-dictionary-host).
 
 ## What happens when you play something
 
@@ -29,7 +34,7 @@ When a new show starts, SubMiner:
 
 1. Guesses the title from the filename and finds it on AniList.
 2. Downloads the cast list and portraits.
-3. Builds the dictionary and imports it into SubMiner's Yomitan.
+3. Builds the dictionary and imports it into the active dictionary backend.
 
 A notification shows each step. Once it says the dictionary is ready, names match from the next subtitle line.
 

@@ -3,13 +3,36 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { dedupeVersionedPublicAssets, rewriteSharedAssetReferences } from './docs-versioned-assets';
+import {
+  collectSharedAssetPaths,
+  dedupeVersionedPublicAssets,
+  rewriteSharedAssetReferences,
+} from './docs-versioned-assets';
 
 function tempDir() {
   return mkdtempSync(join(tmpdir(), 'subminer-docs-versioned-assets-'));
 }
 
 describe('docs versioned asset dedupe', () => {
+  test('only shares identical assets with the stable release', async () => {
+    const dir = tempDir();
+    try {
+      const main = join(dir, 'main');
+      const stable = join(dir, 'stable');
+      for (const folder of [main, stable]) {
+        mkdirSync(folder);
+        writeFileSync(join(folder, 'mpv.svg'), 'same');
+      }
+      writeFileSync(join(main, 'jellyfin.svg'), 'logo');
+      writeFileSync(join(stable, 'jellyfin.svg'), 'rack');
+      writeFileSync(join(main, 'new.svg'), 'new');
+
+      expect(collectSharedAssetPaths(main, stable)).toEqual(new Set(['mpv.svg']));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test('rewrites version-scoped public asset references to shared root assets', () => {
     const html =
       '<link href="/v/0.14.0/assets/style.hash.css"><source src="/v/0.14.0/assets/minecard.webm">';

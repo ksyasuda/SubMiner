@@ -534,7 +534,7 @@
   // Hot-reload: shortcut changes apply live and update the session help modal on reopen.
   // ==========================================
   "shortcuts": {
-    "toggleVisibleOverlayGlobal": "Alt+Shift+O", // Global accelerator that toggles overlay visibility from anywhere on the system. Use null to disable.
+    "toggleVisibleOverlayGlobal": "Alt+Shift+O", // Toggle overlay visibility while the overlay or mpv with the SubMiner plugin has focus. Use null to disable.
     "copySubtitle": "CommandOrControl+C", // Accelerator that copies the current subtitle line to the clipboard.
     "copySubtitleMultiple": "CommandOrControl+Shift+C", // Accelerator that copies consecutive subtitle lines while the multi-copy window stays open.
     "updateLastCardFromClipboard": "CommandOrControl+V", // Accelerator that updates the last mined Anki card using the current clipboard contents.
@@ -988,7 +988,7 @@
   // ==========================================
   "jimaku": {
     "apiBaseUrl": "https://jimaku.cc", // Base URL of the Jimaku subtitle search API.
-    "apiKey": "", // Jimaku API key. Optional but recommended for higher rate limits. Get one for free at https://jimaku.cc.
+    "apiKey": "", // Jimaku searches require an API key. Set apiKey or apiKeyCommand. Get a free key at https://jimaku.cc.
     "apiKeyCommand": "", // Shell command that prints the Jimaku API key to stdout. Used instead of apiKey to avoid storing the key in plain text.
     "languagePreference": "ja", // Preferred language used in Jimaku search. Values: ja | en | none
     "maxEntryResults": 10, // Maximum Jimaku search results returned.

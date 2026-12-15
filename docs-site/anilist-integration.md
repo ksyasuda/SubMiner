@@ -1,6 +1,11 @@
+---
+title: Sync anime watch progress from mpv to AniList
+description: Connect an AniList account, check the series match, and update episode progress automatically when you finish watching in SubMiner.
+---
+
 # AniList integration
 
-SubMiner updates your [AniList](https://anilist.co) watch progress when you finish an episode. The same connection supplies cover art for the stats dashboard and names for the [character dictionary](/character-dictionary).
+SubMiner updates your [AniList](https://anilist.co) watch progress when you finish an episode. The [stats library](/immersion-tracking#library) and [character dictionary](/character-dictionary) can look up public metadata independently, even when progress sync is off.
 
 ## Setup
 

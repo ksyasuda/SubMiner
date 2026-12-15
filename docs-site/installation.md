@@ -1,20 +1,17 @@
+---
+title: Install SubMiner for mpv on Windows, macOS, and Linux
+description: Choose a SubMiner download, install mpv, and set up Japanese subtitle lookups with Yomitan or Hachidori. Includes FFmpeg and manual mpv setup.
+---
+
 # Installation
 
-SubMiner draws an interactive overlay on top of the [mpv](https://mpv.io) video player. While you watch Japanese media, you hover a word in the subtitles to look it up, then turn it into an Anki card without leaving the video.
-
-Building cards from what you watch is called **sentence mining**. SubMiner bundles its own copy of **Yomitan** (a pop-up dictionary) and talks to **AnkiConnect** (an Anki add-on that lets other programs create cards), so it can fill in the sentence, audio, and screenshot for you.
-
-Getting started takes three steps:
-
-1. Install mpv and the optional extras you want.
-2. Install SubMiner.
-3. Launch it and follow the first-run setup.
+Start with [mpv](https://mpv.io) and the tools you need, then [install SubMiner](#_2-install-subminer) and [run setup](#_3-launch-and-first-run-setup). If you already have subtitles and dictionary lookups working, go straight to [your first Anki card](/first-card#_2-prepare-anki).
 
 ## 1. Install requirements
 
-Only mpv is required. We recommend installing ffmpeg for card audio and screenshots, embedded subtitle extraction, and syncing against speech. First-run setup can download it for you.
+For word lookups, install mpv and add a term dictionary during setup. To make cards, install Anki and the AnkiConnect add-on. Setup can download FFmpeg for you.
 
-[Automatic subtitle sync](/mining-workflow#fix-subtitle-timing-subsync) is built in. You can sync one subtitle file to another without installing `alass` or `ffsubsync`.
+[Automatic subtitle sync](/subtitle-sync) is built in. You can sync one subtitle file to another without installing `alass` or `ffsubsync`.
 
 | Dependency               | Needed for                                                                                                                          | Platforms    |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- | ------------ |
@@ -22,7 +19,7 @@ Only mpv is required. We recommend installing ffmpeg for card audio and screensh
 | fuse2                    | Required to run the AppImage.                                                                                                       | Linux        |
 | ffmpeg                   | Recommended. Audio clips and screenshots on cards, plus embedded subtitle extraction and built-in audio subtitle sync/verification. | All          |
 | MeCab + mecab-ipadic     | Recommended. More accurate N+1, JLPT, and frequency highlighting.                                                                   | All          |
-| yt-dlp                   | YouTube playback.                                                                                                                   | All          |
+| yt-dlp                   | YouTube and [other supported URLs](/usage#other-urls).                                                                              | All          |
 | xz                       | [TsukiHime](/tsukihime-integration) subtitle downloads. Most Linux distros already have it.                                         | All          |
 | guessit                  | Better title, season, and episode detection for [AniSkip](/aniskip-integration) and [AniList](/anilist-integration).                | All          |
 | fzf, rofi                | The file pickers in the `subminer` command (rofi is Linux only).                                                                    | Linux, macOS |
@@ -85,7 +82,7 @@ sudo dnf install xdotool xorg-x11-utils
 
 ### macOS
 
-You need macOS 11 (Big Sur) or later.
+You need macOS 12 (Monterey) or later. The release DMG is built for Apple Silicon. On an Intel Mac, use the [macOS source build](#from-source) to build for your processor.
 
 ```bash
 brew install mpv ffmpeg
@@ -95,7 +92,7 @@ brew install mecab mecab-ipadic
 brew install yt-dlp fzf chafa ffmpegthumbnailer
 ```
 
-`mecab` must be on your `PATH` when SubMiner starts. Homebrew puts it in `/opt/homebrew/bin` on Apple Silicon and `/usr/local/bin` on Intel.
+If you install MeCab, make sure `mecab` is on your `PATH` when SubMiner starts. Homebrew puts it in `/opt/homebrew/bin` on Apple Silicon and `/usr/local/bin` on Intel.
 
 ### Windows
 
@@ -107,14 +104,14 @@ winget install Gyan.FFmpeg
 winget install yt-dlp.yt-dlp   # optional, for YouTube
 ```
 
-Close and reopen the terminal, then check both commands work:
+If you installed both tools with winget, reopen the terminal and check them.
 
 ```powershell
 mpv --version
 ffmpeg -version
 ```
 
-ffmpeg must be on `PATH`, because SubMiner runs it by name to make card audio and screenshots. Otherwise, use the FFmpeg download in first-run setup. mpv does not have to be. If `mpv --version` says `not recognized`, find `mpv.exe` (usually in `%LOCALAPPDATA%\Programs\mpv`) and either add that folder to `PATH` or enter the full path to `mpv.exe` during first-run setup (`mpv.executablePath`).
+If FFmpeg is missing, add its folder to `PATH` or let first-run setup download FFmpeg and ffprobe. If `mpv --version` says `not recognized`, find `mpv.exe` (usually in `%LOCALAPPDATA%\Programs\mpv`) and either add that folder to `PATH` or enter the full path to `mpv.exe` during first-run setup (`mpv.executablePath`).
 
 <details>
 <summary><b>Alternative: Scoop (no admin rights, includes xz)</b></summary>
@@ -191,18 +188,18 @@ Download from [GitHub Releases](https://github.com/ksyasuda/SubMiner/releases/la
 
 ### From source
 
+Install [Bun](https://bun.sh) at the version pinned in `package.json`. Linux and macOS also need `make`. For a development build, see [Building and testing](/development).
+
 <details>
 <summary><b>Linux</b></summary>
 
 ```bash
 git clone --recurse-submodules https://github.com/ksyasuda/SubMiner.git
 cd SubMiner
-make deps
-bun run build
-bun run build:appimage   # optional: package an AppImage
+make build-linux
 ```
 
-Building from source needs [Bun](https://bun.sh) installed.
+The AppImage lands in `dist/release/`.
 
 </details>
 
@@ -212,11 +209,10 @@ Building from source needs [Bun](https://bun.sh) installed.
 ```bash
 git clone --recurse-submodules https://github.com/ksyasuda/SubMiner.git
 cd SubMiner
-make deps
-make build-macos
+make build-macos-unsigned
 ```
 
-The `.dmg` and `.zip` land in `dist/release/`. For an unsigned local build, run `bun run build:mac:unsigned`.
+The `.dmg` and `.zip` land in `dist/release/`. If you have signing credentials configured, use `make build-macos` for a signed build.
 
 </details>
 
@@ -251,12 +247,14 @@ Start SubMiner. The setup window opens on first launch.
 Setup walks you through:
 
 1. **Config file.** Created at `~/.config/SubMiner/config.jsonc` (Linux and macOS) or `%APPDATA%\SubMiner\config.jsonc` (Windows).
-2. **Yomitan dictionaries.** Import at least one dictionary, or lookups will not work. SubMiner's Yomitan is separate from any Yomitan in your browser.
+2. **Dictionaries.** Open [dictionary settings](/dictionaries) and install a term dictionary such as Jitendex. SubMiner has its own dictionary collection, separate from your browser. Click **Refresh status** when you return.
 3. **FFmpeg** (optional). If `ffmpeg` and `ffprobe` are on your `PATH` and run, there is nothing to do. Otherwise **Download FFmpeg** saves a static build to `tools/ffmpeg/` next to your config file. SubMiner and the `subminer` command use it only when FFmpeg is missing from `PATH`, so a system install always takes priority.
 4. **The `subminer` command** (optional). Setup installs it into a folder already on your `PATH`. If there is none on Linux or macOS, it uses `~/.local/bin` and shows the `export PATH=...` line to add to your shell config. On Windows it adds `%LOCALAPPDATA%\SubMiner\bin` to your user `PATH`.
 5. **SubMiner mpv shortcut** (Windows only). A Start menu or desktop shortcut that opens mpv with SubMiner attached.
 
-**Finish setup** unlocks once the config exists and at least one dictionary is imported. To reopen setup later, run `subminer app --setup`.
+For local dictionaries, **Finish setup** unlocks once the config exists and at least one dictionary is installed. To reopen setup later, run `subminer app --setup` or launch the app with `--setup`.
+
+Try [your first Yomitan lookup in mpv](/mpv-yomitan#try-a-lookup-with-your-own-subtitles) or [set up Anki and make your first card](/first-card#_2-prepare-anki).
 
 ### Play a video
 
@@ -278,13 +276,7 @@ This checks for the SubMiner app, mpv, ffmpeg, yt-dlp, fzf, rofi, your config fi
 
 ## Anki setup
 
-To create cards:
-
-1. Install [Anki](https://apps.ankiweb.net/).
-2. In Anki, open **Tools > Add-ons > Get Add-ons** and enter `2055492159` to install [AnkiConnect](https://ankiweb.net/shared/info/2055492159).
-3. Restart Anki. Keep it open while you use SubMiner.
-
-SubMiner connects to AnkiConnect at its default address with no extra setup. To choose your deck and card fields, see [Anki integration](/anki-integration).
+Follow [Mine your first word](/first-card#_2-prepare-anki) to install AnkiConnect, choose a note type, and enable Anki in the bundled dictionary. SubMiner sets the server address for Yomitan. You still need to select a deck and configure its card fields.
 
 ## Optional external subtitle sync engines
 
@@ -310,14 +302,20 @@ If you installed from the AUR, update through your package manager instead.
 
 ## Launching mpv yourself
 
-The `subminer` command and the Windows shortcut start mpv with the IPC socket SubMiner needs. If you start mpv another way, add this option or the overlay starts without subtitles:
+The launcher and **SubMiner mpv** shortcut supply the IPC socket, load the plugin, and start the overlay. When you start mpv yourself, set up each part you need.
 
-```bash
---input-ipc-server=/tmp/subminer-socket      # Linux and macOS
---input-ipc-server=\\.\pipe\subminer-socket  # Windows
-```
+1. Start mpv with the socket that matches `mpv.socketPath`. For example, on Linux with the user-installed plugin, run the following command.
 
-SubMiner loads its mpv plugin automatically, so there is nothing else to install. See [mpv plugin](/mpv-plugin) for the in-player keybindings.
+   ```bash
+   mpv --input-ipc-server=/tmp/subminer-socket \
+     --script="$HOME/.local/share/SubMiner/plugin/subminer/main.lua" "episode 01.mkv"
+   ```
+
+2. Press `y` then `s` in mpv to start SubMiner. Press `y` then `t` if the overlay is hidden. The [mpv plugin guide](/mpv-plugin#setup) covers other plugin locations and auto-start options.
+
+If you only need the overlay, omit `--script` and run `subminer app --start --show-visible-overlay` in a second terminal. The socket alone does not load the plugin or start SubMiner.
+
+Use `--input-ipc-server=/tmp/subminer-socket` on macOS. On Windows, use `--input-ipc-server=\\.\pipe\subminer-socket`. If you set a custom socket, use the same path in mpv, the plugin, and SubMiner.
 
 ## Manual launcher install
 
@@ -345,4 +343,4 @@ Download `subminer.cmd` from [GitHub Releases](https://github.com/ksyasuda/SubMi
 
 The `subminer` command runs on a copy of [Bun](https://bun.sh) 1.3.5 that ships inside the app, so you do not need to install Bun. Bun is MIT licensed and statically links JavaScriptCore (LGPL 2.0) and TinyCC (LGPL 2.1). License texts and a `SOURCE.md` ship in the app under `resources/bun/licenses`, and each GitHub release includes `bun-v1.3.5-source.tar.gz` with the matching sources.
 
-Next: [Usage](/usage).
+Continue to [your first card](/first-card) or [everyday usage](/usage).

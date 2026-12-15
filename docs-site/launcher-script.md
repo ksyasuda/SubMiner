@@ -1,8 +1,13 @@
+---
+title: SubMiner launcher commands and flags
+description: Start mpv from the terminal, pick files, browse watch history, and find flags for streaming, settings, and diagnostics.
+---
+
 # Launcher script
 
 `subminer` is the command-line entry point for SubMiner. It starts mpv with the socket and options SubMiner needs, opens file pickers, and runs helper commands. This page is the reference for its subcommands and flags. For everyday use, start with [Usage](/usage).
 
-You do not need Bun or anything else installed to run it. It uses the runtime bundled with the app. On Windows, the **SubMiner mpv** shortcut is the simpler way to play files (see [Windows mpv shortcut](/usage#windows-mpv-shortcut)).
+The launcher uses the Bun runtime bundled with the app. Playback needs mpv, and interactive file picking needs fzf or rofi. On Windows, the **SubMiner mpv** shortcut is the simpler way to play files (see [Windows mpv shortcut](/usage#windows-mpv-shortcut)).
 
 ```bash
 subminer [options] [file | directory | URL]
@@ -41,10 +46,10 @@ App flags such as `--setup` and `--dev` are not launcher flags. Pass them throug
 | `subminer stats`                           | Start the stats dashboard server. Opens your browser if `stats.autoOpenBrowser` is on                                |
 | `subminer stats -b` / `-s`                 | Start (or reuse) the stats server in the background / stop it                                                        |
 | `subminer stats cleanup`                   | Backfill vocabulary metadata and prune stale rows (same as `-v`)                                                     |
-| `subminer stats cleanup -l`                | Rebuild lifetime totals from the retained sessions                                                                   |
+| `subminer stats cleanup -l`                | Repair lifetime totals from per-media history, preserving totals from pruned sessions                                                                   |
 | `subminer stats cleanup -d`                | Collapse repeated lines from typeset subtitles. Add `--dry-run` to preview, `--lookback-days <n>` to limit the range |
 | `subminer stats rebuild` / `backfill`      | Same as `stats cleanup -l`                                                                                           |
-| `subminer sync <host>`                     | Sync stats and watch history with another machine. See [below](#sync-between-machines)                               |
+| `subminer sync <host>`                     | Sync stats and watch history with another machine. See [sync options](/sync)                               |
 | `subminer doctor`                          | Check the app, mpv, ffmpeg, yt-dlp, pickers, config, and mpv socket                                                  |
 | `subminer doctor --refresh-known-words`    | Refresh the known-word cache from Anki                                                                               |
 | `subminer settings`                        | Open the settings window                                                                                             |
@@ -132,56 +137,11 @@ Launches through `subminer` start the overlay automatically unless `mpv.autoStar
 
 ## Sync between machines
 
-`subminer sync <host>` merges immersion stats and watch history between two computers over SSH. Both end up with the combined sessions, totals, vocabulary, charts, and `-H` history. `<host>` is anything `ssh` accepts, such as `user@hostname` or an alias from your SSH config.
-
-Both machines need the same SubMiner version. The remote only needs the app. The `subminer` command is optional there.
-
-```bash
-subminer sync macbook                    # two-way sync
-subminer sync macbook --push             # send local data to macbook only
-subminer sync macbook --pull             # bring macbook data here only
-subminer sync macbook --check            # test SSH and the remote install, change nothing
-subminer sync macbook --remote-cmd ~/Apps/SubMiner.AppImage   # SubMiner in a custom place on the remote
-subminer sync --ui                       # open the sync window
-```
-
-Syncing only adds data. It never overwrites or double-counts, so you can run it as often as you like. The one setting it carries is a library title's anime card choice (**Move to Another Anime…**), where the most recent change wins. `--push` and `--pull` do not delete anything on the receiving side.
-
-Before a command-line sync, close SubMiner on both machines and stop the stats server with `subminer stats -s`, or pass `--force`. The sync window does not need this. It syncs while SubMiner and playback are running, and skips the session in progress until it finishes.
-
-Transfers are compressed. When both machines have `rsync` (macOS and Linux), later syncs send only what changed. Windows machines use `scp`.
-
-Known-word status from Anki does not sync. Each machine reads it from its own Anki collection.
-
-<details>
-<summary><b>More sync options</b></summary>
-
-| Option              | Description                                                 |
-| ------------------- | ----------------------------------------------------------- |
-| `-f, --force`       | Skip the check that SubMiner is closed                      |
-| `--db <file>`       | Use a different local stats database                        |
-| `--json`            | Print progress as NDJSON                                    |
-| `--snapshot <file>` | Write a snapshot of the local database, e.g. to copy by USB |
-| `--merge <file>`    | Merge a snapshot file into the local database               |
-
-A Windows remote needs the built-in **OpenSSH Server** enabled. SubMiner finds itself in the default install location there.
-
-If the remote cannot find SubMiner, point `--remote-cmd` at the app or launcher, or link it as `SubMiner` somewhere on the remote `PATH`.
-
-Received snapshots are cached in `sync-transfer-cache/` in the config directory to speed up later syncs. Deleting it is safe.
-
-</details>
+See [Sync stats and watch history](/sync) for SSH setup, transfer options, and examples.
 
 ### Sync window
 
-`subminer sync --ui`, or **Sync Stats & History** in the tray, opens a window where you can:
-
-- Save devices, each with a direction (two-way, push, or pull), and run **Sync now** or **Test**.
-- Turn on **Auto-sync** for a device. It syncs in the background every 60 minutes by default, including during playback.
-- Watch progress and see what was merged on each machine.
-- Create, merge, or delete database snapshots.
-
-Saved devices live in `sync-hosts.json` in the config directory.
+Run `subminer sync --ui` to [configure devices and automatic sync](/sync#sync-window).
 
 ## Environment variables
 

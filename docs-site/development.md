@@ -1,3 +1,8 @@
+---
+title: Build and test SubMiner from source
+description: Set up Bun and the Git submodules, run the Electron overlay locally, and choose the right build and test commands for your changes.
+---
+
 # Building and testing
 
 Build, run, and test SubMiner from source. Architecture and workflow rules live in the repo's internal docs, starting at [`docs/README.md`](https://github.com/ksyasuda/SubMiner/blob/main/docs/README.md). Module boundaries and layering rules are in [`docs/architecture/README.md`](https://github.com/ksyasuda/SubMiner/blob/main/docs/architecture/README.md). The lane-by-lane test guide is [`docs/workflow/verification.md`](https://github.com/ksyasuda/SubMiner/blob/main/docs/workflow/verification.md).
@@ -6,7 +11,7 @@ Build, run, and test SubMiner from source. Architecture and workflow rules live 
 
 - [Bun](https://bun.sh), at the version pinned in `package.json`
 - A system `lua` interpreter for the mpv plugin tests (`bun run test:launcher`, `bun run test:env`)
-- macOS only: `bun run build` compiles a Swift window helper. Set `SUBMINER_SKIP_MACOS_HELPER_BUILD=1` to skip it.
+- macOS only: `bun run build` compiles Swift window and controller helpers. Set `SUBMINER_SKIP_MACOS_HELPER_BUILD=1` to skip it.
 
 ## Setup
 
@@ -21,19 +26,20 @@ make deps
 ## Build
 
 ```bash
-bun run build               # app build, including bundled Yomitan from vendor/subminer-yomitan
-bun run build:appimage      # Linux AppImage
-bun run build:mac           # macOS DMG + ZIP (signed)
-bun run build:mac:unsigned  # macOS DMG + ZIP (unsigned)
-bun run build:win           # Windows NSIS installer + ZIP
+bun run build               # app build, including Yomitan and Hachidori
+make build-linux            # Linux AppImage
+make build-macos            # macOS DMG + ZIP (signed if configured)
+make build-macos-unsigned   # macOS DMG + ZIP (unsigned)
 make build-launcher         # launcher only, output: dist/launcher/subminer
 ```
+
+For Windows, follow the [installer and ZIP build steps](/installation#from-source).
 
 The launcher source is `launcher/*.ts`. `dist/launcher/subminer` is generated, so never edit it by hand. The repo-root `./subminer` is a stale path and verification rejects it. `make install-linux` and `make install-macos` copy from `dist/launcher/subminer`. To check the launcher build:
 
 ```bash
 make build-launcher
-dist/launcher/subminer --help >/dev/null
+bun dist/launcher/subminer.js --help >/dev/null
 bash scripts/verify-generated-launcher.sh
 ```
 
@@ -43,8 +49,8 @@ bash scripts/verify-generated-launcher.sh
 bun run dev                                  # build, then launch with --start --dev
 make dev-watch                               # watch TS + renderer and relaunch Electron
 make dev-watch-macos                         # same, forcing --backend macos
-electron . --start --dev --log-level debug   # verbose launch of an existing build
-electron . --background                      # tray/background mode
+bun run electron . --start --dev --log-level debug   # verbose launch of an existing build
+bun run electron . --background --dev         # tray/background mode
 ```
 
 Development and debug launches use a separate `SubMiner-dev` profile so runtime experiments cannot modify the installed app's configuration or Yomitan dictionaries. To intentionally use the production profile for a development launch, set `SUBMINER_USE_PRODUCTION_PROFILE=1`. Use that override only after backing up the profile.
@@ -63,34 +69,12 @@ To test through the mpv plugin without exporting `SUBMINER_BINARY_PATH` each tim
 
 ## Test
 
-Run the handoff gate before submitting substantial changes:
+Use the [verification guide](https://github.com/ksyasuda/SubMiner/blob/main/docs/workflow/verification.md) to choose a test command for your change and run the full handoff checks before submitting substantial work.
 
-```bash
-bun run typecheck
-bun run test:fast
-bun run test:env
-bun run build
-bun run test:smoke:dist
-```
-
-For smaller changes, start with the cheapest lane that covers what you touched:
-
-| Command                         | Covers                                                                   |
-| ------------------------------- | ------------------------------------------------------------------------ |
-| `bun run test` / `test:fast`    | All `src/**` tests, launcher unit tests, and `scripts/**` tests          |
-| `bun run test:config`           | Config schema, defaults, and `config.example.jsonc` generation           |
-| `bun run test:launcher`         | Launcher tests plus the Lua plugin tests                                 |
-| `bun run test:env`              | Launcher e2e smoke, Lua plugin tests, SQLite immersion tests from source |
-| `bun run test:scripts`          | Build and release scripts under `scripts/**`                             |
-| `bun run test:stats`            | Stats dashboard UI under `stats/src/**`                                  |
-| `bun run test:runtime:compat`   | Compiled-runtime smoke against `dist/` (run `bun run build` first)       |
-| `bun run test:immersion:sqlite` | Compiles, then runs the SQLite-backed immersion tracker tests            |
-| `bun run test:subtitle`         | Subtitle sync (`src/subsync/**` and the subsync service)                 |
-| `bun run test:docs:kb`          | Internal docs, `AGENTS.md`, and repo skills                              |
-
-Lane membership is defined in `scripts/test-lanes.ts` and discovered by directory, so a new test file joins its lane automatically. Do not hand-list test files in `package.json`. `scripts/run-test-lane.mjs` runs each file in its own `bun test` process, so a hanging test cannot take down the rest of the lane. Pass `--jobs N` to parallelize or `--single-process` to share one process while debugging.
-
-Launcher smoke artifacts go to `.tmp/launcher-smoke`. CI uploads them when the smoke step fails.
+- `bun run test:fast` covers the app source, launcher units, and scripts. The runner batches files in parallel and retries failing batches one file at a time. Use `--per-file` with the lane runner for strict isolation.
+- `bun run test:env` covers launcher smoke, the Lua plugin, and SQLite storage.
+- For overlay or mining changes, run `bun run build` followed by `bun run test:e2e`. The harness uses a temporary profile, real mpv, and a mock AnkiConnect. See [end-to-end prerequisites](https://github.com/ksyasuda/SubMiner/blob/main/docs/workflow/verification.md#headless-end-to-end-harness).
+- For the dashboard, run `bun run test:stats`. For public docs, see [Documentation site](#documentation-site).
 
 ## Format
 
@@ -132,15 +116,7 @@ bun run docs:preview  # preview the build at http://localhost:4173
 
 Run `bun run docs:test` and `bun run docs:build` whenever you change `docs-site/`.
 
-Production uses the versioned build:
-
-```bash
-bun run docs:build:versioned
-```
-
-It writes `.tmp/docs-versioned-site`: the latest stable docs at `/` with a generated `/versions` page, and development docs at `/main/`. Prerelease tags are skipped. Stable archives under `/v/<version>/` are built once and stored in R2. Without R2 credentials the build skips archive sync, so a local run only produces `/` and `/main/`.
-
-The `docs-pages` GitHub Actions workflow uploads that output to Cloudflare Pages with Wrangler. Cloudflare's Git-integration builds are disabled on purpose, so do not re-enable them in the dashboard. `docs-site/README.md` has the full deployment setup.
+See the [site README](https://github.com/ksyasuda/SubMiner/blob/main/docs-site/README.md) for versioned builds, archives, and deployment.
 
 ## Makefile targets
 

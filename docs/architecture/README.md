@@ -3,7 +3,7 @@
 # Architecture Map
 
 Status: active
-Last verified: 2026-11-01
+Last verified: 2026-12-12
 Owner: Kyle Yasuda
 Read when: runtime ownership, composition boundaries, or layering questions
 
@@ -23,6 +23,7 @@ Update checks and startup launcher migration share a serialized update-state sto
 
 - [Domains](./domains.md) - who owns what
 - [Layering](./layering.md) - how modules should depend on each other
+- [Playback lifecycle](./playback-lifecycle.md) - launcher handoff, startup, and subtitle prefetch
 - [Subtitle Overlay Priming](./subtitle-overlay-priming.md) - visible-overlay subtitle startup flow
 - Public contributor summary: [`docs-site/architecture.md`](../../docs-site/architecture.md)
 

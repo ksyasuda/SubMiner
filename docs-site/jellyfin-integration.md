@@ -1,3 +1,8 @@
+---
+title: Play Jellyfin videos in mpv with Japanese subtitles
+description: Connect a Jellyfin library, cast an episode to SubMiner, select subtitles, and look up words while streaming.
+---
+
 # Jellyfin integration
 
 If your anime lives on a [Jellyfin](https://jellyfin.org) server, SubMiner can appear as a cast target in any Jellyfin client. Cast an episode and it plays in SubMiner's mpv with the overlay and Yomitan lookup attached.

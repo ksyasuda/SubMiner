@@ -1,3 +1,8 @@
+---
+title: Mine Japanese subtitles from YouTube in mpv
+description: Set up yt-dlp, choose Japanese and translated captions, and capture dialogue audio and screenshots for Anki while watching YouTube.
+---
+
 # YouTube integration
 
 Play a YouTube URL and SubMiner downloads its Japanese subtitles and loads them into mpv, so you can mine from it like a local file.

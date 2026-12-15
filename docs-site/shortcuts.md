@@ -1,17 +1,33 @@
+---
+title: Keyboard shortcuts for mpv, Yomitan, and Anki mining
+description: Move between Japanese words without a mouse, open the dictionary, mine a card, replay dialogue, and customize overlay shortcuts.
+---
+
 # Keyboard shortcuts
 
-Every key SubMiner responds to, with its default binding. `Ctrl/Cmd` means `Ctrl` on Windows and Linux and `Cmd` on macOS (`CommandOrControl` in config).
+These are the default bindings. `Ctrl/Cmd` means `Ctrl` on Windows and Linux and `Cmd` on macOS (`CommandOrControl` in config).
 
-Shortcuts work when the overlay has focus. With the [mpv plugin](/mpv-plugin), `shortcuts.*` and `keybindings` entries also work while mpv has focus. If a key does nothing, click the video once. Set any shortcut to `null` to disable it. Changes to `shortcuts`, `keybindings`, and `subtitleSidebar` apply without a restart.
+Shortcuts work when the overlay has focus. With the [mpv plugin](/mpv-plugin), `shortcuts.*` and `keybindings` entries also work while mpv has focus. If a key does nothing, click the video once. Set a configurable `shortcuts.*` binding to `null` to disable it. Changes to `shortcuts`, `keybindings`, and `subtitleSidebar` apply without a restart.
 
 ## Global
 
-| Shortcut      | Action                          | Config key                             |
-| ------------- | ------------------------------- | -------------------------------------- |
-| `Alt+Shift+O` | Toggle visible overlay          | `shortcuts.toggleVisibleOverlayGlobal` |
-| `Alt+Shift+Y` | Open active dictionary settings | Fixed                                  |
-
 `Alt+Shift+Y` opens Yomitan or Hachidori settings, whichever backend is running. It is registered with the OS and works from any app. If another app already uses it, SubMiner cannot take it and you cannot rebind it.
+
+## Keyboard-only mining
+
+Focus the visible overlay. These controls work there even if you have no controller connected.
+
+| Key                    | Action                                                                                 |
+| ---------------------- | -------------------------------------------------------------------------------------- |
+| `Ctrl/Cmd+Shift+Y`     | Enter or leave keyboard-only mode                                                      |
+| `←` / `→` or `H` / `L` | Move the selection left or right. Moving past the line jumps to the adjacent subtitle. |
+| `C`                    | Switch between word and character selection                                            |
+| `Ctrl/Cmd+Y`           | Open or close the lookup for the selection                                             |
+| `M`                    | Mine the selected entry while the popup is open                                        |
+
+If a word begins in the middle of a highlighted box, press `C`. The orange cursor covers one character. Move to the start of the word and look it up again. Press `C` to restore word navigation. Leaving keyboard-only mode closes the popup but preserves the navigation choice.
+
+See [keyboard pause behavior](/usage#overlay-basics) and [controller controls](/controller).
 
 ## Mining
 
@@ -59,19 +75,20 @@ These are the default `keybindings` entries. Remap or disable them in the `keybi
 
 Built into the overlay, not configurable:
 
-| Input                     | Action                                             |
-| ------------------------- | -------------------------------------------------- |
-| `V`                       | Cycle primary subtitle bar: hidden, visible, hover |
-| `C` (keyboard-only mode)  | Move by word or by character                       |
-| Right-click               | Pause or resume (outside the subtitle area)        |
-| Right-click + drag        | Move the subtitles                                 |
-| Drop files on the overlay | Replace the mpv playlist                           |
-| `Shift` + drop files      | Append to the mpv playlist                         |
+| Input                   | Action                                             |
+| ----------------------- | -------------------------------------------------- |
+| `V`                     | Cycle primary subtitle bar: hidden, visible, hover |
+| Right-click             | Pause or resume (outside the subtitle area)        |
+| Right-click + drag      | Move the subtitles                                 |
+| Drop a video / subtitle | Replace the playlist / load a subtitle track       |
+| `Shift` + drop files    | Append to the mpv playlist                         |
 
 ## Overlay features
 
 | Shortcut           | Action                                                        | Config key                                 |
 | ------------------ | ------------------------------------------------------------- | ------------------------------------------ |
+| `Alt+Shift+O`      | Toggle the overlay with mpv or the overlay focused            | `shortcuts.toggleVisibleOverlayGlobal`     |
+| `Tab`              | [Skip the current intro or outro](/aniskip-integration)       | `mpv.aniskipButtonKey`                     |
 | `Ctrl/Cmd+Shift+V` | Cycle secondary subtitle bar: hidden, visible, hover          | `shortcuts.toggleSecondarySub`             |
 | `Ctrl/Cmd+Shift+O` | Open runtime options                                          | `shortcuts.openRuntimeOptions`             |
 | `Ctrl/Cmd+/`       | Open session help                                             | `shortcuts.openSessionHelp`                |
@@ -91,7 +108,7 @@ Built into the overlay, not configurable:
 
 While a video is playing, session help can also run commands: highlight a row with the arrow keys or the mouse, then press `Enter` or double-click it. Fixed overlay controls, global shortcuts, `y` chords, the multi-line copy and mine actions, Open session help, and the color legend are reference only. Help opened from the tray with no video loaded is read-only.
 
-The sidebar key has a separate mpv-side binding, `shortcuts.toggleSubtitleSidebar`. The sidebar only opens when SubMiner has parsed the active subtitle file. In the sidebar, `Enter` seeks to the focused line.
+The sidebar key has a separate mpv-side binding, `shortcuts.toggleSubtitleSidebar`. An empty sidebar offers [subtitle generation](/subtitle-generation). In the sidebar, `Enter` seeks to the focused line.
 
 The subtitle picker (`g` then `s`) is off until you turn it on in **Settings, Behavior, Subtitle Selection**. Press the second key within one second. If `g` already has an action in SubMiner or mpv, the sequence is disabled and a warning is shown. See [subtitle selection](/configuration#subtitle-selection).
 
@@ -99,17 +116,17 @@ The subtitle picker (`g` then `s`) is off until you turn it on in **Settings, Be
 
 Press `y`, then the second key.
 
-| Keys  | Action                          |
-| ----- | ------------------------------- |
-| `y-y` | Open the SubMiner menu          |
-| `y-s` | Start the overlay               |
-| `y-S` | Stop the overlay                |
-| `y-t` | Toggle the visible overlay      |
-| `y-o` | Open active dictionary settings |
-| `y-r` | Restart the overlay             |
-| `y-c` | Show overlay status             |
-| `y-h` | Open session help               |
-| `v`   | Cycle primary subtitle bar      |
+| Keys  | Action                     |
+| ----- | -------------------------- |
+| `y-y` | Open the SubMiner menu     |
+| `y-s` | Start the overlay          |
+| `y-S` | Stop the overlay           |
+| `y-t` | Toggle the visible overlay |
+| `y-o` | Open SubMiner settings     |
+| `y-r` | Restart the overlay        |
+| `y-c` | Show overlay status        |
+| `y-h` | Open session help          |
+| `v`   | Cycle primary subtitle bar |
 
 The plugin's `v` replaces mpv's own subtitle visibility toggle. When the overlay has focus, `y` then `d` toggles DevTools.
 

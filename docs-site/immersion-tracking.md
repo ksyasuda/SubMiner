@@ -1,6 +1,11 @@
+---
+title: Track Japanese immersion and vocabulary growth in mpv
+description: Review watch time, vocabulary, and Anki mining in the local SubMiner dashboard. Search previous subtitles and revisit words you missed.
+---
+
 # Immersion tracking
 
-SubMiner records what you watch and mine in a local SQLite database and shows it in a stats dashboard. Tracking is on by default. Nothing leaves your machine.
+SubMiner records what you watch and mine in a local SQLite database and shows it in a stats dashboard. Tracking is on by default. The library can send titles to AniList and TMDB for metadata. See [privacy and network activity](/privacy).
 
 ## What gets tracked
 
@@ -13,20 +18,19 @@ An episode counts as watched once you reach 85% of it.
 
 ## Setup
 
-Tracking needs no setup. To turn it off or move the database:
+To turn tracking off, set `enabled` to `false` and restart SubMiner.
 
 ```jsonc
 {
   "immersionTracking": {
-    "enabled": true,
-    "dbPath": "",
+    "enabled": false
   },
 }
 ```
 
-An empty `dbPath` stores `immersion.sqlite` in SubMiner's config directory (`~/.config/SubMiner/` on Linux). Set a path to keep it elsewhere.
+An empty `immersionTracking.dbPath` stores `immersion.sqlite` in SubMiner's config directory (`~/.config/SubMiner/` on Linux). See [Backup and migration](/backup) before moving an existing database.
 
-To share stats and watch history between machines, use [`subminer sync <host>`](/launcher-script#sync-between-machines). It merges both databases. Copying the file with a cloud sync tool makes one side overwrite the other.
+To share stats and watch history between machines, use [`subminer sync <host>`](/sync). It merges both databases. Copying the file with a cloud sync tool makes one side overwrite the other.
 
 ## Open the dashboard
 
@@ -143,7 +147,9 @@ Leave out `--lookback-days` to scan all history. Word and kanji counts are corre
 
 ## Retention
 
-By default SubMiner keeps everything. To limit history, set `immersionTracking.retentionPreset` to `minimal`, `balanced`, or `deep-history`, or set the `immersionTracking.retention.*Days` values yourself (`0` keeps all). Lifetime totals and vocabulary counts are stored separately and stay exact when old sessions are pruned.
+The default `balanced` preset keeps everything. With `immersionTracking.retentionMode` set to `preset`, change `immersionTracking.retentionPreset` to `minimal` for 14 days of sessions or `deep-history` for 60. Explicit `immersionTracking.retention.*Days` values override the preset, including `0` (keep all). Remove explicit overrides to use the preset durations. [Back up your history](/backup) before shortening retention.
+
+Lifetime totals and vocabulary counts are stored separately and stay exact when old sessions are pruned.
 
 Deleting retained sessions preserves earlier word and kanji discovery dates from pruned history. New occurrences record observation time so deletion can update their dates exactly. Older history used write time, so an earlier discovery date is preserved when its origin cannot be determined.
 

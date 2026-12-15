@@ -4,9 +4,9 @@
 
 # SubMiner
 
-Look up words with Yomitan or Hachidori, mine them to Anki, and track your immersion without leaving mpv
+**SubMiner brings Yomitan to mpv for learning Japanese.** Look up words in subtitles, mine Anki cards with audio and screenshots, and track your immersion as you watch. No browser or texthooker required.
 
-[Installation](#quick-start) · [Requirements](#requirements) · [Usage](https://docs.subminer.moe/usage) · [Documentation](https://docs.subminer.moe)
+[Website](https://subminer.moe/) · [Quick start](#quick-start) · [Requirements](#requirements) · [Mine your first Anki card](https://docs.subminer.moe/first-card) · [Documentation](https://docs.subminer.moe/)
 
 [![Downloads](https://img.shields.io/github/downloads/ksyasuda/SubMiner/total?style=flat-square&color=1a1a2e)](https://github.com/ksyasuda/SubMiner/releases)
 [![Release](https://img.shields.io/github/v/release/ksyasuda/SubMiner?style=flat-square&color=1a1a2e)](https://github.com/ksyasuda/SubMiner/releases/latest)
@@ -21,160 +21,60 @@ Look up words with Yomitan or Hachidori, mine them to Anki, and track your immer
 
 ## Features
 
-### Dictionary Lookups
+### Yomitan Lookups and Anki Mining
 
-Hover over any word in the subtitles to open the full Yomitan popup with definitions, pitch accent, and frequency data. SubMiner bundles its own Yomitan, separate from any browser install.
+Hover over a word in the subtitles to look it up with Yomitan or [Hachidori](https://docs.subminer.moe/dictionaries#hachidori-setup). One click adds an Anki card with the definition, sentence, audio clip, and screenshot.
 
-Yomitan remains the default. Select the bundled [Hachidori](https://github.com/bee-san/hachidori) backend with `dictionaryBackend: "hachidori"` and restart SubMiner. The tray opens the selected backend's settings. See [dictionary setup](https://docs.subminer.moe/usage#hachidori-setup) for importing dictionaries, linking an external Hachidori host, and configuring Anki.
+[How to use Yomitan with mpv](https://docs.subminer.moe/mpv-yomitan)
 
 <div align="center">
   <img src="docs-site/public/screenshots/yomitan-lookup.png" width="800" alt="Yomitan dictionary popup over annotated subtitles in mpv">
 </div>
 
-<br>
+### Japanese Subtitle Annotations
 
-### Instant Anki Mining
-
-Create an Anki card from the exact playback moment with one key press, click, or controller input. SubMiner fills in the sentence, an audio clip, and a screenshot or animated image.
-
-<div align="center">
-  <img src="docs-site/public/screenshots/one-key-mining.png" width="800" alt="Yomitan lookup over an anime scene with Anki mining controls">
-</div>
-
-<br>
-
-### Reading Annotations
-
-Subtitles are annotated as they play with frequency highlighting, JLPT tags, N+1 targeting, and character names from a generated dictionary. Particles and grammar-only tokens stay plain so the words worth learning stand out.
+Use [subtitle annotations](https://docs.subminer.moe/subtitle-annotations) to see word frequency, JLPT levels, and character names. N+1 highlighting helps you spot lines with just one unfamiliar word.
 
 <div align="center">
   <img src="docs-site/public/screenshots/annotations.png" width="800" alt="Annotated subtitles with frequency colors, character portraits, and JLPT underlines">
 </div>
 
-<br>
-
 ### Immersion Dashboard
 
-A stats dashboard tracks watch time, vocabulary growth, mining throughput, session history, and trends. Everything stays on your machine, with no third-party tracking.
+Track watch time, vocabulary growth, and mined cards in the [local dashboard](https://docs.subminer.moe/immersion-tracking). Search past subtitles to mine words you missed.
 
 <div align="center">
   <img src="docs-site/public/screenshots/stats-overview.png" width="800" alt="Stats dashboard showing watch time, cards mined, streaks, and tracking data">
 </div>
 
-<br>
+### More ways to watch and mine
 
-### Integrations
-
-<table>
-  <tr>
-    <td><b>YouTube</b></td>
-    <td>Play YouTube URLs with subtitle tracks picked by your language priorities, or choose tracks yourself in the overlay picker (<code>Ctrl+Alt+C</code>). Requires <code>yt-dlp</code></td>
-  </tr>
-  <tr>
-    <td><b>AniList</b></td>
-    <td>Automatic episode tracking and progress sync</td>
-  </tr>
-  <tr>
-    <td><b>Jellyfin</b></td>
-    <td>Browse your Jellyfin library, or cast to SubMiner from any Jellyfin client. Setup and discovery live in the tray menu</td>
-  </tr>
-  <tr>
-    <td><b>Jimaku</b></td>
-    <td>Search and download Japanese subtitles. Requires a free Jimaku API key</td>
-  </tr>
-  <tr>
-    <td><b>TsukiHime</b></td>
-    <td>Search and download subtitles extracted from anime releases, with Japanese and secondary-language tabs (<code>Ctrl+Shift+T</code>). Requires <code>xz</code> on your <code>PATH</code></td>
-  </tr>
-  <tr>
-    <td><b>Subtitle generation</b></td>
-    <td>Transcribe a video's audio into Japanese subtitles locally from the generation modal (<code>Ctrl+Shift+G</code>), the subtitle sidebar, or the launcher. SubMiner can download models for you; optional Silero speech detection helps focus on dialogue. Requires whisper.cpp and FFmpeg. <a href="https://docs.subminer.moe/subtitle-generation">Setup guide</a></td>
-  </tr>
-  <tr>
-    <td><b>AniSkip</b></td>
-    <td>Automatic intro detection with chapter markers and a one-key skip (<code>TAB</code> by default)</td>
-  </tr>
-  <tr>
-    <td><b>Subtitle sync</b></td>
-    <td>Press <code>Ctrl+Alt+S</code> or click <b>Sync</b> in the subtitle sidebar for automatic sync. SubMiner’s built-in aligner works without installing <code>alass</code> or <code>ffsubsync</code>. It filters out signs and songs, checks subtitle timing against speech when audio is available, and opens a guided picker if it needs help.</td>
-  </tr>
-  <tr>
-    <td><b>WebSocket</b></td>
-    <td>Plain subtitle feed plus a dedicated annotated feed for texthooker pages and custom tools</td>
-  </tr>
-  <tr>
-    <td><b>Plugins</b></td>
-    <td>Load your own JavaScript at startup to react to playback, run timers, add key-bound actions, and show results in an overlay panel. Bundled examples explain the current line with Codex, sync Anki to AnkiWeb, and tag mined cards by episode. <a href="https://docs.subminer.moe/plugins">Plugin guide</a></td>
-  </tr>
-</table>
-
-<br>
-
----
+| Feature                                                                                                                 | What you can do                                                       |
+| ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| [Keyboard](https://docs.subminer.moe/shortcuts) and [controller](https://docs.subminer.moe/usage#controller-support)    | Select, look up, and mine words without a mouse.                      |
+| [Subtitle sidebar](https://docs.subminer.moe/subtitle-sidebar)                                                          | Reread the transcript, jump to a line, or copy a selection.           |
+| [Jimaku](https://docs.subminer.moe/jimaku-integration) and [TsukiHime](https://docs.subminer.moe/tsukihime-integration) | Find and load subtitles during playback.                              |
+| [Subtitle sync](https://docs.subminer.moe/mining-workflow#fix-subtitle-timing-subsync)                                  | Align subtitles to another track or speech with the built-in tool.    |
+| [Subtitle generation](https://docs.subminer.moe/subtitle-generation)                                                    | Transcribe Japanese audio locally with whisper.cpp.                   |
+| [YouTube](https://docs.subminer.moe/youtube-integration) and [other URLs](https://docs.subminer.moe/usage#other-urls)   | Stream videos with yt-dlp and load matching subtitles.                |
+| [Jellyfin](https://docs.subminer.moe/jellyfin-integration)                                                              | Browse a library or cast from a Jellyfin client.                      |
+| [AniList](https://docs.subminer.moe/anilist-integration) and [AniSkip](https://docs.subminer.moe/aniskip-integration)   | Sync episode progress and skip openings and endings.                  |
+| [Stats sync](https://docs.subminer.moe/launcher-script#sync-between-machines)                                           | Merge watch history across computers over SSH.                        |
+| [WebSocket](https://docs.subminer.moe/websocket-texthooker-api) and [plugins](https://docs.subminer.moe/plugins)        | Stream subtitle text to a browser or write your own playback actions. |
 
 ## Requirements
 
-SubMiner runs on Linux, macOS 11+, and Windows 10+. Only **mpv** is required to run it (plus `fuse2` for the Linux AppImage). Mining cards also needs Anki with the [AnkiConnect](https://ankiweb.net/shared/info/2055492159) add-on. Everything else is optional.
+- **Playback** needs mpv. Release packages include the launcher runtime.
+- **Linux** supports Hyprland, Sway, and X11. On other Wayland desktops use Xwayland. X11 and Xwayland need `xdotool` and `xwininfo`. The AppImage needs FUSE 2.
+- **macOS** requires 12 Monterey or later. The published DMG targets Apple Silicon.
+- **Windows** requires Windows 10 or later.
+- **Mining** needs Anki with AnkiConnect. Install FFmpeg for sentence audio, screenshots, and embedded subtitle extraction.
 
-| Dependency               | Status           | What it does                                                                                                             |
-| ------------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| mpv                      | Required         | The video player SubMiner draws over                                                                                     |
-| fuse2                    | Required (Linux) | Running the AppImage                                                                                                     |
-| Anki + AnkiConnect       | Required to mine | Card creation from the Yomitan popup                                                                                     |
-| ffmpeg                   | Recommended      | Card audio/screenshots, embedded subtitle extraction, and built-in audio subtitle sync (first-run setup can download it) |
-| MeCab + mecab-ipadic     | Recommended      | More accurate N+1, JLPT, and frequency highlighting                                                                      |
-| xdotool + xwininfo       | Required (X11)   | Window tracking on desktops other than Hyprland or Sway                                                                  |
-| yt-dlp                   | Optional         | YouTube playback                                                                                                         |
-| xz                       | Optional         | TsukiHime subtitle downloads (most Linux distros already have it)                                                        |
-| alass / ffsubsync        | Optional         | Alternative engines you can select in the guided subtitle sync picker                                                    |
-| whisper.cpp              | Optional         | [Subtitle generation](https://docs.subminer.moe/subtitle-generation)                                                     |
-| guessit                  | Optional         | Better title, season, and episode detection for AniSkip and AniList                                                      |
-| fzf / rofi               | Optional         | Video picker in the `subminer` launcher (rofi is Linux only)                                                             |
-| chafa, ffmpegthumbnailer | Optional         | Thumbnail previews in the launcher pickers                                                                               |
-
-<details>
-<summary><b>Platform-specific install commands</b></summary>
-
-**Arch Linux:**
-
-```bash
-sudo pacman -S --needed mpv ffmpeg
-paru -S --needed mecab-git mecab-ipadic   # MeCab is only in the AUR
-```
-
-On desktops other than Hyprland or Sway, also install `xdotool` and `xorg-xwininfo`.
-
-**macOS:**
-
-```bash
-brew install mpv ffmpeg mecab mecab-ipadic
-```
-
-**Windows:**
-
-```powershell
-winget install shinchiro.mpv
-winget install Gyan.FFmpeg
-```
-
-Then reopen your terminal and check `mpv --version` and `ffmpeg -version`. ffmpeg must be on `PATH`; mpv does not have to be. If `mpv` is not found, either add its folder (usually `%LOCALAPPDATA%\Programs\mpv`) to `PATH` or enter the full path to `mpv.exe` during first-run setup.
-
-[Scoop](https://scoop.sh) is the alternative if you want one package manager for everything. It is the only one that also carries `xz`:
-
-```powershell
-scoop bucket add extras
-scoop install extras/mpv main/ffmpeg main/yt-dlp main/xz
-```
-
-See the [installation guide](https://docs.subminer.moe/installation#_1-install-requirements) for Ubuntu, Debian, and Fedora commands and the full optional package lists.
-
-</details>
-
----
+See [Install SubMiner](https://docs.subminer.moe/installation) for platform commands and optional tools.
 
 ## Quick Start
 
-### 1. Install SubMiner
+Install [mpv](https://mpv.io/installation/), then choose your platform. See [requirements](#requirements) for Linux window tracking and optional tools.
 
 <details>
 <summary><b>Arch Linux (AUR)</b></summary>
@@ -196,14 +96,14 @@ wget https://github.com/ksyasuda/SubMiner/releases/latest/download/SubMiner.AppI
  && chmod +x ~/.local/bin/SubMiner.AppImage
 ```
 
-The AppImage is all you need. First-run setup can install the optional `subminer` command, which runs on a copy of Bun bundled with the app, so you do not need Bun installed.
+The AppImage includes the runtime for the optional `subminer` command.
 
 </details>
 
 <details>
 <summary><b>macOS (DMG)</b></summary>
 
-Download the latest DMG from [GitHub Releases](https://github.com/ksyasuda/SubMiner/releases/latest) and drag `SubMiner.app` into `/Applications`.
+On Apple Silicon running macOS 12 or later, download the latest DMG from [GitHub Releases](https://github.com/ksyasuda/SubMiner/releases/latest) and drag `SubMiner.app` into `/Applications`.
 
 Then enable SubMiner under **System Settings > Privacy & Security > Accessibility** (named **Device Control and Data Access** on macOS 27) so the overlay can track the mpv window. Without it, SubMiner falls back to a basic window lookup that cannot tell when mpv is minimized. If macOS blocks the first launch, right-click the app and choose **Open**.
 
@@ -223,38 +123,26 @@ See the [build-from-source guide](https://docs.subminer.moe/installation#from-so
 
 </details>
 
-### 2. Launch & Set Up
+### Launch and set up
 
-Start SubMiner and the setup window opens on first launch. It creates your config file, imports Yomitan dictionaries (you need at least one for lookups), and can install the `subminer` command. On Windows it also creates a **SubMiner mpv** shortcut.
+Open SubMiner from your applications menu, or run `~/.local/bin/SubMiner.AppImage --setup` on Linux (`subminer app --setup` for AUR). In first-run setup, import a Japanese dictionary such as [Jitendex](https://jitendex.org/). Install the optional `subminer` command for the examples below. Setup can also download FFmpeg for card audio and screenshots.
 
-```bash
-subminer app --setup                     # AUR
-~/.local/bin/SubMiner.AppImage --setup   # AppImage
-```
+### Mine your first word
 
-On **macOS**, open `SubMiner.app` from `/Applications`. On **Windows**, run SubMiner from the Start menu. To reopen setup later, run `subminer app --setup`.
+1. Install [Anki](https://apps.ankiweb.net/) and [AnkiConnect](https://ankiweb.net/shared/info/2055492159). Restart Anki and leave it running.
+2. In SubMiner's Yomitan settings (`Alt+Shift+Y`), enable Anki integration and configure the deck, note type, and fields. [Follow the illustrated walkthrough](https://docs.subminer.moe/first-card).
+3. Run `subminer video.mkv` with a video that has Japanese text subtitles. On Windows you can also drag the video onto the **SubMiner mpv** shortcut.
+4. Hover a word, holding your scan modifier if needed, and click **+** in the dictionary popup. Check the new note in Anki's **Browse** window.
 
-For card creation, keep Anki open with AnkiConnect installed. SubMiner connects to it at its default address with no extra setup.
+For help, run `subminer doctor` or see [Troubleshooting](https://docs.subminer.moe/troubleshooting). If you already launch mpv yourself, see [manual startup](https://docs.subminer.moe/installation#launching-mpv-yourself).
 
-### 3. Mine
+## Documentation and contributing
 
-```bash
-subminer video.mkv          # play a video with SubMiner
-subminer /path/to/dir       # pick a file with fzf
-subminer -R /path/to/dir    # pick a file with rofi (Linux only)
-subminer -H                 # watch history: replay, next, or previous episode
-subminer doctor             # check your setup
-```
+[Everyday usage](https://docs.subminer.moe/usage) · [Shortcuts](https://docs.subminer.moe/shortcuts) · [Configuration](https://docs.subminer.moe/configuration) · [Privacy](https://docs.subminer.moe/main/privacy) · [All guides](https://docs.subminer.moe/)
 
-On **Windows**, double-click the **SubMiner mpv** shortcut or drag a video file onto it.
+The docs cover the latest stable release. See the [development docs](https://docs.subminer.moe/main/) for unreleased features.
 
-Starting mpv some other way? See [Launching mpv yourself](https://docs.subminer.moe/installation#launching-mpv-yourself) for the IPC socket option the overlay needs.
-
-## Documentation
-
-Full guides on configuration, Anki setup, Jellyfin, immersion tracking, and more: **[docs.subminer.moe](https://docs.subminer.moe)**
-
----
+To contribute, start with [building and testing](https://docs.subminer.moe/development) and the [contributor docs](docs/README.md).
 
 ## Acknowledgments
 

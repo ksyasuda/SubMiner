@@ -10,12 +10,14 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { checkStableDocs } from './check-stable-docs';
 import {
   archiveStoreEnvFromProcess,
   createArchiveStore,
   type DocsArchiveStore,
 } from './docs-archive-store';
 import { collectSharedAssetPaths, dedupeVersionedPublicAssets } from './docs-versioned-assets';
+import { refreshStableDocs } from './docs-stable';
 import {
   buildVersionManifest,
   renderVersionsPage,
@@ -307,7 +309,6 @@ function main() {
   }
 
   const manifest = buildVersionManifest({ latestStable, stableVersions });
-  const sharedAssetPaths = collectSharedAssetPaths(join(currentDocsSite, 'public/assets'));
 
   rmSync(buildRoot, { recursive: true, force: true });
   rmSync(aggregateOutDir, { recursive: true, force: true });
@@ -326,6 +327,7 @@ function main() {
   }
 
   const latestStableSnapshot = prepareSnapshot(latestStable, latestStable);
+  refreshStableDocs(currentDocsSite, latestStableSnapshot);
   writeFileSync(join(latestStableSnapshot, 'versions.md'), renderVersionsPage(manifest));
   buildDocs({
     snapshotDocsSite: latestStableSnapshot,
@@ -334,6 +336,8 @@ function main() {
     channel: 'stable-root',
     version: latestStable,
   });
+
+  checkStableDocs(aggregateOutDir);
 
   const mainSnapshot = prepareSnapshot('main');
   buildDocs({
@@ -346,7 +350,10 @@ function main() {
   dedupeVersionedPublicAssets({
     outDir: join(aggregateOutDir, 'main'),
     base: '/main/',
-    sharedAssetPaths,
+    sharedAssetPaths: collectSharedAssetPaths(
+      join(mainSnapshot, 'public/assets'),
+      join(latestStableSnapshot, 'public/assets'),
+    ),
   });
 
   writeFileSync(join(aggregateOutDir, 'versions.json'), `${JSON.stringify(manifest, null, 2)}\n`);

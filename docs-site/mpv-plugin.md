@@ -1,3 +1,8 @@
+---
+title: Use the SubMiner Lua plugin with mpv
+description: Load the mpv plugin, enable the IPC socket, and start or control the Japanese subtitle overlay with player shortcuts.
+---
+
 # MPV plugin
 
 The SubMiner mpv plugin is a Lua script that runs inside mpv. It adds in-player keys to start, stop, and toggle the overlay, and it runs your SubMiner shortcuts from inside mpv.
