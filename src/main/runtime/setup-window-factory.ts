@@ -37,15 +37,17 @@ function createSetupWindowHandler<TWindow>(
 
 export function createCreateFirstRunSetupWindowHandler<TWindow>(deps: {
   createBrowserWindow: (options: Electron.BrowserWindowConstructorOptions) => TWindow;
+  getWorkAreaSize: () => Electron.Size;
 }) {
-  return createSetupWindowHandler(deps, {
-    width: 720,
-    height: 860,
-    title: 'SubMiner Setup',
-    resizable: false,
-    minimizable: false,
-    maximizable: false,
-  });
+  return () => {
+    const workArea = deps.getWorkAreaSize();
+    return createSetupWindowHandler(deps, {
+      width: Math.min(720, workArea.width),
+      height: Math.min(860, workArea.height),
+      title: 'SubMiner Setup',
+      minimizable: false,
+    })();
+  };
 }
 
 export function createCreateJellyfinSetupWindowHandler<TWindow>(deps: {

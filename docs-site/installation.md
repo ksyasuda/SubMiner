@@ -244,15 +244,18 @@ Start SubMiner. The setup window opens on first launch.
 - **macOS**: open `SubMiner.app` from `/Applications`
 - **Windows**: run SubMiner from the Start menu
 
-Setup walks you through:
+The top of the window shows what you need to finish setup.
 
 1. **Config file.** Created at `~/.config/SubMiner/config.jsonc` (Linux and macOS) or `%APPDATA%\SubMiner\config.jsonc` (Windows).
-2. **Dictionaries.** Open [dictionary settings](/dictionaries) and install a term dictionary such as Jitendex. SubMiner has its own dictionary collection, separate from your browser. Click **Refresh status** when you return.
-3. **FFmpeg** (optional). If `ffmpeg` and `ffprobe` are on your `PATH` and run, there is nothing to do. Otherwise **Download FFmpeg** saves a static build to `tools/ffmpeg/` next to your config file. SubMiner and the `subminer` command use it only when FFmpeg is missing from `PATH`, so a system install always takes priority.
-4. **The `subminer` command** (optional). Setup installs it into a folder already on your `PATH`. If there is none on Linux or macOS, it uses `~/.local/bin` and shows the `export PATH=...` line to add to your shell config. On Windows it adds `%LOCALAPPDATA%\SubMiner\bin` to your user `PATH`.
-5. **SubMiner mpv shortcut** (Windows only). A Start menu or desktop shortcut that opens mpv with SubMiner attached.
+2. **Dictionaries.** Choose **Open Yomitan Settings** or **Open Hachidori Settings** and [install a term dictionary](/dictionaries) such as Jitendex. SubMiner has its own dictionary collection, separate from your browser. When you return to setup, the dictionary count updates automatically. If the count is still zero after the import finishes, click **Refresh status**.
 
-For local dictionaries, **Finish setup** unlocks once the config exists and at least one dictionary is installed. To reopen setup later, run `subminer app --setup` or launch the app with `--setup`.
+For local dictionaries, **Finish setup** unlocks once the config exists and at least one dictionary is installed. Before finishing, scroll down to **Optional setup** if you need any of these tools.
+
+- **FFmpeg.** If `ffmpeg` and `ffprobe` are on your `PATH` and run, there is nothing to do. Otherwise **Download FFmpeg** saves a static build to `tools/ffmpeg/` next to your config file. SubMiner and the `subminer` command use it only when FFmpeg is missing from `PATH`, so a system install always takes priority.
+- **mpv path and shortcuts** (Windows only). You can specify the full path to `mpv.exe` or create a **SubMiner mpv** Start menu or desktop shortcut that opens mpv with SubMiner attached.
+- **The `subminer` command.** Setup installs it into a folder already on your `PATH`. If there is none on Linux or macOS, it uses `~/.local/bin` and shows the `export PATH=...` line to add to your shell config. On Windows it adds `%LOCALAPPDATA%\SubMiner\bin` to your user `PATH`.
+
+To reopen setup later, run `subminer app --setup` or launch the app with `--setup`.
 
 Try [your first Yomitan lookup in mpv](/mpv-yomitan#try-a-lookup-with-your-own-subtitles) or [set up Anki and make your first card](/first-card#_2-prepare-anki).
 

@@ -24,7 +24,7 @@ For a walkthrough from installation to a first lookup, see [How to use Yomitan w
 
 1. In first-run setup, click **Open Yomitan Settings**. Later you can use `subminer app --yomitan`.
 2. Open **Dictionaries → Get recommended dictionaries** and choose Japanese, or open **Configure installed and enabled dictionaries** to import a Yomitan-format ZIP. Keep the ZIP compressed.
-3. Check that your term dictionary is enabled in the active profile. Return to first-run setup and click **Refresh status**.
+3. Check that your term dictionary is enabled in the active profile. Return to setup so SubMiner can check the dictionary count automatically. If the count is still zero after the import finishes, click **Refresh status**. Then choose **Finish setup**.
 4. Try a lookup on a Japanese subtitle. If you need to hold a modifier such as `Shift`, you can change it under **Scanning**.
 
 To create cards, [enable Anki and select a note type](/first-card#_3-connect-yomitan-to-your-deck).
@@ -32,6 +32,8 @@ To create cards, [enable Anki and select a note type](/first-card#_3-connect-yom
 ## Hachidori setup
 
 [Hachidori](https://github.com/bee-san/hachidori) is an alternative lookup backend. Set `dictionaryBackend` to `"hachidori"` in settings or `config.jsonc`, then restart SubMiner. Set it back to `"yomitan"` and restart to switch back.
+
+In first-run setup, choose **Open Hachidori Settings**. Once the import finishes, return to setup to update the dictionary count automatically. Use **Refresh status** if the count hasn't changed.
 
 Open Hachidori settings with `Alt+Shift+Y`, the tray's **Open Hachidori Settings**, or `subminer app --hachidori`. Import dictionary ZIPs or use Hachidori's recommended dictionary installer, then set up its Anki template (SubMiner [fills in what it can](/anki-integration#hachidori-settings-from-subminer)). Yomitan and Hachidori keep separate dictionaries and settings. Yomitan profiles, custom Handlebars templates, and `yomitan.externalProfilePath` do not carry over. Subtitle annotations and lookups wait while Hachidori imports a dictionary, so large imports pause them until the import finishes.
 

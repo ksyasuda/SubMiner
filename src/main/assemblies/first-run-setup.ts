@@ -74,6 +74,7 @@ export interface FirstRunSetupAssemblyDeps {
   trashItem: (targetPath: string) => Promise<void>;
   writeShortcutLink: Parameters<typeof applyWindowsMpvShortcuts>[0]['writeShortcutLink'];
   createBrowserWindow: (options: BrowserWindowConstructorOptions) => BrowserWindow;
+  getWorkAreaSize: () => Electron.Size;
   openDictionarySettings: () => boolean;
   openConfigSettingsWindow: () => boolean;
   /** Called when setup state changes, so the tray menu can refresh its setup entry. */
@@ -239,6 +240,7 @@ export function createFirstRunSetupAssembly(deps: FirstRunSetupAssemblyDeps) {
     maybeFocusExistingSetupWindow: maybeFocusExistingFirstRunSetupWindow,
     createSetupWindow: createCreateFirstRunSetupWindowHandler({
       createBrowserWindow: (options) => deps.createBrowserWindow(options),
+      getWorkAreaSize: deps.getWorkAreaSize,
     }),
     getSetupSnapshot: async () => {
       const snapshot = await firstRunSetupService.getSetupStatus();
@@ -337,9 +339,12 @@ export function createFirstRunSetupAssembly(deps: FirstRunSetupAssemblyDeps) {
         return;
       }
       if (submission.action === 'open-yomitan-settings') {
-        firstRunSetupMessage = deps.openDictionarySettings()
-          ? `Opened ${deps.dictionaryBackend === 'hachidori' ? 'Hachidori' : 'Yomitan'} settings. Install dictionaries, then refresh status.`
-          : 'Yomitan settings are unavailable while external read-only profile mode is enabled.';
+        if (deps.openDictionarySettings()) {
+          firstRunSetupMessage = null;
+          return { refreshOnFocus: firstRunSetupService.getDictionaryStatus };
+        }
+        firstRunSetupMessage =
+          'Yomitan settings are unavailable while external read-only profile mode is enabled.';
         return;
       }
       if (submission.action === 'open-config-settings') {

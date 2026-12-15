@@ -1,7 +1,10 @@
 import type { FfmpegSetupStatus } from '../../core/services/managed-ffmpeg';
 import type { HachidoriHostStatus } from '../../shared/hachidori-sharing';
 import type { DictionaryBackend } from '../../types/config';
-import { getFirstRunSetupCompletionMessage } from './first-run-setup-service';
+import {
+  getFirstRunSetupCompletionMessage,
+  type SetupDictionaryStatus,
+} from './first-run-setup-service';
 import type { CommandLineLauncherSnapshot, LauncherSnapshot } from './command-line-launcher';
 
 type FocusableWindowLike = {
@@ -10,13 +13,15 @@ type FocusableWindowLike = {
 };
 
 type FirstRunSetupWebContentsLike = {
+  executeJavaScript: (code: string) => Promise<unknown>;
   on: (event: 'will-navigate', handler: (event: unknown, url: string) => void) => void;
 };
 
 type FirstRunSetupWindowLike = FocusableWindowLike & {
   webContents: FirstRunSetupWebContentsLike;
   loadURL: (url: string) => unknown;
-  on: (event: 'closed', handler: () => void) => void;
+  on(event: 'closed', handler: () => void): void;
+  on(event: 'focus', handler: () => void): void;
   isDestroyed: () => boolean;
   close: () => void;
 };
@@ -207,12 +212,71 @@ function renderFfmpegCard(ffmpeg: FfmpegSetupStatus): string {
     </div>`;
 }
 
+function renderSetupStatus(
+  model: Omit<SetupDictionaryStatus, 'dictionaryBackend'> & {
+    dictionaryBackend?: DictionaryBackend;
+    message?: string | null;
+  },
+  hasLegacyPlugin: boolean,
+): string {
+  const dictionaryName = model.dictionaryBackend === 'hachidori' ? 'Hachidori' : 'Yomitan';
+  const host = model.hachidoriHost;
+  const finishButtonLabel =
+    hasLegacyPlugin && model.canFinish ? 'Continue without removing' : 'Finish setup';
+  const yomitanMeta =
+    host?.kind === 'connected'
+      ? `${host.dictionaryCount} ${host.dictionaryCount === 1 ? 'dictionary' : 'dictionaries'} from ${host.name} at ${host.address}`
+      : host?.kind === 'disconnected'
+        ? `Host unavailable: ${host.address}`
+        : model.externalYomitanConfigured
+          ? 'External profile configured. SubMiner is reusing that Yomitan profile for this setup run.'
+          : `${model.dictionaryCount} installed`;
+  const yomitanBadgeLabel = model.externalYomitanConfigured
+    ? 'External'
+    : model.dictionaryCount >= 1
+      ? 'Ready'
+      : 'Missing';
+  const yomitanBadgeTone = model.externalYomitanConfigured
+    ? 'ready'
+    : model.dictionaryCount >= 1
+      ? 'ready'
+      : 'warn';
+  const blockerMessage = getFirstRunSetupCompletionMessage(model);
+  const footerMessage = blockerMessage
+    ? blockerMessage
+    : model.canFinish
+      ? model.externalYomitanConfigured
+        ? 'Finish stays unlocked while SubMiner is reusing an external Yomitan profile. If you later launch without yomitan.externalProfilePath, setup will require at least one internal dictionary.'
+        : 'Ready to finish setup.'
+      : `Finish stays locked until ${dictionaryName} reports at least one installed dictionary.`;
+
+  return `
+    <div class="card">
+      <div>
+        <strong>Config file</strong>
+        <div class="meta">Default config directory seeded automatically.</div>
+      </div>
+      ${renderStatusBadge(model.configReady ? 'Ready' : 'Missing', model.configReady ? 'ready' : 'danger')}
+    </div>
+    <div class="card">
+      <div>
+        <strong>${dictionaryName} dictionaries</strong>
+        <div class="meta">${escapeHtml(yomitanMeta)}</div>
+      </div>
+      ${renderStatusBadge(yomitanBadgeLabel, yomitanBadgeTone)}
+    </div>
+    <div class="actions">
+      <button onclick="window.location.href='subminer://first-run-setup?action=open-yomitan-settings'">Open ${dictionaryName} Settings</button>
+      <button class="ghost" onclick="window.location.href='subminer://first-run-setup?action=refresh'">Refresh status</button>
+      <button onclick="window.location.href='subminer://first-run-setup?action=open-config-settings'">Open SubMiner Settings</button>
+      <button class="primary" ${model.canFinish ? '' : 'disabled'} onclick="window.location.href='subminer://first-run-setup?action=finish'">${finishButtonLabel}</button>
+    </div>
+    <div class="message">${model.message ? escapeHtml(model.message) : ''}</div>
+    <div class="footer">${escapeHtml(footerMessage)}</div>`;
+}
+
 export function buildFirstRunSetupHtml(model: FirstRunSetupHtmlModel): string {
   const legacyMpvPluginPaths = model.legacyMpvPluginPaths ?? [];
-  const finishButtonLabel =
-    legacyMpvPluginPaths.length > 0 && model.canFinish
-      ? 'Continue without removing'
-      : 'Finish setup';
   const windowsShortcutLabel =
     model.windowsMpvShortcuts.status === 'installed'
       ? 'Installed'
@@ -312,7 +376,6 @@ export function buildFirstRunSetupHtml(model: FirstRunSetupHtmlModel): string {
     </div>`
       : '';
 
-  const dictionaryName = model.dictionaryBackend === 'hachidori' ? 'Hachidori' : 'Yomitan';
   const host = model.hachidoriHost;
   const linked = host?.kind === 'connected' || host?.kind === 'disconnected';
   const hostAddress = linked ? host.address : '';
@@ -345,32 +408,6 @@ export function buildFirstRunSetupHtml(model: FirstRunSetupHtmlModel): string {
       </details>
     </div>`
       : '';
-  const yomitanMeta =
-    host?.kind === 'connected'
-      ? `${host.dictionaryCount} ${host.dictionaryCount === 1 ? 'dictionary' : 'dictionaries'} from ${host.name} at ${host.address}`
-      : host?.kind === 'disconnected'
-        ? `Host unavailable: ${host.address}`
-        : model.externalYomitanConfigured
-          ? 'External profile configured. SubMiner is reusing that Yomitan profile for this setup run.'
-          : `${model.dictionaryCount} installed`;
-  const yomitanBadgeLabel = model.externalYomitanConfigured
-    ? 'External'
-    : model.dictionaryCount >= 1
-      ? 'Ready'
-      : 'Missing';
-  const yomitanBadgeTone = model.externalYomitanConfigured
-    ? 'ready'
-    : model.dictionaryCount >= 1
-      ? 'ready'
-      : 'warn';
-  const blockerMessage = getFirstRunSetupCompletionMessage(model);
-  const footerMessage = blockerMessage
-    ? blockerMessage
-    : model.canFinish
-      ? model.externalYomitanConfigured
-        ? 'Finish stays unlocked while SubMiner is reusing an external Yomitan profile. If you later launch without yomitan.externalProfilePath, setup will require at least one internal dictionary.'
-        : `Finish stays unlocked once ${dictionaryName} reports at least one installed dictionary.`
-      : `Finish stays locked until ${dictionaryName} reports at least one installed dictionary.`;
 
   return `<!doctype html>
 <html>
@@ -405,6 +442,7 @@ export function buildFirstRunSetupHtml(model: FirstRunSetupHtmlModel): string {
     main {
       box-sizing: border-box;
       min-height: 100vh;
+      overflow-wrap: anywhere;
       padding: 18px;
     }
     h1 {
@@ -495,6 +533,7 @@ export function buildFirstRunSetupHtml(model: FirstRunSetupHtmlModel): string {
     }
     .path-form input[type='text'] {
       width: 100%;
+      min-width: 0;
       box-sizing: border-box;
       border: 1px solid rgba(202, 211, 245, 0.12);
       border-radius: 10px;
@@ -552,12 +591,12 @@ export function buildFirstRunSetupHtml(model: FirstRunSetupHtmlModel): string {
       opacity: 0.55;
     }
     .message {
-      min-height: 18px;
       margin-top: 12px;
       color: var(--muted);
     }
+    .message:empty { display: none; }
     .footer {
-      margin-top: 10px;
+      margin: 10px 0 14px;
       color: var(--muted);
       font-size: 12px;
     }
@@ -573,34 +612,16 @@ export function buildFirstRunSetupHtml(model: FirstRunSetupHtmlModel): string {
 <body>
   <main>
     <h1>SubMiner setup</h1>
-    <div class="card">
-      <div>
-        <strong>Config file</strong>
-        <div class="meta">Default config directory seeded automatically.</div>
-      </div>
-      ${renderStatusBadge(model.configReady ? 'Ready' : 'Missing', model.configReady ? 'ready' : 'danger')}
-    </div>
-    <div class="card">
-      <div>
-        <strong>${dictionaryName} dictionaries</strong>
-        <div class="meta">${escapeHtml(yomitanMeta)}</div>
-      </div>
-      ${renderStatusBadge(yomitanBadgeLabel, yomitanBadgeTone)}
-    </div>
+    <section id="setup-status" aria-live="polite">
+      ${renderSetupStatus(model, legacyMpvPluginPaths.length > 0)}
+    </section>
+    ${legacyPluginCard}
     ${hostCard}
+    <div class="section-head"><h2>Optional setup</h2></div>
     ${renderFfmpegCard(model.ffmpeg)}
     ${mpvExecutablePathCard}
     ${windowsShortcutCard}
     ${renderCommandLineLauncherSection(model.commandLineLauncher)}
-    ${legacyPluginCard}
-    <div class="actions">
-      <button onclick="window.location.href='subminer://first-run-setup?action=open-yomitan-settings'">Open ${dictionaryName} Settings</button>
-      <button class="ghost" onclick="window.location.href='subminer://first-run-setup?action=refresh'">Refresh status</button>
-      <button onclick="window.location.href='subminer://first-run-setup?action=open-config-settings'">Open SubMiner Settings</button>
-      <button class="primary" ${model.canFinish ? '' : 'disabled'} onclick="window.location.href='subminer://first-run-setup?action=finish'">${finishButtonLabel}</button>
-    </div>
-    <div class="message">${model.message ? escapeHtml(model.message) : ''}</div>
-    <div class="footer">${escapeHtml(footerMessage)}</div>
   </main>
 </body>
 </html>`;
@@ -692,9 +713,11 @@ export function createOpenFirstRunSetupWindowHandler<
   getSetupSnapshot: () => Promise<FirstRunSetupHtmlModel>;
   buildSetupHtml: (model: FirstRunSetupHtmlModel) => string;
   parseSubmissionUrl: (rawUrl: string) => FirstRunSetupSubmission | null;
-  handleAction: (
-    submission: FirstRunSetupSubmission,
-  ) => Promise<{ closeWindow?: boolean; skipRender?: boolean } | void>;
+  handleAction: (submission: FirstRunSetupSubmission) => Promise<{
+    closeWindow?: boolean;
+    skipRender?: boolean;
+    refreshOnFocus?: () => Promise<SetupDictionaryStatus>;
+  } | void>;
   markSetupInProgress: () => Promise<unknown>;
   markSetupCancelled: () => Promise<unknown>;
   isSetupCompleted: () => boolean;
@@ -716,11 +739,13 @@ export function createOpenFirstRunSetupWindowHandler<
     setupWindow.show?.();
     setupWindow.focus();
 
+    let hasLegacyPlugin = false;
     const render = async (): Promise<void> => {
       const model = await deps.getSetupSnapshot();
       if (setupWindow.isDestroyed()) {
         return;
       }
+      hasLegacyPlugin = Boolean(model.legacyMpvPluginPaths?.length);
       const html = deps.buildSetupHtml(model);
       if (setupWindow.isDestroyed()) {
         return;
@@ -732,14 +757,40 @@ export function createOpenFirstRunSetupWindowHandler<
       }
     };
 
+    // Only the first return from dictionary settings needs a check. Leave the
+    // forms in place and discard a slow result if another action supersedes it.
+    let actionId = 0;
+    let refreshOnFocus: (() => Promise<SetupDictionaryStatus>) | undefined;
+    setupWindow.on('focus', () => {
+      if (!refreshOnFocus) return;
+      const refresh = refreshOnFocus;
+      refreshOnFocus = undefined;
+      const currentAction = actionId;
+      void refresh()
+        .then((status) => {
+          if (setupWindow.isDestroyed() || currentAction !== actionId) return;
+          const html = renderSetupStatus(status, hasLegacyPlugin);
+          return setupWindow.webContents.executeJavaScript(
+            `document.getElementById('setup-status').innerHTML = ${JSON.stringify(html)};`,
+          );
+        })
+        .catch((error) => deps.logError('Failed refreshing setup dictionary status', error));
+    });
+
     const handleNavigation = createHandleFirstRunSetupNavigationHandler({
       parseSubmissionUrl: deps.parseSubmissionUrl,
       handleAction: async (submission) => {
+        actionId++;
+        refreshOnFocus = undefined;
         const result = await deps.handleAction(submission);
         if (result?.closeWindow) {
           if (!setupWindow.isDestroyed()) {
             setupWindow.close();
           }
+          return;
+        }
+        if (result?.refreshOnFocus) {
+          refreshOnFocus = result.refreshOnFocus;
           return;
         }
         if (result?.skipRender) {
