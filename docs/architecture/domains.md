@@ -56,13 +56,13 @@ Read when: you need to find the owner module for a behavior or test surface
   Whisper subtitle generation runtime, modal and IPC: `src/main/assemblies/subtitle-generation.ts`
   Subtitle text filters (`subtitleFilter`): `src/shared/subtitle-text-filter.ts`. Primary text is filtered at its two entry points, live `sub-text` in `mpv-protocol.ts` and parsed cues in `playback.ts`, so every consumer sees the same text and live/cue matching still works. A config change re-reads `sub-text` and re-parses the active track (the prefetch controller's parse key).
 - First-run setup: `src/main/runtime/first-run-setup-*.ts`, assembled by `src/main/assemblies/first-run-setup.ts`
+- Anki workflow: `src/anki-integration/`, `src/core/services/anki-jimaku*.ts`
+  Card mining handlers, the pending lookup context, field grouping, and media timing review wiring:
+  `src/main/assemblies/mining.ts`
 - The Settings-only `config-settings:anki-setup` handler in `src/main/runtime/anki-setup.ts`
   checks the draft against AnkiConnect and coordinates backend writes with the JSONC save.
   `src/core/services/tokenizer/anki-setup-backend.ts` holds native profile revisions and
   rollback state in the hidden dictionary page. Mapping rules live in `src/shared/anki-setup.ts`.
-- Anki workflow: `src/anki-integration/`, `src/core/services/anki-jimaku*.ts`
-  Card mining handlers, the pending lookup context, field grouping, and media timing review wiring:
-  `src/main/assemblies/mining.ts`
 - Media timing review: `src/main/runtime/media-timing-review.ts` owns the review and hidden `MediaTimingPreviewSession`. The session waits for mpv readiness and acknowledges playback commands; its `time-pos` observations reach the modal through `media-timing-review:preview-position`. The renderer places the cursor from those timestamps and uses an inactivity timeout instead of timing the clip itself.
 - Immersion tracking: `src/core/services/immersion-tracker/`; tracker startup, the stats server,
   the stats overlay window options, and the `--stats` command are assembled by `src/main/assemblies/stats.ts`
