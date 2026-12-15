@@ -7,6 +7,8 @@ import type {
   MediaTimingReviewRequest,
   WordCardKind,
 } from '../types/anki';
+import { prepareNoteMedia } from './note-media';
+import type { ShowCardNotification } from './ui-feedback';
 import { resolveWordCardKind } from './note-field-utils';
 import { STATS_MINING_TAG } from '../shared/anki-source';
 
@@ -108,7 +110,7 @@ export interface NoteUpdateWorkflowDeps {
     label: string | number;
   }) => Promise<boolean>;
   addConfiguredTagsToNote: (noteId: number) => Promise<void>;
-  showNotification: (noteId: number, label: string | number) => Promise<void>;
+  showNotification: ShowCardNotification;
   showOsdNotification: (message: string) => void;
   beginUpdateProgress: (initialMessage: string) => void;
   endUpdateProgress: () => void;
@@ -178,15 +180,18 @@ export class NoteUpdateWorkflow {
 
   async execute(noteId: number, options?: { skipFieldGrouping?: boolean }): Promise<void> {
     this.deps.beginUpdateProgress('Updating card');
+    let noteLabel: string | number = noteId;
+    let updateFinished = false;
+    const errors: string[] = [];
     try {
       const notesInfoResult = await this.deps.client.notesInfo([noteId]);
-      const notesInfo = notesInfoResult as NoteUpdateWorkflowNoteInfo[];
-      if (!notesInfo || notesInfo.length === 0) {
+      const noteInfo = (notesInfoResult as NoteUpdateWorkflowNoteInfo[] | null)?.[0];
+      if (!noteInfo?.fields) {
         this.deps.logWarn('Card not found:', noteId);
+        this.deps.showOsdNotification(`Card update failed: note ${noteId} not found`);
         return;
       }
 
-      const noteInfo = notesInfo[0]!;
       if (noteInfo.tags?.includes(STATS_MINING_TAG)) {
         this.deps.appendKnownWordsFromNoteInfo(noteInfo);
         return;
@@ -213,8 +218,6 @@ export class NoteUpdateWorkflow {
       }
 
       const updatedFields: Record<string, string> = {};
-      let updatePerformed = false;
-      let miscInfoFilename: string | null = null;
       const configuredSentenceField =
         config.fields?.sentence ?? DEFAULT_ANKI_CONNECT_CONFIG.fields.sentence;
       const sentenceField = this.deps.resolveConfiguredFieldName(noteInfo, configuredSentenceField);
@@ -230,7 +233,7 @@ export class NoteUpdateWorkflow {
         subtitleMiningContext ?? this.deps.captureSubtitleMediaContext?.() ?? null;
       let skipMedia = false;
       let reviewedSentenceText: string | undefined;
-      const noteLabel = hasExpressionText ? expressionText : noteId;
+      noteLabel = hasExpressionText ? expressionText : noteId;
 
       if (mediaTimingContext) {
         const timingDecision = this.deps.reviewMediaTiming
@@ -283,7 +286,8 @@ export class NoteUpdateWorkflow {
         if (wordCardKind) {
           this.deps.setCardTypeFields(updatedFields, Object.keys(noteInfo.fields), wordCardKind);
         }
-        updatePerformed = true;
+      } else if (currentSubtitleText && configuredSentenceField) {
+        errors.push(`missing sentence field "${configuredSentenceField}"`);
       }
       const sentenceFuriganaField = this.deps.resolveConfiguredFieldName(
         noteInfo,
@@ -307,7 +311,6 @@ export class NoteUpdateWorkflow {
         }
         // Empty furigana lets card templates fall back to the updated Sentence field.
         updatedFields[sentenceFuriganaField] = furigana ?? '';
-        updatePerformed = true;
       } else if (
         sentenceFuriganaField &&
         existingSentenceFurigana &&
@@ -319,7 +322,6 @@ export class NoteUpdateWorkflow {
         );
         if (processedSentenceFurigana !== existingSentenceFurigana) {
           updatedFields[sentenceFuriganaField] = processedSentenceFurigana;
-          updatePerformed = true;
         }
       }
 
@@ -335,88 +337,49 @@ export class NoteUpdateWorkflow {
             })
           : false;
 
-      if (!mediaCacheQueued && generateAudio) {
-        try {
-          const audioFilename = this.deps.generateAudioFilename();
-          const audioBuffer = await this.deps.generateAudio(mediaTimingContext ?? undefined);
+      if (!mediaCacheQueued) {
+        const media = await prepareNoteMedia(this.deps, noteInfo, config, {
+          generateAudio: generateAudio
+            ? () => this.deps.generateAudio(mediaTimingContext ?? undefined)
+            : undefined,
+          generateImage: generateImage
+            ? (leadIn) => this.deps.generateImage(leadIn, mediaTimingContext ?? undefined)
+            : undefined,
+        });
+        Object.assign(updatedFields, media.fields);
+        errors.push(...media.errors);
 
-          if (audioBuffer) {
-            await this.deps.client.storeMediaFile(audioFilename, audioBuffer);
-            const sentenceAudioField = this.deps.resolveConfiguredFieldName(
-              noteInfo,
-              config.fields?.audio ?? DEFAULT_ANKI_CONNECT_CONFIG.fields.audio,
-            );
-            if (sentenceAudioField) {
-              const existingAudio = noteInfo.fields[sentenceAudioField]?.value || '';
-              updatedFields[sentenceAudioField] = this.deps.mergeFieldValue(
-                existingAudio,
-                `[sound:${audioFilename}]`,
-                config.behavior?.overwriteAudio !== false,
-              );
-            }
-            miscInfoFilename = audioFilename;
-            updatePerformed = true;
-          }
-        } catch (error) {
-          this.deps.logError('Failed to generate audio:', (error as Error).message);
-          this.deps.showOsdNotification(`Audio generation failed: ${(error as Error).message}`);
-        }
-      }
-
-      if (!mediaCacheQueued && generateImage) {
-        try {
-          const animatedLeadInSeconds = await this.deps.getAnimatedImageLeadInSeconds(noteInfo);
-          const imageFilename = this.deps.generateImageFilename();
-          const imageBuffer = await this.deps.generateImage(
-            animatedLeadInSeconds,
-            mediaTimingContext ?? undefined,
+        if (config.fields?.miscInfo) {
+          const miscInfo = this.deps.formatMiscInfoPattern(
+            media.filename,
+            mediaTimingContext?.startTime ?? this.deps.getCurrentSubtitleStart(),
           );
-
-          if (imageBuffer) {
-            await this.deps.client.storeMediaFile(imageFilename, imageBuffer);
-            const imageFieldName = this.deps.resolveConfiguredFieldName(
-              noteInfo,
-              config.fields?.image,
-              DEFAULT_ANKI_CONNECT_CONFIG.fields.image,
-            );
-            if (!imageFieldName) {
-              this.deps.logWarn('Image field not found on note, skipping image update');
-            } else {
-              const existingImage = noteInfo.fields[imageFieldName]?.value || '';
-              updatedFields[imageFieldName] = this.deps.mergeFieldValue(
-                existingImage,
-                `<img src="${imageFilename}">`,
-                config.behavior?.overwriteImage !== false,
-              );
-              miscInfoFilename = imageFilename;
-              updatePerformed = true;
-            }
+          const miscInfoField = this.deps.resolveConfiguredFieldName(
+            noteInfo,
+            config.fields.miscInfo,
+          );
+          if (miscInfo && miscInfoField) {
+            updatedFields[miscInfoField] = miscInfo;
           }
-        } catch (error) {
-          this.deps.logError('Failed to generate image:', (error as Error).message);
-          this.deps.showOsdNotification(`Image generation failed: ${(error as Error).message}`);
         }
       }
 
-      if (!mediaCacheQueued && config.fields?.miscInfo) {
-        const miscInfo = this.deps.formatMiscInfoPattern(
-          miscInfoFilename || '',
-          mediaTimingContext?.startTime ?? this.deps.getCurrentSubtitleStart(),
-        );
-        const miscInfoField = this.deps.resolveConfiguredFieldName(
-          noteInfo,
-          config.fields?.miscInfo,
-        );
-        if (miscInfo && miscInfoField) {
-          updatedFields[miscInfoField] = miscInfo;
-          updatePerformed = true;
-        }
-      }
-
+      const updatePerformed = Object.keys(updatedFields).length > 0;
       if (updatePerformed) {
         await this.deps.client.updateNoteFields(noteId, updatedFields);
         await this.deps.addConfiguredTagsToNote(noteId);
         this.deps.logInfo('Updated card fields for:', noteLabel);
+      }
+
+      updateFinished = true;
+      if (errors.length) {
+        await this.deps.showNotification(noteId, noteLabel, {
+          status: updatePerformed ? 'partial' : 'failed',
+          detail: errors.join(', '),
+        });
+      } else if (mediaCacheQueued) {
+        await this.deps.showNotification(noteId, noteLabel, { status: 'queued' });
+      } else if (updatePerformed) {
         await this.deps.showNotification(noteId, noteLabel);
       }
 
@@ -451,10 +414,18 @@ export class NoteUpdateWorkflow {
         }
       }
     } catch (error) {
-      if ((error as Error).message.includes('note was not found')) {
-        this.deps.logWarn('Card was deleted before update:', noteId);
-      } else {
-        this.deps.logError('Error processing new card:', (error as Error).message);
+      const message = error instanceof Error ? error.message : String(error);
+      this.deps.logError('Error processing new card:', message);
+      if (!updateFinished) {
+        errors.unshift(
+          message.includes('note was not found')
+            ? 'note not found'
+            : 'could not update fields in Anki',
+        );
+        await this.deps.showNotification(noteId, noteLabel, {
+          status: 'failed',
+          detail: errors.join(', '),
+        });
       }
     } finally {
       this.deps.endUpdateProgress();

@@ -48,6 +48,8 @@ import { createLogger } from './logger';
 import { captureLiveSubtitleMiningContext } from './core/services/mining';
 import { shiftSubtitleRangeToVideoClock } from './core/services/subtitle-clock';
 import {
+  type CardUpdateNotice,
+  formatCardNotification,
   createUiFeedbackState,
   beginUpdateProgress,
   clearUpdateProgress,
@@ -487,8 +489,7 @@ export class AnkiIntegration {
           mediaTitle,
         ),
       showStatusNotification: (message) => this.showStatusNotification(message),
-      showNotification: (noteId, label, errorSuffix) =>
-        this.showNotification(noteId, label, errorSuffix),
+      showNotification: (noteId, label, notice) => this.showNotification(noteId, label, notice),
       onUpdateSettled: (noteId) => this.reportCardsReady([noteId]),
       logInfo: (...args) => log.info(args[0] as string, ...args.slice(1)),
       logWarn: (...args) => log.warn(args[0] as string, ...args.slice(1)),
@@ -638,8 +639,7 @@ export class AnkiIntegration {
       showUpdateResult: (message: string, success: boolean) =>
         this.showUpdateResult(message, success),
       showStatusNotification: (message: string) => this.showStatusNotification(message),
-      showNotification: (noteId, label, errorSuffix) =>
-        this.showNotification(noteId, label, errorSuffix),
+      showNotification: (noteId, label, notice) => this.showNotification(noteId, label, notice),
       beginUpdateProgress: (initialMessage: string) => this.beginUpdateProgress(initialMessage),
       endUpdateProgress: () => this.endUpdateProgress(),
       withUpdateProgress: <T>(initialMessage: string, action: () => Promise<T>) =>
@@ -779,7 +779,7 @@ export class AnkiIntegration {
       captureSubtitleMediaContext: () => captureLiveSubtitleMiningContext(this.mpvClient),
       queuePendingYoutubeMediaUpdate: (job) => this.queuePendingYoutubeMediaUpdateForNote(job),
       addConfiguredTagsToNote: (noteId) => this.addConfiguredTagsToNote(noteId),
-      showNotification: (noteId, label) => this.showNotification(noteId, label),
+      showNotification: (noteId, label, notice) => this.showNotification(noteId, label, notice),
       showOsdNotification: (message) => this.showStatusNotification(message),
       beginUpdateProgress: (initialMessage) => this.beginUpdateProgress(initialMessage),
       endUpdateProgress: () => this.endUpdateProgress(),
@@ -1489,18 +1489,16 @@ export class AnkiIntegration {
   private async showNotification(
     noteId: number,
     label: string | number,
-    errorSuffix?: string,
+    notice?: CardUpdateNotice,
   ): Promise<void> {
-    const message = errorSuffix
-      ? `Updated card: ${label} (${errorSuffix})`
-      : `Updated card: ${label}`;
-
+    const { title, message, variant } = formatCardNotification(label, notice);
     const type = this.getNotificationType();
 
-    if (type === 'osd' || type === 'osd-system') {
-      this.showUpdateResult(message, errorSuffix === undefined);
+    if (this.shouldUseOsdNotifications() && notice?.status !== 'queued') {
+      this.showUpdateResult(message, !notice);
     } else {
       this.clearUpdateProgress();
+      if (this.shouldUseOsdNotifications()) this.showOsdNotification(message);
     }
 
     const shouldShowOverlayNotification =
@@ -1517,17 +1515,17 @@ export class AnkiIntegration {
       this.overlayUpdateProgressActive = false;
       this.overlayNotificationCallback({
         id: 'anki-update-progress',
-        title: 'Anki Card Updated',
+        title,
         body: message,
         ...(notificationIcon ? { image: notificationIcon.overlayImageSource } : {}),
-        variant: errorSuffix === undefined ? 'success' : 'error',
+        variant,
         persistent: false,
         actions: [{ id: OPEN_ANKI_CARD_ACTION_ID, label: 'Open in Anki', noteId }],
       });
     }
 
     if (shouldShowSystemNotification && this.notificationCallback) {
-      this.notificationCallback('Anki Card Updated', {
+      this.notificationCallback(title, {
         body: message,
         icon: notificationIcon?.filePath,
       });

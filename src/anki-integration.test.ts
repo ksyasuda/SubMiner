@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import type { CardUpdateNotice, ShowCardNotification } from './anki-integration/ui-feedback';
 import { AnkiIntegration } from './anki-integration';
 import type { PluginMinedNote, PluginMiningProvenance } from './plugin-api';
 import type { MediaInput } from './media-input';
@@ -65,7 +66,8 @@ type IntegrationInternals = {
   config: AnkiConnectConfig;
   cardCreationService: { createSentenceCard: () => Promise<boolean> };
   fieldGroupingService: { triggerFieldGroupingForLastAddedCard: () => Promise<void> };
-  showNotification: (noteId: number, label: string | number, errorSuffix?: string) => Promise<void>;
+  showNotification: ShowCardNotification;
+  processNewCard: (noteId: number) => Promise<void>;
   beginUpdateProgress: (message: string) => void;
   endUpdateProgress: () => void;
   processSentence: (sentence: string, fields: Record<string, string>) => string;
@@ -485,7 +487,9 @@ test('AnkiIntegration reports a card with queued YouTube media ready once the me
   });
   integration.setCardsReadyCallback((noteIds) => events.push(`ready ${noteIds.join(',')}`));
   const internals = internalsOf(integration);
-  internals.queuePendingYoutubeMediaUpdate(youtubeJob({ noteId: 101 }));
+  internals.queuePendingYoutubeMediaUpdate(
+    youtubeJob({ noteId: 101, audioFieldName: 'ExpressionAudio' }),
+  );
   // Note 7 was merged into 101, so it waits on 101's media too.
   internals.rememberMergedNoteIds(7, 101);
 
@@ -496,6 +500,43 @@ test('AnkiIntegration reports a card with queued YouTube media ready once the me
   assert.deepEqual(events, ['ready 5', 'ready 101']);
 });
 
+test('word card notifications distinguish partial writes from rejected updates and keep Open in Anki', async () => {
+  const overlay: TestOverlayNotificationPayload[] = [];
+  const desktop: string[] = [];
+  const integration = createIntegration(
+    { behavior: { notificationType: 'both' }, tags: [] },
+    {
+      mpvClient: { currentSubText: '字幕' },
+      overlay: (payload) => overlay.push(payload),
+      desktop: (title) => desktop.push(title),
+    },
+  );
+  const { updatedNotes, storedMedia } = installFakeAnki(integration, {
+    noteFieldNames: ['Sentence'],
+  });
+  const internals = internalsOf(integration);
+  await internals.processNewCard(42);
+  internals.client.updateNoteFields = async () => {
+    throw new Error('write rejected');
+  };
+  await internals.processNewCard(43);
+
+  assert.deepEqual(updatedNotes, [{ noteId: 42, fields: { Sentence: '字幕' } }]);
+  assert.deepEqual(storedMedia, []);
+  assert.deepEqual(desktop, ['Anki Card Partially Updated', 'Anki Card Update Failed']);
+  const results = overlay.filter((item) => item.variant !== 'progress');
+  assert.deepEqual(
+    results.map((item) => item.variant),
+    ['warning', 'error'],
+  );
+  assert.match(results[0]?.body ?? '', /SentenceAudio.*Picture/);
+  assert.match(results[1]?.body ?? '', /update failed/i);
+  assert.deepEqual(
+    results.map((item) => item.actions),
+    [42, 43].map((noteId) => [{ id: 'open-anki-card', label: 'Open in Anki', noteId }]),
+  );
+});
+
 test('AnkiIntegration marks partial update notifications as failures in OSD mode', async () => {
   const osdMessages: string[] = [];
   const integration = createIntegration(
@@ -503,9 +544,12 @@ test('AnkiIntegration marks partial update notifications as failures in OSD mode
     { osd: (text) => osdMessages.push(text) },
   );
 
-  await internalsOf(integration).showNotification(42, 'taberu', 'image failed');
+  await internalsOf(integration).showNotification(42, 'taberu', {
+    status: 'partial',
+    detail: 'image failed',
+  });
 
-  assert.deepEqual(osdMessages, ['x Updated card: taberu (image failed)']);
+  assert.deepEqual(osdMessages, ['x Partially updated card: taberu (image failed)']);
 });
 
 test('AnkiIntegration routes workflow status notifications through configured surfaces', async () => {
@@ -608,7 +652,13 @@ test('AnkiIntegration applies ready YouTube cache media to every queued note id'
   });
   const internals = internalsOf(integration);
   internals.queuePendingYoutubeMediaUpdate(
-    youtubeJob({ noteId: 101, label: 'first', audioStreamIndex: 22, volumeScale: 0.25 }),
+    youtubeJob({
+      noteId: 101,
+      audioFieldName: 'ExpressionAudio',
+      label: 'first',
+      audioStreamIndex: 22,
+      volumeScale: 0.25,
+    }),
   );
   internals.queuePendingYoutubeMediaUpdate(
     youtubeJob({
@@ -617,6 +667,7 @@ test('AnkiIntegration applies ready YouTube cache media to every queued note id'
       startTime: 20,
       endTime: 22,
       label: 'second',
+      audioFieldName: 'ExpressionAudio',
       audioStreamIndex: 23,
       volumeScale: 0.8,
     }),
@@ -635,7 +686,7 @@ test('AnkiIntegration applies ready YouTube cache media to every queued note id'
     [101, 202],
   );
   for (const update of updatedNotes) {
-    assert.match(update.fields.SentenceAudio ?? '', /^\[sound:audio_/);
+    assert.match(update.fields.ExpressionAudio ?? '', /^\[sound:audio_/);
     assert.match(update.fields.Picture ?? '', /^<img src="image_/);
   }
   assert.equal(storedMedia.length, 4);
@@ -648,7 +699,11 @@ test('AnkiIntegration applies ready YouTube cache media to every queued note id'
 
 test('AnkiIntegration reports partial queued YouTube media updates separately from failures', async () => {
   const osdMessages: string[] = [];
-  const notifications: Array<{ noteId: number; label: string | number; suffix?: string }> = [];
+  const notifications: Array<{
+    noteId: number;
+    label: string | number;
+    notice?: CardUpdateNotice;
+  }> = [];
   const integration = createIntegration(
     {
       fields: { image: 'Picture' },
@@ -666,8 +721,8 @@ test('AnkiIntegration reports partial queued YouTube media updates separately fr
     },
   });
   const internals = internalsOf(integration);
-  internals.showNotification = async (noteId, label, suffix) => {
-    notifications.push({ noteId, label, suffix });
+  internals.showNotification = async (noteId, label, notice) => {
+    notifications.push({ noteId, label, notice });
   };
   internals.queuePendingYoutubeMediaUpdate(
     youtubeJob({
@@ -682,7 +737,13 @@ test('AnkiIntegration reports partial queued YouTube media updates separately fr
   assert.equal(updatedNotes.length, 1);
   assert.match(updatedNotes[0]?.fields.Picture ?? '', /^<img src="image_/);
   assert.equal(updatedNotes[0]?.fields.SentenceAudio, undefined);
-  assert.deepEqual(notifications, [{ noteId: 303, label: 'partial', suffix: 'audio failed' }]);
+  assert.deepEqual(notifications, [
+    {
+      noteId: 303,
+      label: 'partial',
+      notice: { status: 'partial', detail: 'audio generation failed' },
+    },
+  ]);
   assert.ok(
     osdMessages.some((message) =>
       message.includes('Queued YouTube media finished with 0 updated, 1 partial, and 0 failed.'),

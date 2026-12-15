@@ -5,6 +5,7 @@ import {
   type NoteUpdateWorkflowDeps,
   type NoteUpdateWorkflowNoteInfo,
 } from './note-update-workflow';
+import type { CardUpdateNotice } from './ui-feedback';
 import type { SubtitleMiningContext } from '../types/subtitle';
 import type { CardKind } from '../types/anki';
 import { applyCardKindFlagFields } from './card-kinds';
@@ -26,7 +27,11 @@ function setCardTypeFields(
 
 function createWorkflowHarness() {
   const updates: Array<{ noteId: number; fields: Record<string, string> }> = [];
-  const notifications: Array<{ noteId: number; label: string | number }> = [];
+  const notifications: Array<{
+    noteId: number;
+    label: string | number;
+    notice?: CardUpdateNotice;
+  }> = [];
   const warnings: string[] = [];
 
   const deps: NoteUpdateWorkflowDeps = {
@@ -91,8 +96,8 @@ function createWorkflowHarness() {
     generateImage: async () => null,
     formatMiscInfoPattern: () => '',
     addConfiguredTagsToNote: async () => undefined,
-    showNotification: async (noteId: number, label: string | number) => {
-      notifications.push({ noteId, label });
+    showNotification: async (noteId, label, notice) => {
+      notifications.push({ noteId, label, notice });
     },
     showOsdNotification: (_text: string) => undefined,
     beginUpdateProgress: (_text: string) => undefined,
@@ -132,15 +137,101 @@ test('NoteUpdateWorkflow preserves stats cards discovered by polling', async () 
   assert.equal(cachedNote, note);
 });
 
-test('NoteUpdateWorkflow updates sentence field and emits notification', async () => {
+test('NoteUpdateWorkflow saves just the sentence when media is disabled', async () => {
   const harness = createWorkflowHarness();
+  harness.deps.getConfig = () => ({ media: { generateAudio: false, generateImage: false } });
 
   await harness.workflow.execute(42);
 
   assert.equal(harness.updates.length, 1);
   assert.equal(harness.updates[0]?.noteId, 42);
   assert.equal(harness.updates[0]?.fields.Sentence, 'subtitle-text');
-  assert.equal(harness.notifications.length, 1);
+  assert.deepEqual(harness.notifications, [{ noteId: 42, label: 'taberu', notice: undefined }]);
+});
+
+test('missing media destinations prevent generation and upload but keep the sentence', async () => {
+  const { deps, workflow, updates, notifications } = createWorkflowHarness();
+  const calls: string[] = [];
+  deps.generateAudio = async () => {
+    calls.push('audio');
+    return Buffer.from('audio');
+  };
+  deps.generateImage = async () => {
+    calls.push('image');
+    return Buffer.from('image');
+  };
+  deps.client.storeMediaFile = async (name) => {
+    calls.push(name);
+  };
+
+  await workflow.execute(42);
+
+  assert.deepEqual(calls, []);
+  assert.deepEqual(updates, [{ noteId: 42, fields: { Sentence: 'subtitle-text' } }]);
+  assert.deepEqual(notifications, [
+    {
+      noteId: 42,
+      label: 'taberu',
+      notice: {
+        status: 'partial',
+        detail: 'missing audio field "SentenceAudio", missing image field "Picture"',
+      },
+    },
+  ]);
+});
+
+test('an audio upload failure still saves the mapped image and sentence', async () => {
+  const { deps, workflow, updates, notifications } = createWorkflowHarness();
+  deps.getConfig = () => ({ fields: { audio: 'clip', image: 'still' } });
+  deps.client.notesInfo = async () => [
+    {
+      noteId: 42,
+      fields: { Sentence: { value: '' }, Clip: { value: '' }, Still: { value: '' } },
+    },
+  ];
+  deps.generateAudio = async () => Buffer.from('audio');
+  deps.generateImage = async () => Buffer.from('image');
+  deps.client.storeMediaFile = async (name) => {
+    if (name.endsWith('.mp3')) throw new Error('upload rejected');
+  };
+
+  await workflow.execute(42);
+
+  assert.deepEqual(updates, [
+    {
+      noteId: 42,
+      fields: {
+        Sentence: 'subtitle-text',
+        Still: '<img src="image_1.jpg">',
+      },
+    },
+  ]);
+  assert.deepEqual(
+    notifications.map(({ notice }) => notice),
+    [{ status: 'partial', detail: 'audio upload failed' }],
+  );
+});
+
+test('no generated media and no other changes report failure without an empty write', async () => {
+  const { deps, workflow, updates, notifications } = createWorkflowHarness();
+  deps.getCurrentSubtitleText = () => undefined;
+  deps.client.notesInfo = async () => [
+    {
+      noteId: 42,
+      fields: { SentenceAudio: { value: '' }, Picture: { value: '' } },
+    },
+  ];
+  deps.generateImage = async () => {
+    throw new Error('capture failed');
+  };
+
+  await workflow.execute(42);
+
+  assert.deepEqual(updates, []);
+  assert.deepEqual(
+    notifications.map(({ notice }) => notice),
+    [{ status: 'failed', detail: 'audio generation failed, image generation failed' }],
+  );
 });
 
 test('NoteUpdateWorkflow uses configured fields for word-card enrichment with Lapis and Kiku enabled', async () => {
@@ -184,6 +275,7 @@ test('NoteUpdateWorkflow uses configured fields for word-card enrichment with La
     Context: 'subtitle-text',
     ContextAudio: '[sound:audio_1.mp3]',
   });
+  assert.deepEqual(harness.notifications, [{ noteId: 42, label: 'taberu', notice: undefined }]);
 });
 
 test('NoteUpdateWorkflow updates sentence furigana when highlight processor changes it', async () => {
@@ -536,6 +628,10 @@ test('NoteUpdateWorkflow queues media updates when YouTube cache is pending', as
   assert.equal(queuedUpdates[0]?.noteId, 42);
   assert.equal(queuedUpdates[0]?.label, 'taberu');
   assert.equal(queuedUpdates[0]?.context, undefined);
+  assert.deepEqual(
+    harness.notifications.map(({ notice }) => notice),
+    [{ status: 'queued' }],
+  );
   assert.deepEqual(harness.updates, [{ noteId: 42, fields: { Sentence: 'subtitle-text' } }]);
 });
 
@@ -609,12 +705,18 @@ test('NoteUpdateWorkflow keeps the word card but skips media after timing review
   assert.deepEqual(queuedUpdates, []);
   assert.deepEqual(deletedNoteIds, []);
   assert.deepEqual(harness.updates, [{ noteId: 42, fields: { Sentence: 'subtitle-text' } }]);
-  assert.deepEqual(harness.notifications, [{ noteId: 42, label: 'taberu' }]);
+  assert.deepEqual(harness.notifications, [{ noteId: 42, label: 'taberu', notice: undefined }]);
 });
 
 test('NoteUpdateWorkflow uses the combined review sentence for the card and media range', async () => {
   const harness = createWorkflowHarness();
   const audioContexts: Array<SubtitleMiningContext | undefined> = [];
+  harness.deps.client.notesInfo = async () => [
+    {
+      noteId: 42,
+      fields: { Sentence: { value: '' }, SentenceAudio: { value: '' } },
+    },
+  ];
   harness.deps.captureSubtitleMediaContext = () => ({
     source: 'overlay',
     text: 'current-line',

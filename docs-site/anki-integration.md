@@ -205,6 +205,10 @@ Nudges, Earlier/Later, lines and frames repeat while held whichever buttons they
 | `behavior.highlightWord`      | Bold the mined word in the sentence field            |
 | `behavior.notificationType`   | `overlay`, `system`, `both`, or `none`               |
 
+When SubMiner updates a word card, it checks that the note has a field for each requested clip or image before generating it. If a field is missing or media fails, SubMiner saves what it can. The notification names the problem and tells you whether the update was partial or failed. Use **Open in Anki** on the overlay notification to check the note, then check your [field mappings](#field-mapping).
+
+Disabled media and **Without media** do not count as failures. YouTube media waiting for a download is marked as queued.
+
 Manual clipboard updates (`Ctrl/Cmd+V`) always replace the sentence audio, whatever `overwriteAudio` says.
 
 ## Sentence cards (Lapis) {#sentence-cards-lapis}
