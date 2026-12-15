@@ -195,6 +195,7 @@ export const HACHIDORI_PARSER_BRIDGE_SCRIPT = String.raw`
         case 'setAllSettings': return setAllSettings(params.value);
         case 'getDictionaryInfo': return (await readState()).dictionaries.map(entry => ({
           title: entry.title, revision: entry.revision, frequencyMode: entry.frequencyMode,
+          termCount: entry.termCount, frequencyCount: entry.frequencyCount, sourceId: entry.sourceId,
         }));
         case 'termsFind': {
           const reply = await api({ type: 'hd_api_term_entries', terms: [params.text] });

@@ -7,6 +7,17 @@ description: Import Jitendex, add frequency and pitch accent dictionaries, switc
 
 Press `Alt+Shift+Y` to open the dictionary that SubMiner is using. Start with a **term dictionary** so the popup can show definitions. Your browser and SubMiner have separate settings and dictionaries.
 
+## Install and check dictionaries
+
+In first-run setup, choose **Install selected** to download dictionaries into the running backend. Missing **Jitendex** definitions and **Jiten** frequency ranks are selected for you. You can clear either box, add JMnedict for names, or choose the kanji and grammar options available for your backend. To return later, open **SubMiner Settings → Integrations → Dictionary Lookup → Open dictionary setup**.
+
+- Use **Import ZIP** to choose a local Yomitan-format archive. Leave it compressed.
+- Setup skips installed recommendations, including dated editions. Use **Enable dictionary** for a disabled dictionary. For updates, ordering and profiles, open the backend's own settings.
+- If a download fails, **Retry** applies to that item. Successful imports stay installed.
+- **Refresh status** checks for a definition of 食べる, 日本 or 猫 in the active profile. **Verified** means a lookup returned a definition. A names-only or specialized dictionary may miss all three. You can still finish setup with it.
+
+SubMiner leaves external read-only Yomitan profiles alone. Manage those dictionaries in the original profile.
+
 ## Which dictionaries to install
 
 | Goal                              | What to add                                                                                                                    |
@@ -24,7 +35,7 @@ For a walkthrough from installation to a first lookup, see [How to use Yomitan w
 
 1. In first-run setup, click **Open Yomitan Settings**. Later you can use `subminer app --yomitan`.
 2. Open **Dictionaries → Get recommended dictionaries** and choose Japanese, or open **Configure installed and enabled dictionaries** to import a Yomitan-format ZIP. Keep the ZIP compressed.
-3. Check that your term dictionary is enabled in the active profile. Return to setup so SubMiner can check the dictionary count automatically. If the count is still zero after the import finishes, click **Refresh status**. Then choose **Finish setup**.
+3. Check that your term dictionary is enabled in the active profile. Return to setup so SubMiner can check installed dictionaries and try a lookup automatically. If the count is still zero after the import finishes, click **Refresh status**. Then choose **Finish setup**.
 4. Try a lookup on a Japanese subtitle. If you need to hold a modifier such as `Shift`, you can change it under **Scanning**.
 
 To create cards, [enable Anki and select a note type](/first-card#_3-connect-yomitan-to-your-deck).
@@ -33,7 +44,7 @@ To create cards, [enable Anki and select a note type](/first-card#_3-connect-yom
 
 [Hachidori](https://github.com/bee-san/hachidori) is an alternative lookup backend. Set `dictionaryBackend` to `"hachidori"` in settings or `config.jsonc`, then restart SubMiner. Set it back to `"yomitan"` and restart to switch back.
 
-In first-run setup, choose **Open Hachidori Settings**. Once the import finishes, return to setup to update the dictionary count automatically. Use **Refresh status** if the count hasn't changed.
+Use **Install selected** in setup or choose **Open Hachidori Settings** to manage dictionaries yourself. Returning to setup checks the library again.
 
 Open Hachidori settings with `Alt+Shift+Y`, the tray's **Open Hachidori Settings**, or `subminer app --hachidori`. Import dictionary ZIPs or use Hachidori's recommended dictionary installer, then set up its Anki template (SubMiner [fills in what it can](/anki-integration#hachidori-settings-from-subminer)). Yomitan and Hachidori keep separate dictionaries and settings. Yomitan profiles, custom Handlebars templates, and `yomitan.externalProfilePath` do not carry over. Subtitle annotations and lookups wait while Hachidori imports a dictionary, so large imports pause them until the import finishes.
 
@@ -56,7 +67,7 @@ In first-run setup, choose **Dictionary source → Use an external dictionary ho
 | Electron | The host app and any relay it needs         |
 | Docker   | The container only                          |
 
-Setup checks the connection and the host's dictionaries before **Finish** unlocks, so import at least one dictionary on the host and refresh. The link survives restarts. **Unlink and use local dictionaries** goes back to local.
+Setup checks the connection and the host's dictionaries before **Finish** unlocks. While linked, installing, importing a ZIP or enabling a dictionary changes the shared library for everyone. Confirm the host name and address only if you have permission. If the host is offline or lacks upload support, reconnect or manage dictionaries directly on the host, then refresh. The link survives restarts. **Unlink and use local dictionaries** goes back to local.
 
 While linked, dictionaries and dictionary settings come from the host. Anki templates, pronunciation sources, custom buttons, and SubMiner's audio and image processing stay local. Frequency annotations use ranks returned with dictionary entries, and SubMiner asks the host for missing ones. Words with no matching definition entry may stay unranked even if a frequency dictionary lists them.
 

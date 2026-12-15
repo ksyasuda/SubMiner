@@ -9,6 +9,7 @@ import type {
 } from './types/settings';
 
 const SETTINGS_IPC_CHANNELS = {
+  openDictionarySetup: 'config-settings:open-dictionary-setup',
   getSnapshot: 'config:get-settings-snapshot',
   savePatch: 'config:save-settings-patch',
   openFile: 'config:open-settings-file',
@@ -22,6 +23,8 @@ const SETTINGS_IPC_CHANNELS = {
 } as const;
 
 const configSettingsAPI: ConfigSettingsAPI = {
+  openDictionarySetup: (): Promise<boolean> =>
+    ipcRenderer.invoke(SETTINGS_IPC_CHANNELS.openDictionarySetup),
   getSnapshot: (): Promise<ConfigSettingsSnapshot> =>
     ipcRenderer.invoke(SETTINGS_IPC_CHANNELS.getSnapshot),
   savePatch: (patch: ConfigSettingsPatch): Promise<ConfigSettingsSaveResult> =>

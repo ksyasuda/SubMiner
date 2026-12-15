@@ -111,6 +111,7 @@ export const IPC_CHANNELS = {
     tsukihimeDownloadFile: 'tsukihime:download-file',
     tsukihimeGetSecondaryLanguages: 'tsukihime:get-secondary-languages',
     kikuBuildMergePreview: 'kiku:build-merge-preview',
+    openDictionarySetup: 'config-settings:open-dictionary-setup',
     getConfigSettingsSnapshot: 'config:get-settings-snapshot',
     saveConfigSettingsPatch: 'config:save-settings-patch',
     openConfigSettingsFile: 'config:open-settings-file',

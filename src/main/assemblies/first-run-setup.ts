@@ -1,4 +1,10 @@
 import os from 'node:os';
+import { applyDictionaryOperation } from '../../core/services/tokenizer/dictionary-install';
+import {
+  readDictionaryLibrary,
+  verifyDictionaryLibrary,
+} from '../../core/services/tokenizer/dictionary-library';
+import { createDictionaryOnboarding } from '../runtime/dictionary-onboarding';
 import type { BrowserWindow, BrowserWindowConstructorOptions } from 'electron';
 import type { ConfigService } from '../../config/service';
 import {
@@ -64,6 +70,8 @@ export interface FirstRunSetupAssemblyDeps {
   userDataPath: string;
   /** Fixed for the process lifetime; backend changes apply on restart. */
   dictionaryBackend: DictionaryBackend;
+  dialog: Pick<Electron.Dialog, 'showOpenDialog' | 'showMessageBox'>;
+  isExternalReadOnlyMode: () => boolean;
   ensureYomitanExtensionLoaded: () => Promise<unknown>;
   getYomitanParserRuntimeDeps: () => YomitanParserRuntimeDeps;
   /** Resolves the launcher options after the login-shell PATH is applied. */
@@ -115,16 +123,76 @@ export function createFirstRunSetupAssembly(deps: FirstRunSetupAssemblyDeps) {
       desktopDir: deps.getAppPath('desktop'),
     });
 
-  const firstRunSetupService = createFirstRunSetupService({
-    getDictionaryBackend: () => deps.dictionaryBackend,
-    getHachidoriHostStatus: async () => {
-      await deps.ensureYomitanExtensionLoaded();
-      return requestHachidoriSharing(
-        { type: 'hd_sharing_status' },
+  const isReadOnly = () =>
+    deps.dictionaryBackend === 'yomitan' &&
+    (deps.isExternalReadOnlyMode() ||
+      configService.getConfig().yomitan.externalProfilePath.trim().length > 0);
+  const getHost = async () => {
+    await deps.ensureYomitanExtensionLoaded();
+    return requestHachidoriSharing(
+      { type: 'hd_sharing_status' },
+      deps.getYomitanParserRuntimeDeps(),
+      logger,
+    );
+  };
+  const onboarding = createDictionaryOnboarding({
+    backend: deps.dictionaryBackend,
+    isReadOnly,
+    getHost,
+    inspect: () => verifyDictionaryLibrary(deps.getYomitanParserRuntimeDeps(), logger),
+    readItems: async () =>
+      (await readDictionaryLibrary(deps.getYomitanParserRuntimeDeps(), logger)).items,
+    pickZip: async () => {
+      const window = appState.firstRunSetupWindow;
+      if (!window || window.isDestroyed()) return;
+      const result = await deps.dialog.showOpenDialog(window, {
+        title: 'Import dictionary ZIP',
+        properties: ['openFile'],
+        filters: [{ name: 'Dictionary ZIP', extensions: ['zip'] }],
+      });
+      return result.canceled ? undefined : result.filePaths[0];
+    },
+    confirmHost: async (host, action) => {
+      const window = appState.firstRunSetupWindow;
+      if (!window || window.isDestroyed()) return false;
+      const result = await deps.dialog.showMessageBox(window, {
+        type: 'question',
+        buttons: ['Cancel', 'Change shared library'],
+        defaultId: 0,
+        cancelId: 0,
+        message: 'Change dictionaries on ' + host.name + ' at ' + host.address + '?',
+        detail:
+          'This affects everyone using that host. Continue only if you have permission.\n\n' +
+          action,
+      });
+      return result.response === 1;
+    },
+    apply: (operation, destination, progress) =>
+      applyDictionaryOperation(
+        deps.dictionaryBackend,
+        operation,
+        destination,
         deps.getYomitanParserRuntimeDeps(),
         logger,
-      );
+        progress,
+      ),
+    progress: (message) => {
+      const window = appState.firstRunSetupWindow;
+      if (!window || window.isDestroyed()) return;
+      void window.webContents
+        .executeJavaScript(
+          `
+        document.getElementById('dictionary-progress').textContent = ${JSON.stringify(message)};
+        document.getElementById('setup-status').querySelectorAll('button:not([onclick*="open-config-settings"]), input, select').forEach(control => control.disabled = true);
+      `,
+        )
+        .catch((error) => logger.error('Failed to display dictionary progress', error));
     },
+  });
+
+  const firstRunSetupService = createFirstRunSetupService({
+    getDictionaryBackend: () => deps.dictionaryBackend,
+    getHachidoriHostStatus: getHost,
     platform: process.platform,
     configDir: deps.configDir,
     getYomitanDictionaryCount: async () => {
@@ -139,8 +207,7 @@ export function createFirstRunSetupAssembly(deps: FirstRunSetupAssemblyDeps) {
       }
       return dictionaries.length;
     },
-    isExternalYomitanConfigured: () =>
-      configService.getConfig().yomitan.externalProfilePath.trim().length > 0,
+    isExternalYomitanConfigured: isReadOnly,
     detectPluginInstalled: () => {
       const candidates = detectInstalledFirstRunPluginCandidates({
         platform: process.platform,
@@ -233,6 +300,10 @@ export function createFirstRunSetupAssembly(deps: FirstRunSetupAssemblyDeps) {
     },
   });
 
+  const refreshDictionaries = async () => {
+    const status = await firstRunSetupService.getDictionaryStatus();
+    return { ...status, dictionaryView: await onboarding.view(status.hachidoriHost) };
+  };
   const maybeFocusExistingFirstRunSetupWindow = createMaybeFocusExistingFirstRunSetupWindowHandler({
     getSetupWindow: () => appState.firstRunSetupWindow,
   });
@@ -248,6 +319,7 @@ export function createFirstRunSetupAssembly(deps: FirstRunSetupAssemblyDeps) {
       return {
         configReady: snapshot.configReady,
         dictionaryCount: snapshot.dictionaryCount,
+        dictionaryView: await onboarding.view(snapshot.hachidoriHost),
         dictionaryBackend: snapshot.dictionaryBackend,
         hachidoriHost: snapshot.hachidoriHost,
         canFinish: snapshot.canFinish,
@@ -268,6 +340,16 @@ export function createFirstRunSetupAssembly(deps: FirstRunSetupAssemblyDeps) {
     buildSetupHtml: (model) => buildFirstRunSetupHtml(model),
     parseSubmissionUrl: (rawUrl) => parseFirstRunSetupSubmissionUrl(rawUrl),
     handleAction: async (submission: FirstRunSetupSubmission) => {
+      if (onboarding.isBusy() && submission.action !== 'open-config-settings')
+        return { skipRender: true };
+      if (
+        submission.action === 'install-dictionaries' ||
+        submission.action === 'import-dictionary' ||
+        submission.action === 'enable-dictionary'
+      ) {
+        const message = await onboarding.run(submission);
+        return { dictionaryStatus: { ...(await refreshDictionaries()), message } };
+      }
       if (
         submission.action === 'link-hachidori-host' ||
         submission.action === 'unlink-hachidori-host'
@@ -283,6 +365,7 @@ export function createFirstRunSetupAssembly(deps: FirstRunSetupAssemblyDeps) {
             deps.getYomitanParserRuntimeDeps(),
             logger,
           );
+          onboarding.clearFailures();
           firstRunSetupMessage =
             status.kind === 'local'
               ? 'Using dictionaries installed in SubMiner.'
@@ -341,7 +424,7 @@ export function createFirstRunSetupAssembly(deps: FirstRunSetupAssemblyDeps) {
       if (submission.action === 'open-yomitan-settings') {
         if (deps.openDictionarySettings()) {
           firstRunSetupMessage = null;
-          return { refreshOnFocus: firstRunSetupService.getDictionaryStatus };
+          return { refreshOnFocus: refreshDictionaries };
         }
         firstRunSetupMessage =
           'Yomitan settings are unavailable while external read-only profile mode is enabled.';
@@ -375,6 +458,7 @@ export function createFirstRunSetupAssembly(deps: FirstRunSetupAssemblyDeps) {
     },
     markSetupInProgress: async () => {
       firstRunSetupMessage = null;
+      onboarding.clearFailures();
       await firstRunSetupService.markSetupInProgress();
     },
     markSetupCancelled: async () => {

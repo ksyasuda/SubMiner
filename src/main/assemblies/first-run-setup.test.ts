@@ -27,6 +27,8 @@ function makeDeps(configDir: string): FirstRunSetupAssemblyDeps {
     configDir,
     userDataPath: configDir,
     dictionaryBackend: 'yomitan',
+    dialog: { showOpenDialog: lazy('showOpenDialog'), showMessageBox: lazy('showMessageBox') },
+    isExternalReadOnlyMode: lazy('isExternalReadOnlyMode'),
     ensureYomitanExtensionLoaded: lazy('ensureYomitanExtensionLoaded'),
     getYomitanParserRuntimeDeps: lazy('getYomitanParserRuntimeDeps'),
     createCommandLineLauncherRuntimeOptions: lazy('createCommandLineLauncherRuntimeOptions'),

@@ -1,0 +1,151 @@
+// Called by the isolated app-entry smoke for each bundled backend.
+const { app, BrowserWindow, dialog } = require('electron');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const fs = require('node:fs');
+const { setTimeout: delay } = require('node:timers/promises');
+const { writeStoredZip } = require('../dist/shared/stored-zip.js');
+
+async function waitFor(read, description) {
+  for (let i = 0; i < 150; i++) {
+    const value = await read();
+    if (value) return value;
+    await delay(100);
+  }
+  throw new Error('Timed out waiting for ' + description);
+}
+
+module.exports = async function checkOnboarding(profile, backend, targetSession) {
+  const root = process.cwd();
+  const fixture = (title, bank, entries) => {
+    const file = path.join(profile, bank + '.zip');
+    writeStoredZip(file, [
+      {
+        name: 'index.json',
+        data: Buffer.from(
+          JSON.stringify({
+            title,
+            revision: '1',
+            format: 3,
+            ...(title.startsWith('Jitendex')
+              ? { indexUrl: 'https://jitendex.org/static/yomitan.json' }
+              : {}),
+          }),
+        ),
+      },
+      { name: bank + '.json', data: Buffer.from(JSON.stringify(entries)) },
+    ]);
+    return file;
+  };
+  const ranks = fixture('Jiten', 'term_meta_bank_1', [['猫', 'freq', 42]]);
+  const terms = fixture('Jitendex.org [2026-01-01]', 'term_bank_1', [
+    ['猫', 'ねこ', '', '', 0, ['cat'], 1, ''],
+  ]);
+  dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [ranks] });
+  let downloads = 0;
+  const serve = (url) => {
+    if (!url.endsWith('/jitendex-yomitan.zip')) return new Response(null, { status: 404 });
+    downloads++;
+    if (downloads === 1) return new Response('unavailable', { status: 503 });
+    return new Response(fs.readFileSync(terms), {
+      headers: { 'Content-Type': 'application/zip', 'Access-Control-Allow-Origin': '*' },
+    });
+  };
+  if (backend === 'yomitan') globalThis.fetch = async (url) => serve(String(url));
+  else targetSession.protocol.handle('https', (request) => serve(request.url));
+  app.emit('second-instance', {}, [process.execPath, root, '--settings'], root);
+  const settings = await waitFor(
+    () =>
+      BrowserWindow.getAllWindows().find(
+        (w) =>
+          w.webContents.getURL().includes('/settings/index.html') && !w.webContents.isLoading(),
+      ),
+    'SubMiner Settings',
+  );
+  await waitFor(
+    () =>
+      settings.webContents.executeJavaScript(`
+    [...document.querySelectorAll('.category-button')].find(b=>b.textContent.includes('Integrations'))?.click();
+    !![...document.querySelectorAll('button')].find(b=>b.textContent==='Open dictionary setup')
+  `),
+    'dictionary setup shortcut',
+  );
+  await settings.webContents.executeJavaScript(
+    `[...document.querySelectorAll('button')].find(b=>b.textContent==='Open dictionary setup').click()`,
+  );
+  const setup = await waitFor(
+    () =>
+      BrowserWindow.getAllWindows().find(
+        (w) => w.getTitle().includes('First-Run Setup') && !w.webContents.isLoading(),
+      ),
+    'setup window',
+  );
+  const run = (code) => setup.webContents.executeJavaScript(code);
+  setup.setContentSize(720, 480);
+  await delay(150);
+  const status = () => run("document.querySelector('#setup-status')?.innerText || ''");
+  const waitForStatus = async (text) => {
+    try {
+      await waitFor(async () => (await status()).includes(text), text);
+    } catch (error) {
+      console.error(await status());
+      throw error;
+    }
+  };
+  await waitForStatus('Install selected');
+  assert.deepEqual(
+    await run("[...document.querySelectorAll('input:checked[name=id]')].map(i=>i.value)"),
+    ['jitendex', 'jiten'],
+  );
+  assert.equal(
+    await run(
+      "[...document.querySelectorAll('#setup-status button')].every(button=>button.getBoundingClientRect().bottom <= innerHeight)",
+    ),
+    true,
+  );
+  await run("document.querySelector('[onclick*=import-dictionary]').click()");
+  await waitForStatus('Jiten installed.');
+  if ((await status()).includes('Enable dictionary'))
+    await run("document.querySelector('select[name=dictionary]').form.requestSubmit()");
+  await waitForStatus('Frequency only');
+  assert.equal(await run("document.querySelector('[value=jiten]').disabled"), true);
+  await run("document.querySelector('.dictionary-options button[type=submit]').click()");
+  await waitForStatus('Retry Jitendex');
+  await run(
+    "document.querySelector('.dictionary-options [onclick*=install-dictionaries]').click()",
+  );
+  await waitForStatus('Jitendex.org [2026-01-01] installed.');
+  if ((await status()).includes('Enable dictionary'))
+    await run("document.querySelector('select[name=dictionary]').form.requestSubmit()");
+  await waitForStatus('Found a definition for 猫');
+  assert.equal(downloads, 2);
+  assert.equal(await run("document.querySelector('[value=jitendex]').disabled"), true);
+  // Simulate turning definitions off in the backend, then repair from setup.
+  const parser = BrowserWindow.getAllWindows().find(
+    (w) =>
+      !w.isVisible() &&
+      w.webContents.session === targetSession &&
+      w.webContents.getURL().endsWith(backend === 'yomitan' ? '/search.html' : '/settings.html'),
+  );
+  assert.ok(parser);
+  await parser.webContents.executeJavaScript(`(async () => {
+    const invoke = (action, params) => new Promise((resolve,reject) => {
+      const send = globalThis.__subminerDictionarySendMessage ?? chrome.runtime.sendMessage.bind(chrome.runtime);
+      send({action,params}, reply=>reply.error ? reject(Error(reply.error.message)) : resolve(reply.result));
+    });
+    const value = await invoke('optionsGetFull');
+    const dictionaries = value.profiles[value.profileCurrent].options.dictionaries;
+    dictionaries.find(d=>d.name.startsWith('Jitendex')).enabled=false;
+    await invoke('setAllSettings',{value,source:'smoke'});
+  })()`);
+  await run("document.querySelector('[onclick*=refresh]').click()");
+  await waitForStatus('Term dictionaries are disabled');
+  await run("document.querySelector('select[name=dictionary]').form.requestSubmit()");
+  await waitForStatus('Found a definition for 猫');
+  assert.equal(downloads, 2);
+  console.log(
+    'PASS ' +
+      backend +
+      ' settings shortcut, short setup, ZIP, frequency-only diagnosis, mock recommendation, enable and real lookup',
+  );
+};

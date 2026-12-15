@@ -682,6 +682,8 @@ const createCommandLineLauncherRuntimeOptions = async () => {
   };
 };
 const firstRunSetup = createFirstRunSetupAssembly({
+  dialog,
+  isExternalReadOnlyMode: yomitan.profilePolicy.isExternalReadOnlyMode,
   appState,
   configService,
   logger,
@@ -702,6 +704,15 @@ const firstRunSetup = createFirstRunSetupAssembly({
   openConfigSettingsWindow: () => settings.window.openWindow(),
   onSetupStateChanged: () => tray.refreshMenu(),
   requestAppQuit: () => requestAppQuit(),
+});
+ipcMain.handle(IPC_CHANNELS.request.openDictionarySetup, (event) => {
+  if (
+    event.sender !== appState.configSettingsWindow?.webContents ||
+    event.senderFrame !== event.sender.mainFrame
+  )
+    return false;
+  firstRunSetup.openWindow(true);
+  return true;
 });
 const discordPresenceSessionStartedAtMs = Date.now();
 let discordPresenceMediaDurationSec: number | null = null;
