@@ -3,12 +3,30 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { getRunCommand } from './command-line-launcher-deps';
 import { windowsLauncherBootstrapContent } from './windows-launcher-bootstrap';
 
 function workspace(t: test.TestContext): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'subminer windows bootstrap '));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+  // Windows can briefly retain a lock on the copied launcher after it exits.
+  t.after(async () => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await fs.promises.rm(root, { recursive: true, force: true });
+        return;
+      } catch (error) {
+        if (
+          attempt >= 8 ||
+          !(error instanceof Error) ||
+          !('code' in error) ||
+          !['EBUSY', 'EPERM', 'ENOTEMPTY'].includes(String(error.code))
+        )
+          throw error;
+        await delay(100 * (attempt + 1));
+      }
+    }
+  });
   return root;
 }
 
