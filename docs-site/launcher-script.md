@@ -50,8 +50,8 @@ App flags such as `--setup` and `--dev` are not launcher flags. Pass them throug
 | `subminer stats cleanup -d`                | Collapse repeated lines from typeset subtitles. Add `--dry-run` to preview, `--lookback-days <n>` to limit the range |
 | `subminer stats rebuild` / `backfill`      | Same as `stats cleanup -l`                                                                                           |
 | `subminer sync <host>`                     | Sync stats and watch history with another machine. See [sync options](/sync)                               |
-| `subminer doctor`                          | Check the app, mpv, ffmpeg, yt-dlp, pickers, config, and mpv socket                                                  |
-| `subminer doctor --refresh-known-words`    | Refresh the known-word cache from Anki                                                                               |
+| `subminer doctor`                          | Check the app, mpv, config, FFmpeg, FFprobe and optional tools, then test the mpv connection                          |
+| `subminer doctor --refresh-known-words`    | Run checks and refresh the known-word cache from Anki. Requires the app and works without mpv                         |
 | `subminer settings`                        | Open the settings window                                                                                             |
 | `subminer youtube` / `yt`                  | Open the [YouTube browser](/youtube-integration#browse-youtube-in-subminer). Videos you pick play in mpv             |
 | `subminer generate-subs [video]`           | Generate [Japanese subtitles](/subtitle-generation) with whisper.cpp                                                 |
@@ -66,6 +66,10 @@ App flags such as `--setup` and `--dev` are not launcher flags. Pass them throug
 | `subminer mpv socket`                      | Print the mpv socket path                                                                                            |
 | `subminer mpv idle`                        | Start an idle mpv in the background with SubMiner's options                                                          |
 | `subminer app` / `bin`                     | Pass arguments to the SubMiner app, e.g. `subminer app --stop`                                                       |
+
+`doctor` and playback look for mpv in the same order. A configured `mpv.executablePath` must work. If it is blank, the launcher tries `SUBMINER_MPV_PATH`, then `PATH`, then [common macOS locations](/jellyfin-integration#casting-from-jellyfin).
+
+`doctor` exits 1 if it cannot find the app or resolve mpv. It uses the same connection check as `mpv status`, but an unavailable socket does not fail the installation check. See [Diagnose first](/troubleshooting#diagnose-first).
 
 `stats cleanup` runs one mode at a time. `--lookback-days` must be at least 1. Without it, cleanup scans all history.
 

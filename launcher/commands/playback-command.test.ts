@@ -92,7 +92,7 @@ function makeHarness(
       target: context.args.target,
       kind: context.args.targetKind === 'file' ? 'file' : 'url',
     }),
-    checkDependencies: () => {},
+    resolvePlaybackDependencies: () => ({ mpvExecutablePath: '/usr/bin/mpv' }),
     registerCleanup: () => {},
     startMpv: async (_target, _kind, _args, _socket, _appPath, _subtitles, startOptions) => {
       events.push('startMpv');

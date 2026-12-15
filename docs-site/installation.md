@@ -275,7 +275,7 @@ The overlay appears over mpv, and the subtitle text becomes hoverable. See [Usag
 subminer doctor
 ```
 
-This checks for the SubMiner app, mpv, ffmpeg, yt-dlp, fzf, rofi, your config file, and the mpv socket path. Only a missing app or mpv counts as a failure. The rest are reported as optional.
+Look for the app and mpv paths. Doctor also checks your config, FFmpeg, FFprobe and optional tools. The mpv socket can say `not ready` when mpv is closed. If it stays that way during playback, see [Troubleshooting](/troubleshooting#diagnose-first).
 
 ## Anki setup
 

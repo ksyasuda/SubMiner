@@ -17,6 +17,7 @@ import {
   sendAppControlCommand,
 } from '../src/shared/app-control-client.js';
 import { getDefaultConfigDir } from '../src/shared/setup-state.js';
+import { resolveMpvExecutablePath } from '../src/main/runtime/mpv-process.js';
 import {
   detectInstalledMpvPlugin,
   type InstalledMpvPluginDetection,
@@ -876,12 +877,13 @@ export function buildRuntimeExtraScriptOptParts(
 export async function startMpv(
   target: string,
   targetKind: 'file' | 'url',
-  args: Args,
+  args: Args & { mpvExecutablePath: string },
   socketPath: string,
   appPath: string,
   preloadedSubtitles?: { primaryPath?: string; secondaryPath?: string },
   options?: StartMpvOptions,
 ): Promise<void> {
+  const mpvPath = args.mpvExecutablePath;
   if (targetKind === 'file' && (!fs.existsSync(target) || !fs.statSync(target).isFile())) {
     fail(`Video file not found: ${target}`);
   }
@@ -897,6 +899,7 @@ export async function startMpv(
   appendRuntimePluginLaunchArgs(
     mpvArgs,
     resolveLauncherRuntimePluginPlan({
+      mpvExecutablePath: mpvPath,
       runtimePluginPath:
         options?.runtimePluginPath ?? resolveLauncherRuntimePluginPath({ appPath }),
     }),
@@ -960,7 +963,7 @@ export async function startMpv(
   mpvArgs.push(`--input-ipc-server=${socketPath}`);
   mpvArgs.push(target);
 
-  const mpvTarget = resolveCommandInvocation('mpv', mpvArgs, {
+  const mpvTarget = resolveCommandInvocation(mpvPath, mpvArgs, {
     normalizeWindowsShellArgs: false,
   });
   state.mpvProc = spawn(mpvTarget.command, mpvTarget.args, {
@@ -1690,6 +1693,7 @@ export function launchMpvIdleDetached(
   runtimePluginConfig?: PluginRuntimeConfig,
 ): Promise<void> {
   return (async () => {
+    const mpvPath = resolveMpvExecutablePath(args.mpvExecutablePath);
     await terminateTrackedDetachedMpv(args.logLevel);
     try {
       fs.rmSync(socketPath, { force: true });
@@ -1701,6 +1705,7 @@ export function launchMpvIdleDetached(
     appendRuntimePluginLaunchArgs(
       mpvArgs,
       resolveLauncherRuntimePluginPlan({
+        mpvExecutablePath: mpvPath,
         runtimePluginPath: runtimePluginPath ?? resolveLauncherRuntimePluginPath({ appPath }),
       }),
       args.logLevel,
@@ -1717,7 +1722,7 @@ export function launchMpvIdleDetached(
     );
     mpvArgs.push(...buildMpvLoggingArgs(args.logLevel, getMpvLogPath(), mpvArgs));
     mpvArgs.push(`--input-ipc-server=${socketPath}`);
-    const mpvTarget = resolveCommandInvocation('mpv', mpvArgs, {
+    const mpvTarget = resolveCommandInvocation(mpvPath, mpvArgs, {
       normalizeWindowsShellArgs: false,
     });
     const proc = spawn(mpvTarget.command, mpvTarget.args, {

@@ -15,7 +15,14 @@ Run the launcher's dependency check:
 subminer doctor
 ```
 
-It reports the app binary, `mpv`, `yt-dlp`, `ffmpeg`, `fzf`, `rofi`, your config file, and the mpv socket path. It exits non-zero when the app binary or `mpv` is missing.
+Only a missing app or an unresolved mpv executable makes this check fail.
+
+- If the app is missing, reinstall SubMiner or set `SUBMINER_APPIMAGE_PATH` to its executable.
+- If mpv is missing, check the config path shown by doctor. Correct or clear `mpv.executablePath` to [let the launcher find mpv](/launcher-script#subcommands).
+- A socket that says `not ready` is normal with mpv closed. During playback, compare `subminer mpv socket` with mpv's `--input-ipc-server` path (a named pipe on Windows). Fix any mismatch in `mpv.socketPath`, restart playback, and run `subminer mpv status`.
+- If FFmpeg or FFprobe is missing, run `subminer app --setup` to download both or install FFmpeg on `PATH`. They support card media, track detection and subtitle processing.
+
+`yt-dlp` is for supported web URLs. You can skip the optional file picker by passing a video directly, for example `subminer video.mkv`.
 
 Logs are written to daily files:
 

@@ -130,14 +130,21 @@ test('config command writes newline-terminated path via process adapter', () => 
   assert.deepEqual(writes, ['/tmp/SubMiner/config.jsonc\n']);
 });
 
-test('doctor command exits non-zero for missing hard dependencies', () => {
+test('doctor fails for a missing app and skips Unix pickers on Windows', async () => {
   const context = createContext({ appPath: null });
+  context.processAdapter.platform = () => 'win32';
   context.args.doctor = true;
+  const tools: string[] = [];
 
-  assert.throws(
+  await assert.rejects(
     () =>
       runDoctorCommand(context, {
-        commandExists: () => false,
+        commandExists: (tool) => {
+          tools.push(tool);
+          return true;
+        },
+        findMpvExecutablePath: () => 'C:\\mpv.exe',
+        waitForUnixSocketReady: async () => true,
         configExists: () => true,
         resolveMainConfigPath: () => '/tmp/SubMiner/config.jsonc',
         runAppCommandWithInherit: () => {
@@ -146,6 +153,7 @@ test('doctor command exits non-zero for missing hard dependencies', () => {
       }),
     (error: unknown) => error instanceof ExitSignal && error.code === 1,
   );
+  assert.deepEqual(tools.sort(), ['ffmpeg', 'ffprobe', 'yt-dlp']);
 });
 
 test('app command starts default background app detached from launcher app detached from launcher', () => {

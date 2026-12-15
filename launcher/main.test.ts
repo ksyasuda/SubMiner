@@ -53,6 +53,7 @@ function makeTestEnv(homeDir: string, xdgConfigHome: string): NodeJS.ProcessEnv 
     // Pin the data dir under the temp home so the Linux runtime-plugin preflight
     // resolves managed asset paths deterministically (not the CI runner's).
     XDG_DATA_HOME: path.join(homeDir, '.local', 'share'),
+    SUBMINER_MPV_PATH: '',
     PATH: pathValue,
     Path: pathValue,
   };
@@ -208,7 +209,12 @@ function setupPlayback(sandbox: Sandbox, options: { autoStart: boolean; extraCon
 
   return {
     videoPath,
-    env: { ...sandbox.env, ...mpv.env, SUBMINER_APPIMAGE_PATH: appPath },
+    env: {
+      ...sandbox.env,
+      ...mpv.env,
+      SUBMINER_APPIMAGE_PATH: appPath,
+      SUBMINER_MPV_PATH: process.platform === 'win32' ? path.join(mpv.binDir, 'mpv') : '',
+    },
     readMpvArgs: () => fs.readFileSync(mpv.mpvArgsPath, 'utf8'),
   };
 }
@@ -339,17 +345,80 @@ test('mpv status exits non-zero when socket is not ready', () => {
 
 test('doctor reports checks and exits non-zero without hard dependencies', () => {
   withSandbox((sandbox) => {
+    sandbox.writeConfigFile('config.jsonc', {
+      mpv: { socketPath: path.join(sandbox.root, 'missing.sock'), executablePath: '/missing/mpv' },
+    });
     const result = runLauncher(['doctor'], { ...sandbox.env, PATH: '', Path: '' });
 
     assert.equal(result.status, 1);
     assert.match(result.stdout, /\[doctor\] app binary:/);
-    assert.match(result.stdout, /\[doctor\] mpv:/);
+    assert.match(result.stdout, /\[doctor\] mpv: missing.*mpv\.executablePath.*\/missing\/mpv/);
     assert.match(result.stdout, /\[doctor\] config:/);
+    assert.match(result.stdout, /\[doctor\] ffmpeg: missing.*card media/i);
+    assert.match(result.stdout, /\[doctor\] ffprobe: missing.*FFmpeg/);
+  });
+});
+
+test(
+  'doctor and playback prefer the configured mpv and reject a stale override',
+  { timeout: 15000 },
+  () => {
+    withSandbox((sandbox) => {
+      const playback = setupPlayback(sandbox, { autoStart: false });
+      const executablePath = path.join(sandbox.root, 'portable mpv');
+      fs.renameSync(path.join(sandbox.root, 'bin', 'mpv'), executablePath);
+      writeExecutable(path.join(sandbox.root, 'bin', 'mpv'), '#!/bin/sh\nexit 1\n');
+      const socketPath = path.join(sandbox.root, 'mpv.sock');
+      const env = { ...playback.env, SUBMINER_MPV_PATH: process.execPath };
+      sandbox.writeConfigFile('config.jsonc', {
+        mpv: { executablePath, socketPath, autoStartSubMiner: false },
+      });
+
+      const result = runLauncher(['doctor'], env);
+      assertSucceeded(result);
+      assert.ok(result.stdout.includes(`[doctor] mpv: ${executablePath}`));
+      assert.match(result.stdout, /\[doctor\] mpv socket: not ready.*normal.*mpv/i);
+      assertSucceeded(runLauncher([playback.videoPath], env));
+      assert.ok(playback.readMpvArgs().includes(playback.videoPath));
+
+      sandbox.writeConfigFile('config.jsonc', {
+        mpv: { executablePath: '/missing/mpv', socketPath },
+      });
+      const stale = runLauncher(['doctor'], env);
+      assert.equal(stale.status, 1);
+      assert.match(stale.stdout, /fix or clear mpv\.executablePath/i);
+      const blocked = runLauncher([playback.videoPath], env);
+      assert.equal(blocked.status, 1);
+      assert.match(blocked.stderr, /mpv\.executablePath/);
+    });
+  },
+);
+
+test('doctor accepts SUBMINER_MPV_PATH without PATH and treats a stale socket as offline', () => {
+  withSandbox((sandbox) => {
+    const socketPath = path.join(sandbox.root, 'stale.sock');
+    fs.writeFileSync(socketPath, '');
+    sandbox.writeConfigFile('config.jsonc', { mpv: { socketPath } });
+    const result = runLauncher(['doctor'], {
+      ...sandbox.env,
+      PATH: '',
+      Path: '',
+      SUBMINER_APPIMAGE_PATH: makeFakeApp(sandbox.root),
+      SUBMINER_MPV_PATH: process.execPath,
+    });
+
+    assertSucceeded(result);
+    assert.ok(result.stdout.includes(`[doctor] mpv: ${process.execPath}`));
+    assert.ok(result.stdout.includes(`[doctor] mpv socket: not ready at ${socketPath}`));
+    assert.match(result.stdout, /mpv\.socketPath/);
   });
 });
 
 test('doctor refresh-known-words forwards app refresh command without requiring mpv', () => {
   withSandbox((sandbox) => {
+    sandbox.writeConfigFile('config.jsonc', {
+      mpv: { socketPath: path.join(sandbox.root, 'missing.sock'), executablePath: '/missing/mpv' },
+    });
     const capturePath = path.join(sandbox.root, 'captured-args.txt');
     const env = {
       ...sandbox.env,

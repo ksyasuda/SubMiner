@@ -30,6 +30,7 @@ export function parseLauncherMpvConfig(root: Record<string, unknown>): LauncherM
   const mpv = mpvRaw as Record<string, unknown>;
 
   return {
+    executablePath: parseNonEmptyString(mpv.executablePath),
     launchMode: parseMpvLaunchMode(mpv.launchMode),
     profile: parseNonEmptyString(mpv.profile),
     socketPath: parseNonEmptyString(mpv.socketPath),

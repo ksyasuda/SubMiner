@@ -7,6 +7,8 @@ import {
 import type { LauncherCommandContext } from './context.js';
 import { ensureLinuxRuntimePluginAvailable } from '../runtime-plugin-preflight.js';
 
+export const MPV_STATUS_TIMEOUT_MS = 500;
+
 interface MpvCommandDeps {
   ensureRuntimePluginReady(context: LauncherCommandContext): Promise<void>;
   waitForUnixSocketReady(socketPath: string, timeoutMs: number): Promise<boolean>;
@@ -51,7 +53,7 @@ export async function runMpvPreAppCommand(
     return false;
   }
 
-  const ready = await deps.waitForUnixSocketReady(mpvSocketPath, 500);
+  const ready = await deps.waitForUnixSocketReady(mpvSocketPath, MPV_STATUS_TIMEOUT_MS);
   log(
     ready ? 'info' : 'warn',
     args.logLevel,

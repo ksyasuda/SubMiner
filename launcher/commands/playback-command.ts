@@ -26,6 +26,7 @@ import {
   readSetupState,
 } from '../../src/shared/setup-state.js';
 import { detectInstalledFirstRunPluginCandidates } from '../../src/main/runtime/first-run-setup-plugin.js';
+import { resolveMpvExecutablePath } from '../../src/main/runtime/mpv-process.js';
 import {
   hasLauncherExternalYomitanProfileConfig,
   loadLauncherDictionaryBackend,
@@ -42,10 +43,9 @@ function getLauncherConfigDir(): string {
   });
 }
 
-function checkDependencies(args: Args): void {
+function resolvePlaybackDependencies(args: Args) {
+  const mpvExecutablePath = resolveMpvExecutablePath(args.mpvExecutablePath);
   const missing: string[] = [];
-
-  if (!commandExists('mpv')) missing.push('mpv');
 
   const isYoutubeUrl = args.targetKind === 'url' && isYoutubeTarget(args.target);
   if (args.targetKind === 'url' && !isYoutubeUrl && !commandExists('yt-dlp')) {
@@ -57,6 +57,7 @@ function checkDependencies(args: Args): void {
   }
 
   if (missing.length > 0) fail(`Missing dependencies: ${missing.join(' ')}`);
+  return { mpvExecutablePath };
 }
 
 function checkPickerDependencies(args: Args): void {
@@ -164,7 +165,7 @@ export async function runPlaybackCommand(context: LauncherCommandContext): Promi
     },
     chooseTarget,
     checkPickerDependencies,
-    checkDependencies,
+    resolvePlaybackDependencies,
     registerCleanup,
     startMpv,
     waitForUnixSocketReady,
@@ -185,7 +186,7 @@ type PlaybackCommandDeps = {
     scriptPath: string,
   ) => Promise<{ target: string; kind: 'file' | 'url' } | null>;
   checkPickerDependencies?: (args: Args) => void;
-  checkDependencies: (args: Args) => void;
+  resolvePlaybackDependencies: typeof resolvePlaybackDependencies;
   registerCleanup: (context: LauncherCommandContext) => void;
   startMpv: typeof startMpv;
   waitForUnixSocketReady: typeof waitForUnixSocketReady;
@@ -229,7 +230,7 @@ export async function runPlaybackCommandWithDeps(
     processAdapter.exit(0);
   }
 
-  deps.checkDependencies({
+  const playbackDependencies = deps.resolvePlaybackDependencies({
     ...args,
     target: targetChoice ? targetChoice.target : args.target,
     targetKind: targetChoice ? targetChoice.kind : 'url',
@@ -289,7 +290,7 @@ export async function runPlaybackCommandWithDeps(
   await deps.startMpv(
     selectedTarget.target,
     selectedTarget.kind,
-    args,
+    { ...args, ...playbackDependencies },
     mpvSocketPath,
     appPath,
     undefined,

@@ -152,6 +152,7 @@ export function createDefaultArgs(
     mpvIdle: false,
     mpvSocket: false,
     mpvStatus: false,
+    mpvExecutablePath: mpvConfig.executablePath,
     mpvArgs: '',
     appPassthrough: false,
     appArgs: [],

@@ -100,7 +100,7 @@ async function main(): Promise<void> {
 
   const context = createCommandContext(args, scriptPath, pluginRuntimeConfig, appPath);
 
-  if (runDoctorCommand(context)) {
+  if (await runDoctorCommand(context)) {
     return;
   }
 

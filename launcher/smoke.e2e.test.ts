@@ -211,6 +211,7 @@ function makeTestEnv(smokeCase: SmokeCase): NodeJS.ProcessEnv {
     APPDATA: smokeCase.appDataDir,
     LOCALAPPDATA: smokeCase.localAppDataDir,
     SUBMINER_APPIMAGE_PATH: smokeCase.fakeAppPath,
+    SUBMINER_MPV_PATH: smokeCase.fakeMpvPath,
     SUBMINER_MPV_LOG: smokeCase.mpvOverlayLogPath,
   };
   const pathKey = Object.keys(env).find((key) => key.toLowerCase() === 'path') ?? 'PATH';
@@ -460,6 +461,9 @@ test(
         );
         assert.equal(result.status, 0);
         assert.match(result.stdout, /socket ready/i);
+        const doctor = runLauncher(smokeCase, ['doctor'], env, 'doctor');
+        assert.equal(doctor.status, 0);
+        assert.ok(doctor.stdout.includes(`[doctor] mpv socket: ready at ${smokeCase.socketPath}`));
       } finally {
         if (fakeMpv.exitCode === null) {
           fakeMpv.kill('SIGTERM');
