@@ -43,10 +43,17 @@ module.exports = async function checkOnboarding(profile, backend, targetSession)
   ]);
   dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [ranks] });
   let downloads = 0;
-  const serve = (url) => {
+  let releaseDownload;
+  const downloadGate = new Promise((resolve) => {
+    releaseDownload = resolve;
+  });
+  const serve = async (url) => {
     if (!url.endsWith('/jitendex-yomitan.zip')) return new Response(null, { status: 404 });
     downloads++;
-    if (downloads === 1) return new Response('unavailable', { status: 503 });
+    if (downloads === 1) {
+      await downloadGate;
+      return new Response('unavailable', { status: 503 });
+    }
     return new Response(fs.readFileSync(terms), {
       headers: { 'Content-Type': 'application/zip', 'Access-Control-Allow-Origin': '*' },
     });
@@ -93,6 +100,12 @@ module.exports = async function checkOnboarding(profile, backend, targetSession)
     }
   };
   await waitForStatus('Install selected');
+  const finishDisabled = () => run("document.querySelector('[onclick*=finish]').disabled");
+  assert.equal(await finishDisabled(), true);
+  assert.equal(
+    await run("document.querySelector('#setup-status button').textContent"),
+    'Install selected',
+  );
   assert.deepEqual(
     await run("[...document.querySelectorAll('input:checked[name=id]')].map(i=>i.value)"),
     ['jitendex', 'jiten'],
@@ -105,19 +118,38 @@ module.exports = async function checkOnboarding(profile, backend, targetSession)
   );
   await run("document.querySelector('[onclick*=import-dictionary]').click()");
   await waitForStatus('Jiten installed.');
-  if ((await status()).includes('Enable dictionary'))
-    await run("document.querySelector('select[name=dictionary]').form.requestSubmit()");
   await waitForStatus('Frequency only');
+  assert.equal(await finishDisabled(), true);
   assert.equal(await run("document.querySelector('[value=jiten]').disabled"), true);
   await run("document.querySelector('.dictionary-options button[type=submit]').click()");
+  await waitFor(() => downloads === 1, 'pending Jitendex download');
+  try {
+    assert.equal(
+      await run("document.querySelector('[onclick*=open-config-settings]').disabled"),
+      false,
+    );
+    assert.equal(
+      await run(
+        "Array.from(document.querySelectorAll('main button:enabled')).every(b => b.getAttribute('onclick')?.includes('open-config-settings') || b.getAttribute('onclick')?.includes('open-anki-setup'))",
+      ),
+      true,
+    );
+  } finally {
+    releaseDownload();
+  }
   await waitForStatus('Retry Jitendex');
+  assert.equal(await finishDisabled(), true);
+  assert.equal(await run("document.querySelectorAll('[data-dictionary-busy]').length"), 0);
   await run(
     "document.querySelector('.dictionary-options [onclick*=install-dictionaries]').click()",
   );
   await waitForStatus('Jitendex.org [2026-01-01] installed.');
-  if ((await status()).includes('Enable dictionary'))
-    await run("document.querySelector('select[name=dictionary]').form.requestSubmit()");
   await waitForStatus('Found a definition for 猫');
+  assert.equal(await finishDisabled(), false);
+  assert.equal(
+    await run("document.querySelector('#setup-status button.primary').textContent"),
+    'Finish setup',
+  );
   assert.equal(downloads, 2);
   assert.equal(await run("document.querySelector('[value=jitendex]').disabled"), true);
   // Simulate turning definitions off in the backend, then repair from setup.
@@ -140,8 +172,10 @@ module.exports = async function checkOnboarding(profile, backend, targetSession)
   })()`);
   await run("document.querySelector('[onclick*=refresh]').click()");
   await waitForStatus('Term dictionaries are disabled');
+  assert.equal(await finishDisabled(), true);
   await run("document.querySelector('select[name=dictionary]').form.requestSubmit()");
   await waitForStatus('Found a definition for 猫');
+  assert.equal(await finishDisabled(), false);
   assert.equal(downloads, 2);
   console.log(
     'PASS ' +

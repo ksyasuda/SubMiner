@@ -15,6 +15,15 @@ test('lookup requires a definition, continues past empty samples, and distinguis
   const miss = async () => ({ dictionaryEntries: [{ definitions: [{ entries: [] }] }] });
   assert.equal((await checkDictionaryLookup([], miss)).status, 'missing');
   assert.equal((await checkDictionaryLookup([jiten], miss)).status, 'frequency');
+  assert.equal(
+    (await checkDictionaryLookup([{ title: 'Kanji', enabled: true, terms: 0 }], miss)).status,
+    'supplemental',
+  );
+  assert.equal(
+    (await checkDictionaryLookup([{ ...jitendex, enabled: true, importSuccess: false }], miss))
+      .status,
+    'unavailable',
+  );
   assert.equal((await checkDictionaryLookup([jiten, jitendex], miss)).status, 'disabled');
   const custom = [{ title: 'Names', enabled: true, terms: 25 }];
   assert.equal((await checkDictionaryLookup(custom, miss)).status, 'unverified');
@@ -66,6 +75,27 @@ test('only missing catalogue sources run, each result is verified independently 
   await onboarding.run({ action: 'install-dictionaries', ids: ['jiten'] });
   assert.deepEqual(imports, ['jiten', 'kanjidic', 'jiten']);
   assert.equal((await onboarding.view())?.failures.size, 0);
+});
+
+test('a fresh Yomitan import is enabled without activating older disabled titles', async () => {
+  const items: LibraryItem[] = [{ ...jitendex }];
+  const onboarding = setup(items, {
+    pickZip: async () => 'names.zip',
+    apply: async (operation) => {
+      if (operation.kind === 'import') {
+        items.push({ title: 'Names', enabled: false, terms: 20 });
+        return;
+      }
+      assert.equal(operation.kind, 'enable');
+      assert.equal(operation.title, 'Names');
+      items[1]!.enabled = true;
+    },
+  });
+  assert.equal(await onboarding.run({ action: 'import-dictionary' }), 'Names installed.');
+  assert.deepEqual(
+    items.map((item) => item.enabled),
+    [false, true],
+  );
 });
 
 test('read-only profiles and unavailable or incompatible hosts disallow all mutations', async () => {

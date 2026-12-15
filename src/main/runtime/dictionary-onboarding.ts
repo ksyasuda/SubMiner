@@ -146,16 +146,30 @@ export function createDictionaryOnboarding(deps: {
           await deps.apply(operation, destination, progress);
           progress('Verifying…');
           const after = await deps.readItems();
+          const added = after.filter((item) => !before.some((prev) => prev.title === item.title));
           const installed =
             operation.kind === 'install'
               ? findInstalled(operation.source, after)
               : operation.kind === 'enable'
                 ? after.find((item) => item.title === operation.title && item.enabled)
-                : after.find((item) => !before.some((previous) => previous.title === item.title));
+                : added.length === 1
+                  ? added[0]
+                  : undefined;
           if (!installed)
             throw new Error('Could not verify this change. Check dictionary settings and retry.');
           if (installed.importSuccess === false)
             throw new Error('Incomplete import. Check dictionary settings before retrying.');
+          // Yomitan can import a ZIP without enabling it in the active profile.
+          // Never turn an existing disabled dictionary back on implicitly.
+          if (!installed.enabled && deps.backend === 'yomitan' && added.includes(installed)) {
+            if (deps.isReadOnly()) throw new Error('External Yomitan profiles are read-only.');
+            progress('Enabling dictionary…');
+            await deps.apply({ kind: 'enable', title: installed.title }, destination, progress);
+            const active = await deps.readItems();
+            if (!active.some((item) => item.title === installed.title && item.enabled)) {
+              throw new Error('Imported but still disabled. Choose Enable dictionary to retry.');
+            }
+          }
           results.push(
             installed.title + (operation.kind === 'enable' ? ' enabled.' : ' installed.'),
           );
@@ -172,5 +186,5 @@ export function createDictionaryOnboarding(deps: {
       busy = false;
     }
   }
-  return { view, run, isBusy: () => busy, clearFailures: () => failures.clear() };
+  return { view, run, clearFailures: () => failures.clear() };
 }

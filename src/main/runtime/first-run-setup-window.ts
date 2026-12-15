@@ -209,7 +209,6 @@ function renderFfmpegCard(ffmpeg: FfmpegSetupStatus): string {
 }
 
 type SetupStatusModel = Omit<SetupDictionaryStatus, 'dictionaryBackend'> & {
-  dictionaryView?: DictionaryView;
   dictionaryBackend?: DictionaryBackend;
   message?: string | null;
 };
@@ -238,15 +237,23 @@ function renderSetupStatus(model: SetupStatusModel, hasLegacyPlugin: boolean): s
         : 'Missing';
   const yomitanBadgeTone = model.externalYomitanConfigured || verified ? 'ready' : 'warn';
   const blockerMessage = getFirstRunSetupCompletionMessage(model);
+  const options = view
+    ? renderDictionaryOptions(
+        model.dictionaryBackend ?? 'yomitan',
+        view,
+        host?.kind === 'connected',
+        model.canFinish,
+      )
+    : '';
   const footerMessage = blockerMessage
     ? blockerMessage
     : model.canFinish
       ? model.externalYomitanConfigured
-        ? 'Finish stays unlocked while SubMiner is reusing an external Yomitan profile. If you later launch without yomitan.externalProfilePath, setup will require at least one internal dictionary.'
+        ? 'Finish stays unlocked while SubMiner is reusing an external Yomitan profile. If you remove yomitan.externalProfilePath, enable a term dictionary in bundled Yomitan.'
         : verified
           ? 'Ready to finish setup.'
           : 'You can finish with your current library or add a term dictionary below.'
-      : `Finish stays locked until ${dictionaryName} reports at least one installed dictionary.`;
+      : `Enable a term dictionary in ${dictionaryName} before finishing setup.`;
 
   return `
     <div class="card">
@@ -264,6 +271,7 @@ function renderSetupStatus(model: SetupStatusModel, hasLegacyPlugin: boolean): s
       </div>
       ${renderStatusBadge(yomitanBadgeLabel, yomitanBadgeTone)}
     </div>
+    ${model.canFinish ? '' : options}
     <div class="actions">
       <button ${model.externalYomitanConfigured ? 'disabled' : ''} onclick="window.location.href='subminer://first-run-setup?action=open-yomitan-settings'">Open ${dictionaryName} Settings</button>
       <button class="ghost" onclick="window.location.href='subminer://first-run-setup?action=refresh'">Refresh status</button>
@@ -271,8 +279,8 @@ function renderSetupStatus(model: SetupStatusModel, hasLegacyPlugin: boolean): s
       <button class="primary" ${model.canFinish ? '' : 'disabled'} onclick="window.location.href='subminer://first-run-setup?action=finish'">${finishButtonLabel}</button>
     </div>
     <div class="message" id="dictionary-progress">${model.message ? escapeHtml(model.message) : ''}</div>
-    <div class="footer">${escapeHtml(footerMessage)}</div>
-    ${view ? renderDictionaryOptions(model.dictionaryBackend ?? 'yomitan', view, host?.kind === 'connected') : ''}`;
+    ${footerMessage === view?.lookup.message ? '' : `<div class="footer">${escapeHtml(footerMessage)}</div>`}
+    ${model.canFinish ? options : ''}`;
 }
 
 export function buildFirstRunSetupHtml(model: FirstRunSetupHtmlModel): string {
@@ -730,7 +738,6 @@ export function createHandleFirstRunSetupNavigationHandler(deps: {
 }
 
 type DictionaryRefresh = SetupDictionaryStatus & {
-  dictionaryView?: DictionaryView;
   message?: string | null;
 };
 
@@ -741,6 +748,7 @@ export function createOpenFirstRunSetupWindowHandler<
   createSetupWindow: () => TWindow;
   getSetupSnapshot: () => Promise<FirstRunSetupHtmlModel>;
   buildSetupHtml: (model: FirstRunSetupHtmlModel) => string;
+  onPageLoaded?: () => void;
   parseSubmissionUrl: (rawUrl: string) => FirstRunSetupSubmission | null;
   handleAction: (submission: FirstRunSetupSubmission) => Promise<{
     closeWindow?: boolean;
@@ -764,7 +772,7 @@ export function createOpenFirstRunSetupWindowHandler<
     | ((status: DictionaryRefresh | undefined, message?: string | null) => Promise<void>)
     | undefined;
 
-  return (): void => {
+  return ({ fromSettings = false } = {}): void => {
     if (deps.maybeFocusExistingSetupWindow()) {
       return;
     }
@@ -789,6 +797,7 @@ export function createOpenFirstRunSetupWindowHandler<
       }
       await setupWindow.loadURL(`data:text/html;charset=utf-8,${deps.encodeURIComponent(html)}`);
       if (!setupWindow.isDestroyed()) {
+        deps.onPageLoaded?.();
         setupWindow.show?.();
         setupWindow.focus();
       }
@@ -879,15 +888,17 @@ export function createOpenFirstRunSetupWindowHandler<
       showDictionaryResult = undefined;
       deps.clearSetupWindow();
       if (
-        (setupCompleted && deps.shouldQuitWhenClosedCompleted?.()) ||
+        (setupCompleted && !fromSettings && deps.shouldQuitWhenClosedCompleted?.()) ||
         (!setupCompleted && deps.shouldQuitWhenClosedIncomplete())
       ) {
         deps.quitApp();
       }
     });
 
-    const ready = deps
-      .markSetupInProgress()
+    // Managing dictionaries from Settings must not restart legacy plugin setup.
+    const starting =
+      fromSettings && deps.isSetupCompleted() ? Promise.resolve() : deps.markSetupInProgress();
+    const ready = starting
       .then(() => render())
       .catch((error) => deps.logError('Failed opening first-run setup window', error));
     showDictionaryResult = async (status, message) => {

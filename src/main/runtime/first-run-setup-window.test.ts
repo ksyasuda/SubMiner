@@ -544,7 +544,7 @@ const freshWindowsSetup: FirstRunSetupHtmlModel = {
 
 test('fresh Windows setup puts dictionary actions and the blocker before optional tools', () => {
   const html = buildFirstRunSetupHtml(freshWindowsSetup);
-  const blocker = html.indexOf('Install at least one Yomitan dictionary');
+  const blocker = html.indexOf('Install a Yomitan term dictionary');
   for (const action of ['Open Yomitan Settings', 'Refresh status', 'Finish setup']) {
     const index = html.indexOf(action);
     assert.ok(index > 0 && index < blocker, action);
@@ -834,7 +834,7 @@ test('closing completed first-run setup quits app when completion policy allows 
     buildSetupHtml: () => '<html></html>',
     parseSubmissionUrl: () => null,
     handleAction: async () => undefined,
-    markSetupInProgress: async () => undefined,
+    markSetupInProgress: async () => calls.push('start'),
     markSetupCancelled: async () => {
       calls.push('cancelled');
     },
@@ -861,7 +861,13 @@ test('closing completed first-run setup quits app when completion policy allows 
   closedHandler();
   await new Promise((resolve) => setTimeout(resolve, 0));
 
-  assert.deepEqual(calls, ['set', 'clear', 'quit']);
+  assert.deepEqual(calls, ['set', 'start', 'clear', 'quit']);
+
+  calls.length = 0;
+  handler({ fromSettings: true });
+  closedHandler();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(calls, ['set', 'clear']);
 });
 
 test('Hachidori setup names the active dictionary backend', () => {
@@ -889,7 +895,7 @@ test('Hachidori setup names the active dictionary backend', () => {
   });
   assert.match(html, /Hachidori dictionaries/);
   assert.match(html, /Open Hachidori Settings/);
-  assert.match(html, /Install at least one Hachidori dictionary/);
+  assert.match(html, /Install a Hachidori term dictionary/);
   assert.doesNotMatch(html, /Open Yomitan Settings/);
   assert.match(html, /Link host/);
   assert.match(html, /<details class="external-host">/);

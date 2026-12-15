@@ -11,8 +11,9 @@ Press `Alt+Shift+Y` to open the dictionary that SubMiner is using. Start with a 
 
 In first-run setup, choose **Install selected** to download dictionaries into the running backend. Missing **Jitendex** definitions and **Jiten** frequency ranks are selected for you. You can clear either box, add JMnedict for names, or choose the kanji and grammar options available for your backend. To return later, open **SubMiner Settings → Integrations → Dictionary Lookup → Open dictionary setup**.
 
+- **Finish setup** requires an enabled term dictionary in the bundled profile. If only frequency ranks installed, retry Jitendex or import another term dictionary. During an import you can still open SubMiner Settings. Other setup actions wait until the library check finishes.
 - Use **Import ZIP** to choose a local Yomitan-format archive. Leave it compressed.
-- Setup skips installed recommendations, including dated editions. Use **Enable dictionary** for a disabled dictionary. For updates, ordering and profiles, open the backend's own settings.
+- Setup enables new imports in the active profile and skips installed recommendations, including dated editions. Use **Enable dictionary** for a disabled dictionary. For updates, ordering and profiles, open the backend's own settings.
 - If a download fails, **Retry** applies to that item. Successful imports stay installed. If setup cannot check the library after an import, it shows the last known status. Choose **Refresh status** before retrying the import.
 - **Refresh status** checks for a definition of 食べる, 日本 or 猫 in the active profile. **Verified** means a lookup returned a definition. A names-only or specialized dictionary may miss all three. You can still finish setup with it.
 

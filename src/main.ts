@@ -711,7 +711,7 @@ ipcMain.handle(IPC_CHANNELS.request.openDictionarySetup, (event) => {
     event.senderFrame !== event.sender.mainFrame
   )
     return false;
-  firstRunSetup.openWindow(true);
+  firstRunSetup.openDictionarySetup();
   return true;
 });
 const discordPresenceSessionStartedAtMs = Date.now();

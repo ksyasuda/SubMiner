@@ -18,6 +18,7 @@ export const lookupLabels: Record<LookupStatus, string> = {
   missing: 'Missing',
   disabled: 'Disabled',
   frequency: 'Frequency only',
+  supplemental: 'No terms',
   unavailable: 'Unavailable',
   unverified: 'Check lookup',
   verified: 'Verified',
@@ -27,9 +28,11 @@ export function renderDictionaryOptions(
   backend: DictionaryBackend,
   view: DictionaryView,
   linked: boolean,
+  ready = false,
 ) {
   if (view.blocked)
     return view.blocked === view.lookup.message ? '' : '<p>' + escapeHtml(view.blocked) + '</p>';
+  let hasSelection = false;
   const rows = dictionarySources(backend).map((source) => {
     const installed = findInstalled(source, view.items);
     const failure = view.failures.get(source.id);
@@ -41,6 +44,7 @@ export function renderDictionaryOptions(
           ? ' · Installed'
           : ' · Disabled';
     const checked = !installed && source.recommended;
+    if (checked) hasSelection = true;
     return `<div>
       <label><input type="checkbox" name="id" value="${source.id}" ${installed ? 'disabled' : checked ? 'checked' : ''}>
       ${escapeHtml(source.label)}${status}</label>
@@ -53,7 +57,7 @@ export function renderDictionaryOptions(
       <div class="card-head"><strong>Recommended dictionaries</strong><span class="meta">${linked ? 'Shared host · Confirmation required' : 'Local to SubMiner'}</span></div>
       <div class="dictionary-list">${rows.join('')}</div>
       <div class="inline-actions">
-        <button class="primary" type="submit" ${dictionarySources(backend).some((source) => source.recommended && !findInstalled(source, view.items)) ? '' : 'disabled'}>Install selected</button>
+        <button class="${ready ? 'ghost' : 'primary'}" type="submit" ${hasSelection ? '' : 'disabled'}>Install selected</button>
         <button type="button" class="ghost" onclick="window.location.href='subminer://first-run-setup?action=import-dictionary'">Import ZIP…</button>
       </div>
     </form>

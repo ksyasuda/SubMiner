@@ -88,6 +88,12 @@ interface DictionaryInfo {
 }
 
 export async function readDictionaryLibrary(deps: ParserDeps, logger: ParserLogger) {
+  const info = await invokeYomitanBackendAction<DictionaryInfo[]>(
+    'getDictionaryInfo',
+    undefined,
+    deps,
+    logger,
+  );
   const settings = await invokeYomitanBackendAction<{
     profileCurrent: number;
     profiles: { options: { dictionaries: { name: string; enabled: boolean }[] } }[];
@@ -95,12 +101,6 @@ export async function readDictionaryLibrary(deps: ParserDeps, logger: ParserLogg
   const index = settings?.profileCurrent;
   const dictionaries =
     typeof index === 'number' ? settings?.profiles?.[index]?.options?.dictionaries : undefined;
-  const info = await invokeYomitanBackendAction<DictionaryInfo[]>(
-    'getDictionaryInfo',
-    undefined,
-    deps,
-    logger,
-  );
   if (typeof index !== 'number' || !Array.isArray(dictionaries) || !Array.isArray(info)) {
     throw new Error(
       'Cannot read the active dictionary profile. Refresh status or open dictionary settings.',
@@ -125,6 +125,7 @@ export type LookupStatus =
   | 'missing'
   | 'disabled'
   | 'frequency'
+  | 'supplemental'
   | 'unverified'
   | 'unavailable'
   | 'verified';
@@ -200,6 +201,12 @@ export async function checkDictionaryLookup(
     return {
       status: 'frequency',
       message: 'Frequency ranks alone cannot show definitions. Add or enable a term dictionary.',
+    };
+  }
+  if (enabled.every((item) => item.terms === 0)) {
+    return {
+      status: 'supplemental',
+      message: 'Add or enable a term dictionary to see word definitions.',
     };
   }
   return {

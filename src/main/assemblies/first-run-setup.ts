@@ -135,6 +135,29 @@ export function createFirstRunSetupAssembly(deps: FirstRunSetupAssemblyDeps) {
       logger,
     );
   };
+  let dictionaryProgress: string | null = null;
+  const displayDictionaryProgress = (message: string | null) => {
+    dictionaryProgress = message;
+    const window = appState.firstRunSetupWindow;
+    if (!window || window.isDestroyed()) return;
+    // Restore only controls we disabled. The active profile may already restrict others.
+    const code =
+      message === null
+        ? `document.querySelectorAll('[data-dictionary-busy]').forEach(control => {
+          delete control.dataset.dictionaryBusy;
+          control.disabled = false;
+        });`
+        : `
+        document.getElementById('dictionary-progress').textContent = ${JSON.stringify(message)};
+        document.querySelectorAll('main :is(button,input,select):enabled:not([onclick*="open-config-settings"],[onclick*="open-anki-setup"])').forEach(control => {
+          control.dataset.dictionaryBusy = '';
+          control.disabled = true;
+        });
+      `;
+    void window.webContents
+      .executeJavaScript(code)
+      .catch((error) => logger.error('Failed to display dictionary progress', error));
+  };
   const onboarding = createDictionaryOnboarding({
     backend: deps.dictionaryBackend,
     isReadOnly,
@@ -176,22 +199,12 @@ export function createFirstRunSetupAssembly(deps: FirstRunSetupAssemblyDeps) {
         logger,
         progress,
       ),
-    progress: (message) => {
-      const window = appState.firstRunSetupWindow;
-      if (!window || window.isDestroyed()) return;
-      void window.webContents
-        .executeJavaScript(
-          `
-        document.getElementById('dictionary-progress').textContent = ${JSON.stringify(message)};
-        document.getElementById('setup-status').querySelectorAll('button:not([onclick*="open-config-settings"]), input, select').forEach(control => control.disabled = true);
-      `,
-        )
-        .catch((error) => logger.error('Failed to display dictionary progress', error));
-    },
+    progress: displayDictionaryProgress,
   });
 
   const firstRunSetupService = createFirstRunSetupService({
     getDictionaryBackend: () => deps.dictionaryBackend,
+    getDictionaryView: onboarding.view,
     getHachidoriHostStatus: getHost,
     platform: process.platform,
     configDir: deps.configDir,
@@ -300,10 +313,7 @@ export function createFirstRunSetupAssembly(deps: FirstRunSetupAssemblyDeps) {
     },
   });
 
-  const refreshDictionaries = async () => {
-    const status = await firstRunSetupService.getDictionaryStatus();
-    return { ...status, dictionaryView: await onboarding.view(status.hachidoriHost) };
-  };
+  const refreshDictionaries = firstRunSetupService.getDictionaryStatus;
   const maybeFocusExistingFirstRunSetupWindow = createMaybeFocusExistingFirstRunSetupWindowHandler({
     getSetupWindow: () => appState.firstRunSetupWindow,
   });
@@ -319,7 +329,7 @@ export function createFirstRunSetupAssembly(deps: FirstRunSetupAssemblyDeps) {
       return {
         configReady: snapshot.configReady,
         dictionaryCount: snapshot.dictionaryCount,
-        dictionaryView: await onboarding.view(snapshot.hachidoriHost),
+        dictionaryView: snapshot.dictionaryView,
         dictionaryBackend: snapshot.dictionaryBackend,
         hachidoriHost: snapshot.hachidoriHost,
         canFinish: snapshot.canFinish,
@@ -338,17 +348,29 @@ export function createFirstRunSetupAssembly(deps: FirstRunSetupAssemblyDeps) {
       };
     },
     buildSetupHtml: (model) => buildFirstRunSetupHtml(model),
+    onPageLoaded: () => {
+      if (dictionaryProgress) displayDictionaryProgress(dictionaryProgress);
+    },
     parseSubmissionUrl: (rawUrl) => parseFirstRunSetupSubmissionUrl(rawUrl),
     handleAction: async (submission: FirstRunSetupSubmission) => {
-      if (onboarding.isBusy() && submission.action !== 'open-config-settings')
+      if (
+        dictionaryProgress !== null &&
+        !['open-config-settings', 'open-anki-setup'].includes(submission.action)
+      )
         return { skipRender: true };
       if (
         submission.action === 'install-dictionaries' ||
         submission.action === 'import-dictionary' ||
         submission.action === 'enable-dictionary'
       ) {
+        displayDictionaryProgress('Preparing dictionaries…');
         const message = await onboarding.run(submission);
-        return { dictionaryResult: { refresh: refreshDictionaries, message } };
+        return {
+          dictionaryResult: {
+            refresh: () => refreshDictionaries().finally(() => displayDictionaryProgress(null)),
+            message,
+          },
+        };
       }
       if (
         submission.action === 'link-hachidori-host' ||
@@ -447,18 +469,18 @@ export function createFirstRunSetupAssembly(deps: FirstRunSetupAssemblyDeps) {
       }
 
       const snapshot = await firstRunSetupService.markSetupCompleted();
-      if (snapshot.state.status === 'completed') {
+      if (snapshot.canFinish && snapshot.state.status === 'completed') {
         firstRunSetupMessage = null;
         return { closeWindow: true };
       }
       firstRunSetupMessage =
         getFirstRunSetupCompletionMessage(snapshot) ??
-        'Finish setup requires the mpv plugin and Yomitan dictionaries.';
+        'Check your term dictionary before finishing setup.';
       return;
     },
     markSetupInProgress: async () => {
       firstRunSetupMessage = null;
-      onboarding.clearFailures();
+      if (!dictionaryProgress) onboarding.clearFailures();
       await firstRunSetupService.markSetupInProgress();
     },
     markSetupCancelled: async () => {
@@ -488,5 +510,6 @@ export function createFirstRunSetupAssembly(deps: FirstRunSetupAssemblyDeps) {
     openFirstRunSetupWindowHandler();
   }
 
-  return { service: firstRunSetupService, openWindow };
+  const openDictionarySetup = () => openFirstRunSetupWindowHandler({ fromSettings: true });
+  return { service: firstRunSetupService, openWindow, openDictionarySetup };
 }

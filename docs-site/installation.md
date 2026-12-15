@@ -249,7 +249,7 @@ The top of the window shows what you need to finish setup.
 1. **Config file.** Created at `~/.config/SubMiner/config.jsonc` (Linux and macOS) or `%APPDATA%\SubMiner\config.jsonc` (Windows).
 2. **Dictionaries.** Choose **Install selected** for Jitendex definitions and Jiten frequency ranks, or **Import ZIP** to use your own [term dictionary](/dictionaries). SubMiner checks for a real definition after import. For manual setup, choose **Open Yomitan Settings** or **Open Hachidori Settings**. Return to setup to check again.
 
-For local dictionaries, **Finish setup** unlocks once the config exists and at least one dictionary is installed. Before finishing, scroll down to **Optional setup** if you need any of these tools.
+For local dictionaries, **Finish setup** requires a config file and an enabled term dictionary. Frequency ranks alone cannot provide definitions. Before finishing, scroll down to **Optional setup** if you need any of these tools.
 
 - **FFmpeg.** If `ffmpeg` and `ffprobe` are on your `PATH` and run, there is nothing to do. Otherwise **Download FFmpeg** saves a static build to `tools/ffmpeg/` next to your config file. SubMiner and the `subminer` command use it only when FFmpeg is missing from `PATH`, so a system install always takes priority.
 - **mpv path and shortcuts** (Windows only). You can specify the full path to `mpv.exe` or create a **SubMiner mpv** Start menu or desktop shortcut that opens mpv with SubMiner attached.
