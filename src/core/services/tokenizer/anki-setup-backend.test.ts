@@ -1,0 +1,99 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import vm from 'node:vm';
+import { inspectAnkiBackend, type SetupWrite } from './anki-setup-backend';
+import { createDeps } from './yomitan-scan-test-harness';
+
+const plan: SetupWrite = {
+  deck: 'Mining',
+  model: 'Lapis',
+  server: 'http://fake',
+  proxy: true,
+  preserve: false,
+  templates: { Expression: { value: '{expression}', overwriteMode: 'coalesce' } },
+};
+
+async function harness() {
+  const options = {
+    profileCurrent: 1,
+    profiles: [
+      { name: 'Other', options: { anki: { server: 'http://other' } } },
+      {
+        name: 'Active',
+        options: {
+          anki: {
+            server: '',
+            enable: false,
+            cardFormats: [
+              { type: 'kanji', deck: 'My Kanji' },
+              { type: 'term', deck: '', model: '', name: 'Expression', fields: {} },
+              { type: 'term', deck: 'My Reading' },
+            ],
+          },
+        },
+      },
+    ],
+  };
+  let rejectEnable = false;
+  type Target = { path: string; value: unknown; optionsContext: { index: number } };
+  const context = vm.createContext({
+    chrome: {
+      storage: { local: { get: async () => ({}), set: async () => {} } },
+      runtime: {
+        sendMessage: async (message: { action: string; params: { targets: Target[] } }) => {
+          if (message.action === 'optionsGetFull') return { result: structuredClone(options) };
+          assert.equal(message.action, 'modifySettings');
+          return {
+            result: message.params.targets.map(({ path, value, optionsContext }) => {
+              if (rejectEnable && path === 'anki.enable')
+                return { error: { message: 'enable failed' } };
+              const profile = options.profiles[optionsContext.index]!;
+              Object.assign(profile.options.anki, { [path.slice(5)]: structuredClone(value) });
+              return { result: true };
+            }),
+          };
+        },
+      },
+    },
+  });
+  const deps = createDeps(async (script) =>
+    structuredClone(await vm.runInContext(script, context)),
+  );
+  const backend = await inspectAnkiBackend(deps.getYomitanParserWindow(), false);
+  return {
+    backend,
+    options,
+    rejectEnable: () => {
+      rejectEnable = true;
+    },
+  };
+}
+
+test('Yomitan applies to the first active term format only and rejects a stale profile', async () => {
+  const { backend, options } = await harness();
+  const before = structuredClone(options);
+  const restore = await backend.apply(plan);
+  const expected = structuredClone(before);
+  const anki = expected.profiles[1]!.options.anki;
+  assert.ok(anki.cardFormats);
+  Object.assign(anki, { enable: true, server: plan.server });
+  Object.assign(anki.cardFormats[1]!, {
+    model: plan.model,
+    deck: plan.deck,
+    fields: plan.templates,
+  });
+  assert.deepEqual(options, expected);
+  await restore();
+  assert.deepEqual(options, before);
+  options.profileCurrent = 0;
+  await assert.rejects(backend.apply(plan), /changed/);
+  assert.deepEqual(options.profiles, before.profiles);
+});
+
+test('a per-target Yomitan error rolls back the successful targets', async () => {
+  const h = await harness();
+  const before = structuredClone(h.options);
+  h.rejectEnable();
+  await assert.rejects(h.backend.apply(plan), /enable failed/);
+  assert.deepEqual(h.options, before);
+});

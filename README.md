@@ -130,7 +130,7 @@ Open SubMiner from your applications menu, or run `~/.local/bin/SubMiner.AppImag
 ### Mine your first word
 
 1. Install [Anki](https://apps.ankiweb.net/) and [AnkiConnect](https://ankiweb.net/shared/info/2055492159). Restart Anki and leave it running.
-2. In SubMiner's Yomitan settings (`Alt+Shift+Y`), enable Anki integration and configure the deck, note type, and fields. [Follow the illustrated walkthrough](https://docs.subminer.moe/first-card).
+2. In **SubMiner Settings → Mining & Anki → Set up Anki**, select your deck and note type, test the field mappings, then click **Apply**. [Follow the illustrated walkthrough](https://docs.subminer.moe/first-card).
 3. Run `subminer video.mkv` with a video that has Japanese text subtitles. On Windows you can also drag the video onto the **SubMiner mpv** shortcut.
 4. Hover a word, holding your scan modifier if needed, and click **+** in the dictionary popup. Check the new note in Anki's **Browse** window.
 

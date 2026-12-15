@@ -121,6 +121,9 @@ function buildAnkiRuntimeConfigPatch(
   if (diff.hotReloadFields.includes('ankiConnect.fields.audio')) {
     fieldPatch.audio = config.ankiConnect.fields.audio;
   }
+  if (diff.hotReloadFields.includes('ankiConnect.fields.wordAudio')) {
+    fieldPatch.wordAudio = config.ankiConnect.fields.wordAudio;
+  }
   if (diff.hotReloadFields.includes('ankiConnect.fields.image')) {
     fieldPatch.image = config.ankiConnect.fields.image;
   }

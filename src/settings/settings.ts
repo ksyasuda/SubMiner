@@ -1,3 +1,5 @@
+import { openAnkiSetup } from './anki-setup';
+import { selectSetupModel } from './settings-anki-controls';
 import type {
   ConfigSettingsAPI,
   ConfigSettingsCategory,
@@ -246,6 +248,51 @@ function renderField(field: ConfigSettingsField): HTMLElement {
   return row;
 }
 
+function renderAnkiSetupEntry() {
+  const entry = createElement('section', 'settings-section setup-entry');
+  const title = createElement('strong');
+  title.textContent = 'Anki Setup Assistant';
+  const open = createElement('button', 'primary-button');
+  open.textContent = 'Set up Anki';
+  open.onclick = () => {
+    if (!state.draft) return;
+    const pending = getDirtyOperations(state.draft);
+    if (
+      [...pending.map((op) => op.path), ...state.inputErrors.keys()].some((path) =>
+        /^(ankiConnect\.(enabled|deck|url|proxy|fields|isKiku|isLapis|isSenren|lapisKiku)|dictionaryBackend|yomitan\.externalProfilePath)(\.|$)/.test(
+          path,
+        ),
+      )
+    ) {
+      setStatus(
+        'Save or correct your pending Anki setup edits before opening the assistant.',
+        'error',
+      );
+      return;
+    }
+    openAnkiSetup((saved, choice) => {
+      if (!saved.snapshot || !state.draft) return;
+      state.snapshot = saved.snapshot;
+      const next = createSettingsDraft(saved.snapshot.values);
+      for (const op of pending) {
+        if (op.op === 'reset') resetDraftPath(next, op.path, state.draft.values[op.path]);
+        else setDraftValue(next, op.path, op.value);
+      }
+      state.draft = next;
+      selectSetupModel(choice.model, choice.fields);
+      render();
+      setStatus(
+        saved.restartRequiredFields.length
+          ? 'Anki setup saved. Restart SubMiner before mining to activate all changes.'
+          : 'Anki setup saved. No note was created.',
+        'success',
+      );
+    });
+  };
+  entry.append(title, open);
+  return entry;
+}
+
 function renderSettingsContent(snapshot: ConfigSettingsSnapshot): void {
   dom.settingsContent.replaceChildren();
   const query = state.query.trim();
@@ -267,7 +314,11 @@ function renderSettingsContent(snapshot: ConfigSettingsSnapshot): void {
     dom.categoryMeta.textContent = `${fields.length} setting${fields.length === 1 ? '' : 's'}`;
   }
 
+  if ((!query && state.category === 'mining-anki') || /anki|setup assistant/i.test(query)) {
+    dom.settingsContent.append(renderAnkiSetupEntry());
+  }
   if (fields.length === 0) {
+    if (dom.settingsContent.childElementCount) return;
     const empty = createElement('div', 'empty-state');
     empty.textContent = 'No matching settings';
     dom.settingsContent.append(empty);

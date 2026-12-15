@@ -940,6 +940,8 @@ const settings = createSettingsAssembly({
     },
   },
   getYomitanAnkiDeckName: () => yomitan.getCurrentAnkiDeckName(),
+  inspectAnkiSetup: yomitan.inspectAnkiSetup,
+  openExternal: (url) => shell.openExternal(url),
   showErrorBox: (title, content) => dialog.showErrorBox(title, content),
   createBrowserWindow: (options) => new BrowserWindow(options),
   mainDirname: __dirname,

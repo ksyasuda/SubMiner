@@ -620,7 +620,7 @@ function resolveBackendSession(electron: typeof import('electron'), extension: E
     : electron.session.defaultSession;
 }
 
-async function ensureYomitanParserWindow(
+export async function ensureYomitanParserWindow(
   deps: YomitanParserRuntimeDeps,
   logger: LoggerLike,
 ): Promise<boolean> {
@@ -1501,6 +1501,8 @@ export async function syncYomitanDefaultAnkiServer(
             cardFormat.deck = targetDeck;
             changed = true;
           }
+          // Secondary formats can intentionally mine into different decks.
+          break;
         }
 
         const terms = targetProfile.options.anki.terms;

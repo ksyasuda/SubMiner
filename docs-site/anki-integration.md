@@ -15,9 +15,23 @@ New to mining? [Create your first card](/first-card). For the day-to-day flow, s
 2. Install AnkiConnect (add-on code `2055492159`).
 3. Install FFmpeg and make sure it is on your `PATH`, or download it from first-run setup. SubMiner uses it for audio and images.
 4. Keep Anki running while you mine.
-5. In the bundled Yomitan, turn on **Enable Anki integration** and [configure a card format](/first-card#_3-connect-yomitan-to-your-deck). For Hachidori, [check the first template](#hachidori-settings-from-subminer).
+5. Use the [Anki Setup Assistant](#anki-setup-assistant) or [configure the dictionary manually](/first-card#_3-connect-yomitan-to-your-deck).
 
 If you changed AnkiConnect's port, check both `ankiConnect.url` and the proxy's `ankiConnect.proxy.upstreamUrl`.
+
+## Anki Setup Assistant
+
+Open **SubMiner Settings → Mining & Anki → Set up Anki**. You can also open Settings from **Optional setup** on first run. Save pending edits to the connection, deck, fields or note type options first. Other unsaved settings stay in your draft.
+
+1. Pick an installed deck and note type. **Lapis** is recommended for new users. **Kiku** adds [duplicate grouping](#field-grouping-kiku-senren). You can also keep Senren or choose **Custom** for a different layout. If a note type is missing, open its guide in the assistant, download the example deck, use **File → Import** in Anki, then **Refresh**. The assistant never imports decks.
+2. Check **SubMiner features** for renamed note types. Lapis and Kiku offer [word card modes](#word-card-type-kiku-lapis). For Kiku or Senren, start with **disabled** or **manual** grouping. Choosing **auto** lets you opt into deleting the new duplicate after merging. Leave the checkbox clear to keep both notes.
+3. Review **Field preview**. Assign the word and give Anki's first field text from the dictionary. Keep dictionary pronunciation separate from SubMiner's sentence audio. Use **Keep template** for custom markers. Fields marked **Unused** stay blank in the dictionary format. If your note type lacks a field for sentence audio or screenshots, turn off that media option in **Mining & Anki** to avoid missing field warnings.
+4. **Test setup** checks AnkiConnect, the dictionary connection, and the selected deck, note type and fields without saving or adding a note. In standalone Settings or first-run setup the proxy might not be running. The assistant checks its upstream instead and tells you to test again during playback.
+5. **Apply** repeats the checks and saves the deck, field mappings and selected features in SubMiner. It sets the server and enables Anki on the active bundled Yomitan profile, or updates Hachidori's local first template even with a linked host. If prompted, restart SubMiner before mining.
+
+The assistant targets the first enabled Yomitan term format or the first Hachidori template. When switching note types or replacing existing marker text, it keeps the old format and adds the new one first. Other formats and profiles keep their mappings and decks. External Yomitan profiles are read-only. Use the preview to configure them manually or switch to the bundled profile and restart.
+
+If settings change during setup, **Refresh** and check the new preview before applying. For a connection failure, check AnkiConnect in **Tools → Add-ons**, restart Anki, then check the [proxy](#proxy-troubleshooting). If a save cannot be verified, compare the dictionary settings with **Mining & Anki** before mining.
 
 ## How cards get filled
 

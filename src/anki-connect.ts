@@ -189,7 +189,7 @@ export class AnkiConnectClient {
   async modelFieldNames(modelName: string): Promise<string[]> {
     const result = await this.invoke('modelFieldNames', { modelName });
     return Array.isArray(result)
-      ? result.filter((value): value is string => typeof value === 'string').sort()
+      ? result.filter((value): value is string => typeof value === 'string')
       : [];
   }
 

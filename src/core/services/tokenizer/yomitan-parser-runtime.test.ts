@@ -218,6 +218,7 @@ test('syncYomitanDefaultAnkiServer updates the active profile Anki deck', async 
       server: TARGET_ANKI_SERVER,
       cardFormats: [
         { type: 'term', deck: 'Default', model: 'Mining Note', fields: {} },
+        { type: 'term', deck: 'Reading', model: 'Reading Note', fields: {} },
         { type: 'kanji', deck: 'Kanji', model: 'Kanji Note', fields: {} },
       ],
       terms: { deck: 'Default', model: 'Legacy Note', fields: {} },
@@ -238,7 +239,7 @@ test('syncYomitanDefaultAnkiServer updates the active profile Anki deck', async 
   };
   assert.deepEqual(
     anki.cardFormats.map((format) => format.deck),
-    ['Minecraft', 'Kanji'],
+    ['Minecraft', 'Reading', 'Kanji'],
   );
   assert.equal(anki.terms.deck, 'Minecraft');
 });

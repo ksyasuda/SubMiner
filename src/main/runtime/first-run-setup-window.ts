@@ -618,6 +618,12 @@ export function buildFirstRunSetupHtml(model: FirstRunSetupHtmlModel): string {
     ${legacyPluginCard}
     ${hostCard}
     <div class="section-head"><h2>Optional setup</h2></div>
+    <div class="card">
+      <div><strong>Anki Setup Assistant</strong>
+        <div class="meta">Open SubMiner Settings, then choose Mining &amp; Anki to connect your deck and preview field mappings.</div>
+      </div>
+      <button onclick="window.location.href='subminer://first-run-setup?action=open-config-settings'">Open SubMiner Settings</button>
+    </div>
     ${renderFfmpegCard(model.ffmpeg)}
     ${mpvExecutablePathCard}
     ${windowsShortcutCard}

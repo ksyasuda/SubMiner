@@ -68,6 +68,7 @@ test('createConfigHotReloadAppliedHandler applies safe Anki, annotation, and log
   config.ankiConnect.nPlusOne.minSentenceWords = 4;
   config.ankiConnect.fields.word = 'Expression';
   config.ankiConnect.fields.audio = 'SentenceAudioCustom';
+  config.ankiConnect.fields.wordAudio = 'Pronunciation';
   config.ankiConnect.fields.image = 'ScreenshotCustom';
   config.ankiConnect.fields.sentence = 'SentenceCustom';
   config.ankiConnect.fields.miscInfo = 'MiscInfoCustom';
@@ -110,6 +111,7 @@ test('createConfigHotReloadAppliedHandler applies safe Anki, annotation, and log
         'ankiConnect.nPlusOne.minSentenceWords',
         'ankiConnect.fields.word',
         'ankiConnect.fields.audio',
+        'ankiConnect.fields.wordAudio',
         'ankiConnect.fields.image',
         'ankiConnect.fields.sentence',
         'ankiConnect.fields.miscInfo',
@@ -134,6 +136,7 @@ test('createConfigHotReloadAppliedHandler applies safe Anki, annotation, and log
       fields: {
         word: 'Expression',
         audio: 'SentenceAudioCustom',
+        wordAudio: 'Pronunciation',
         image: 'ScreenshotCustom',
         sentence: 'SentenceCustom',
         miscInfo: 'MiscInfoCustom',

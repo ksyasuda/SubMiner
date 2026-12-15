@@ -1,3 +1,5 @@
+import { inspectAnkiBackend } from '../../core/services/tokenizer/anki-setup-backend';
+import { ensureYomitanParserWindow } from '../../core/services/tokenizer/yomitan-parser-runtime';
 import type { BrowserWindow, Extension, IpcMain, Session } from 'electron';
 import {
   clearYomitanParserCachesForWindow,
@@ -298,6 +300,23 @@ export function createYomitanAssembly(deps: YomitanAssemblyDeps) {
     ensureExtensionLoaded,
     syncYomitanDefaultProfileAnkiServer,
     getCurrentAnkiDeckName,
+    async inspectAnkiSetup() {
+      if (
+        dictionaryBackend !== deps.getConfig().dictionaryBackend ||
+        (dictionaryBackend === 'yomitan' &&
+          profilePolicy.externalProfilePath !== deps.getConfig().yomitan.externalProfilePath.trim())
+      ) {
+        throw new Error('Restart SubMiner to activate your changed dictionary backend or profile.');
+      }
+      await extensionRuntime.ensureYomitanExtensionLoaded();
+      const ready = await ensureYomitanParserWindow(getParserRuntimeDeps(), logger);
+      if (!ready || !appState.yomitanParserWindow)
+        throw new Error('Open dictionary settings and retry after the extension loads.');
+      return inspectAnkiBackend(
+        appState.yomitanParserWindow,
+        profilePolicy.isExternalReadOnlyMode(),
+      );
+    },
     openYomitanSettings,
     openHachidoriSettings,
     openDictionarySettings,

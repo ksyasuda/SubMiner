@@ -20,8 +20,6 @@ const state: {
   yomitanAnkiDeckName: string | null;
   yomitanAnkiDeckNameLoading: boolean;
   yomitanAnkiDeckNameError: string | null;
-  ankiDeckNameManuallySelected: boolean;
-  ankiDeckNameAutofilled: boolean;
   noteFieldModelName: string;
   ankiConnectUrl: string;
   noteFieldModelNameManuallySelected: boolean;
@@ -43,8 +41,6 @@ const state: {
   yomitanAnkiDeckName: null,
   yomitanAnkiDeckNameLoading: false,
   yomitanAnkiDeckNameError: null,
-  ankiDeckNameManuallySelected: false,
-  ankiDeckNameAutofilled: false,
   noteFieldModelName: '',
   ankiConnectUrl: '',
   noteFieldModelNameManuallySelected: false,
@@ -62,8 +58,14 @@ export function initializeAnkiControls(_values: Record<string, ConfigSettingsSna
   state.yomitanAnkiDeckName = null;
   state.yomitanAnkiDeckNameLoading = false;
   state.yomitanAnkiDeckNameError = null;
-  state.ankiDeckNameManuallySelected = false;
-  state.ankiDeckNameAutofilled = false;
+}
+
+export function selectSetupModel(model: string, fields: string[]): void {
+  state.noteFieldModelName = model;
+  state.noteFieldModelNameManuallySelected = true;
+  state.modelNames = uniqueSorted([...(state.modelNames ?? []), model]);
+  state.modelFieldNames.set(model, fields);
+  state.modelFieldNamesErrors.delete(model);
 }
 
 export function selectPreferredNoteFieldModelName(
@@ -103,16 +105,6 @@ export function chooseKnownWordsDeckRenameValue(
     return currentDeckName;
   }
   return nextDeckName;
-}
-
-export function chooseAnkiDeckAutofillValue(
-  currentDeckName: string,
-  inferredDeckName: string,
-  manuallySelected: boolean,
-): string | null {
-  const current = currentDeckName.trim();
-  const inferred = inferredDeckName.trim();
-  return !manuallySelected && current.length === 0 && inferred.length > 0 ? inferred : null;
 }
 
 function normalizeStringArray(value: unknown): string[] {
@@ -465,28 +457,16 @@ export function renderAnkiDeckInput(
   void loadYomitanAnkiDeckName();
 
   const currentValue = context.valueForField(field);
-  let current = typeof currentValue === 'string' ? currentValue.trim() : '';
-  const inferred = state.yomitanAnkiDeckName ?? '';
-  const autofillValue =
-    state.ankiDeckNameAutofilled === false
-      ? chooseAnkiDeckAutofillValue(current, inferred, state.ankiDeckNameManuallySelected)
-      : null;
-  if (autofillValue !== null) {
-    state.ankiDeckNameAutofilled = true;
-    current = autofillValue;
-    context.updateDraft(field.configPath, autofillValue);
-  }
-
+  const current = typeof currentValue === 'string' ? currentValue.trim() : '';
+  const inferred = state.yomitanAnkiDeckName;
   const select = createElement('select', 'config-input') as HTMLSelectElement;
-  addOption(select, '', state.deckNamesLoading ? 'Loading Decks...' : 'Select Deck');
+  addOption(select, '', inferred ? 'Automatic (' + inferred + ')' : 'Automatic');
   for (const deckName of uniqueSorted([...(state.deckNames ?? []), current])) {
     if (!deckName) continue;
     addOption(select, deckName);
   }
   select.value = current;
   select.addEventListener('change', () => {
-    state.ankiDeckNameManuallySelected = true;
-    state.ankiDeckNameAutofilled = true;
     context.updateDraft(field.configPath, select.value);
   });
 

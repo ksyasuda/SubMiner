@@ -1,3 +1,6 @@
+import { createAnkiSetupHandler } from '../runtime/anki-setup';
+import type { SetupBackend } from '../../core/services/tokenizer/anki-setup-backend';
+import type { SetupRequest } from '../../shared/anki-setup';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { BrowserWindow, BrowserWindowConstructorOptions } from 'electron';
@@ -36,7 +39,7 @@ type ConfigHotReloadMessageDeps = Parameters<typeof createConfigHotReloadMessage
  * after this assembly in `main.ts` are reached through getters or callbacks.
  */
 export interface SettingsAssemblyDeps {
-  appState: Pick<AppState, 'configSettingsWindow'>;
+  appState: Pick<AppState, 'configSettingsWindow' | 'ankiIntegration'>;
   configService: Pick<
     ConfigService,
     'getConfig' | 'getConfigPath' | 'getRawConfig' | 'getWarnings' | 'reloadConfigStrict'
@@ -57,6 +60,8 @@ export interface SettingsAssemblyDeps {
   mainDirname: string;
   openPath: (targetPath: string) => Promise<string>;
   ipcMain: ConfigSettingsIpcMainLike;
+  inspectAnkiSetup(): Promise<SetupBackend>;
+  openExternal(url: string): Promise<void>;
 }
 
 export type SettingsAssembly = ReturnType<typeof createSettingsAssembly>;
@@ -132,6 +137,50 @@ export function createSettingsAssembly(deps: SettingsAssemblyDeps) {
     ipcMain: deps.ipcMain,
     ipcChannels: IPC_CHANNELS.request,
     log: (message) => logger.error(message),
+  });
+
+  const setup = createAnkiSetupHandler({
+    getConfig: () => configService.getConfig(),
+    getSnapshot: configSettingsRuntime.getSnapshot,
+    readConfigFile: () => {
+      const file = configService.getConfigPath();
+      return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    },
+    savePatch: (patch) => {
+      const saved = configSettingsRuntime.savePatch(patch);
+      // Grouping changes live. Never leave a previous deletion policy active until restart.
+      if (saved.ok) {
+        for (const family of ['isKiku', 'isSenren'] as const) {
+          if (
+            patch.operations.some(
+              (op) => op.path === 'ankiConnect.' + family + '.deleteDuplicateInAuto',
+            )
+          ) {
+            const { deleteDuplicateInAuto } = configService.getConfig().ankiConnect[family];
+            appState.ankiIntegration?.applyRuntimeConfigPatch({
+              [family]: { deleteDuplicateInAuto },
+            });
+          }
+        }
+      }
+      return saved;
+    },
+    inspect: deps.inspectAnkiSetup,
+    integrationRunning: () => Boolean(appState.ankiIntegration),
+    openExternal: deps.openExternal,
+    client: (url) => new AnkiConnectClient(url),
+  });
+  deps.ipcMain.handle(IPC_CHANNELS.request.ankiSetup, (event, request) => {
+    const window = appState.configSettingsWindow;
+    if (
+      !window ||
+      !event ||
+      typeof event !== 'object' ||
+      !('senderFrame' in event) ||
+      event.senderFrame !== window.webContents.mainFrame
+    )
+      throw new Error('Open Anki setup in Settings.');
+    return setup(request as SetupRequest);
   });
 
   return {

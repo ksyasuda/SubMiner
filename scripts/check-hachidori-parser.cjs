@@ -7,6 +7,9 @@ const path = require('node:path');
 const http = require('node:http');
 const root = path.resolve(__dirname, '..');
 const parser = require(path.join(root, 'dist/core/services/tokenizer/yomitan-parser-runtime.js'));
+const { inspectAnkiBackend } = require(
+  path.join(root, 'dist/core/services/tokenizer/anki-setup-backend.js'),
+);
 const { writeStoredZip } = require(path.join(root, 'dist/shared/stored-zip.js'));
 const { HACHIDORI_POPUP_OPEN_SELECTOR } = require(
   path.join(root, 'dist/renderer/yomitan-popup.js'),
@@ -102,6 +105,13 @@ app
   .whenReady()
   .then(async () => {
     const targetSession = session.fromPartition('persist:hachidori-check');
+    // The extension can check its default server before the fixture is configured.
+    targetSession.webRequest.onBeforeRequest(
+      { urls: ['http://127.0.0.1/*'] },
+      (details, respond) => {
+        respond({ cancel: new URL(details.url).port === '8765' });
+      },
+    );
     const extension = await targetSession.extensions.loadExtension(
       path.join(root, 'dist/hachidori'),
       { allowFileAccess: true },
@@ -201,7 +211,29 @@ app
       assert.equal(anki.fieldTemplates.Pronunciation.value, '{audio}');
       assert.equal(anki.fieldTemplates.Context.value, '{sentence}');
       assert.deepEqual(anki.templates[0].fieldTemplates, anki.fieldTemplates);
-      console.log('Hachidori Anki auto-population passed with an empty dictionary library');
+      const backend = await inspectAnkiBackend(parserWindow, false);
+      const plan = {
+        deck: anki.deck,
+        model: anki.model,
+        server: url,
+        proxy: true,
+        preserve: true,
+        templates: { ...anki.fieldTemplates, Image: { value: '', overwriteMode: 'coalesce' } },
+      };
+      await backend.test(plan, fields);
+      const readAnki = () =>
+        parserWindow.webContents.executeJavaScript(
+          "(async () => (await chrome.storage.local.get('options')).options.anki)()",
+        );
+      assert.deepEqual(await readAnki(), anki);
+      const restore = await backend.apply(plan);
+      const saved = await readAnki();
+      assert.deepEqual(saved.templates[1], anki.templates[0]);
+      assert.deepEqual(saved.templates[0].fieldTemplates, plan.templates);
+      assert.deepEqual(saved.fieldTemplates, plan.templates);
+      await restore();
+      assert.deepEqual(await readAnki(), anki);
+      console.log('Hachidori Anki auto-population, setup preview, apply and rollback passed');
     } finally {
       await new Promise((resolve) => metadataServer.close(resolve));
     }
