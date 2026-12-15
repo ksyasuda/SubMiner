@@ -1,4 +1,5 @@
-import { DEFAULT_ANKI_CONNECT_CONFIG } from '../config';
+import { prepareNoteMedia } from './note-media';
+import type { ShowCardNotification } from './ui-feedback';
 import type { MediaInput } from '../media-input';
 import type { MediaGenerator } from '../media-generator';
 import type { AnkiConnectConfig } from '../types/anki';
@@ -55,7 +56,7 @@ export interface PendingYoutubeMediaQueueDeps {
     mediaTitle?: string,
   ) => string;
   showStatusNotification: (message: string) => void;
-  showNotification: (noteId: number, label: string | number, errorSuffix?: string) => Promise<void>;
+  showNotification: ShowCardNotification;
   /** Called once a queued note's media was applied or dropped, so the card is in its final state. */
   onUpdateSettled?: (noteId: number) => void;
   logInfo: (message: string, ...args: unknown[]) => void;
@@ -146,13 +147,8 @@ export class PendingYoutubeMediaQueue {
       startTime: mediaRange.startTime,
       endTime: mediaRange.endTime,
       label: job.label,
-      audioFieldName: this.resolveConfiguredAudioFieldName(job.noteInfo) ?? undefined,
-      imageFieldName:
-        this.deps.resolveConfiguredFieldName(
-          job.noteInfo,
-          config.fields?.image,
-          DEFAULT_ANKI_CONNECT_CONFIG.fields.image,
-        ) ?? undefined,
+      audioFieldName: config.fields?.audio,
+      imageFieldName: config.fields?.image,
       miscInfoFieldName:
         this.deps.resolveConfiguredFieldName(job.noteInfo, config.fields?.miscInfo) ?? undefined,
       generateAudio: shouldGenerateAudio(config),
@@ -241,7 +237,10 @@ export class PendingYoutubeMediaQueue {
 
     for (const job of jobs) {
       try {
-        await this.deps.showNotification(job.noteId, job.label, 'media cache failed');
+        await this.deps.showNotification(job.noteId, job.label, {
+          status: 'failed',
+          detail: 'media cache failed',
+        });
       } catch (error) {
         this.deps.logWarn(
           'Failed to show queued YouTube media failure notification:',
@@ -273,14 +272,6 @@ export class PendingYoutubeMediaQueue {
     return matched;
   }
 
-  private resolveConfiguredAudioFieldName(noteInfo: PendingYoutubeMediaNoteInfo): string | null {
-    const config = this.deps.getConfig();
-    return this.deps.resolveConfiguredFieldName(
-      noteInfo,
-      config.fields?.audio ?? DEFAULT_ANKI_CONNECT_CONFIG.fields.audio,
-    );
-  }
-
   private async applyUpdate(
     job: PendingYoutubeMediaUpdate,
     cachedPath: string,
@@ -288,97 +279,53 @@ export class PendingYoutubeMediaQueue {
     const notesInfoResult = await this.deps.client.notesInfo([job.noteId]);
     const notesInfo = notesInfoResult as unknown as PendingYoutubeMediaNoteInfo[];
     const noteInfo = notesInfo[0];
-    if (!noteInfo) {
+    if (!noteInfo?.fields) {
       this.deps.logWarn('Queued YouTube media target note not found:', job.noteId);
       return 'failed';
     }
 
     const config = this.deps.getConfig();
-    const mediaFields: Record<string, string> = {};
-    const errors: string[] = [];
-    let miscInfoFilename: string | null = null;
     const cachedMediaInput: MediaInput = {
       path: cachedPath,
       source: 'youtube-cache',
     };
-
-    if (job.generateAudio) {
-      try {
-        const audioFilename = this.deps.generateAudioFilename();
-        const audioBuffer = await this.deps.mediaGenerator.generateAudio(
-          cachedMediaInput,
-          job.startTime,
-          job.endTime,
-          job.mediaPaddingSeconds ?? config.media?.audioPadding,
-          undefined,
-          config.media?.normalizeAudio !== false,
-          job.volumeScale,
-        );
-        if (audioBuffer) {
-          await this.deps.client.storeMediaFile(audioFilename, audioBuffer);
-          const audioField =
-            job.audioFieldName || this.resolveConfiguredAudioFieldName(noteInfo) || null;
-          if (audioField) {
-            const existingAudio = noteInfo.fields[audioField]?.value || '';
-            mediaFields[audioField] = this.deps.mergeFieldValue(
-              existingAudio,
-              `[sound:${audioFilename}]`,
-              config.behavior?.overwriteAudio !== false,
-            );
-          }
-          miscInfoFilename = audioFilename;
-        }
-      } catch (error) {
-        errors.push('audio');
-        this.deps.logError('Failed to generate queued YouTube audio:', (error as Error).message);
-      }
-    }
-
-    if (job.generateImage) {
-      try {
-        const imageFilename = this.deps.generateImageFilename();
-        const animatedLeadInSeconds = await this.deps.getAnimatedImageLeadInSeconds(noteInfo);
-        const imageBuffer = await this.generateImageFromInput(
-          cachedMediaInput,
-          job.startTime,
-          job.endTime,
-          animatedLeadInSeconds,
-          job.mediaPaddingSeconds,
-          job.screenshotTime,
-        );
-        if (imageBuffer) {
-          await this.deps.client.storeMediaFile(imageFilename, imageBuffer);
-          const imageField =
-            job.imageFieldName ||
-            this.deps.resolveConfiguredFieldName(
-              noteInfo,
-              config.fields?.image,
-              DEFAULT_ANKI_CONNECT_CONFIG.fields.image,
-            );
-          if (imageField) {
-            const existingImage = noteInfo.fields[imageField]?.value || '';
-            mediaFields[imageField] = this.deps.mergeFieldValue(
-              existingImage,
-              `<img src="${imageFilename}">`,
-              config.behavior?.overwriteImage !== false,
-            );
-          } else {
-            this.deps.logWarn(
-              'Image field not found on queued YouTube media note, skipping image update',
-            );
-          }
-          miscInfoFilename = imageFilename;
-        }
-      } catch (error) {
-        errors.push('image');
-        this.deps.logError('Failed to generate queued YouTube image:', (error as Error).message);
-      }
-    }
+    const {
+      fields: mediaFields,
+      errors,
+      filename: miscInfoFilename,
+    } = await prepareNoteMedia(this.deps, noteInfo, config, {
+      audioFieldName: job.audioFieldName,
+      imageFieldName: job.imageFieldName,
+      generateAudio: job.generateAudio
+        ? () =>
+            this.deps.mediaGenerator.generateAudio(
+              cachedMediaInput,
+              job.startTime,
+              job.endTime,
+              job.mediaPaddingSeconds ?? config.media?.audioPadding,
+              undefined,
+              config.media?.normalizeAudio !== false,
+              job.volumeScale,
+            )
+        : undefined,
+      generateImage: job.generateImage
+        ? (leadIn) =>
+            this.generateImageFromInput(
+              cachedMediaInput,
+              job.startTime,
+              job.endTime,
+              leadIn,
+              job.mediaPaddingSeconds,
+              job.screenshotTime,
+            )
+        : undefined,
+    });
 
     if (config.fields?.miscInfo && miscInfoFilename) {
-      const miscInfoField =
-        job.miscInfoFieldName ||
-        this.deps.resolveConfiguredFieldName(noteInfo, config.fields.miscInfo);
+      const miscInfoField = this.deps.resolveConfiguredFieldName(
+        noteInfo,
+        job.miscInfoFieldName ?? config.fields.miscInfo,
+      );
       const miscInfo = this.deps.formatMiscInfoPatternForMediaPath(
         miscInfoFilename,
         job.startTime,
@@ -390,12 +337,28 @@ export class PendingYoutubeMediaQueue {
     }
 
     if (Object.keys(mediaFields).length === 0) {
+      await this.deps.showNotification(job.noteId, job.label, {
+        status: 'failed',
+        detail: errors.join(', '),
+      });
       return 'failed';
     }
 
-    await this.deps.client.updateNoteFields(job.noteId, mediaFields);
-    const errorSuffix = errors.length > 0 ? `${errors.join(', ')} failed` : undefined;
-    await this.deps.showNotification(job.noteId, job.label, errorSuffix);
+    try {
+      await this.deps.client.updateNoteFields(job.noteId, mediaFields);
+    } catch (error) {
+      this.deps.logError('Failed to save queued YouTube media:', error);
+      await this.deps.showNotification(job.noteId, job.label, {
+        status: 'failed',
+        detail: ['could not save media in Anki', ...errors].join(', '),
+      });
+      return 'failed';
+    }
+    await this.deps.showNotification(
+      job.noteId,
+      job.label,
+      errors.length ? { status: 'partial', detail: errors.join(', ') } : undefined,
+    );
     this.deps.logInfo('Applied queued YouTube media update for note:', job.noteId);
     return errors.length === 0 ? 'updated' : 'partial';
   }

@@ -1,6 +1,45 @@
 import type { NotificationOptions } from '../types/anki';
 import type { NotificationType, OverlayNotificationPayload } from '../types/notification';
 
+export type CardUpdateNotice =
+  | { status: 'queued' }
+  | { status: 'partial' | 'failed'; detail: string };
+
+export type ShowCardNotification = (
+  noteId: number,
+  label: string | number,
+  notice?: CardUpdateNotice,
+) => Promise<void>;
+
+export function formatCardNotification(label: string | number, notice?: CardUpdateNotice) {
+  switch (notice?.status) {
+    case 'queued':
+      return {
+        title: 'Anki Media Queued',
+        message: `YouTube media queued for card: ${label}`,
+        variant: 'info' as const,
+      };
+    case 'partial':
+      return {
+        title: 'Anki Card Partially Updated',
+        message: `Partially updated card: ${label} (${notice.detail})`,
+        variant: 'warning' as const,
+      };
+    case 'failed':
+      return {
+        title: 'Anki Card Update Failed',
+        message: `Card update failed: ${label} (${notice.detail})`,
+        variant: 'error' as const,
+      };
+    default:
+      return {
+        title: 'Anki Card Updated',
+        message: `Updated card: ${label}`,
+        variant: 'success' as const,
+      };
+  }
+}
+
 export interface UiFeedbackState {
   progressDepth: number;
   progressTimer: ReturnType<typeof setInterval> | null;

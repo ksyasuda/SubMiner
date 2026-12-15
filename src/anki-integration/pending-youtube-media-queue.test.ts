@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import type { CardUpdateNotice } from './ui-feedback';
 import type { AnkiConnectConfig } from '../types/anki';
 import {
   PendingYoutubeMediaQueue,
@@ -31,7 +32,8 @@ function createDeps(
     getCachedMediaPath: async () => null,
     shouldRequireRemoteMediaCache: () => true,
     getSubtitleMediaRange: () => ({ startTime: 1, endTime: 2 }),
-    resolveConfiguredFieldName: () => 'Picture',
+    resolveConfiguredFieldName: (note, ...names) =>
+      names.find((name) => name && name in note.fields) ?? null,
     mergeFieldValue: (_existing, newValue) => newValue,
     getAnimatedImageLeadInSeconds: async () => 0,
     getMpvVolumeScale: async () => 1,
@@ -55,7 +57,12 @@ test('queued media keeps a chosen screenshot separate from the reviewed audio ra
   const screenshots: number[] = [];
   const audioRanges: number[][] = [];
   const deps = createDeps();
-  deps.client.notesInfo = async () => [{ noteId: 42, fields: { Picture: { value: '' } } }];
+  deps.client.notesInfo = async () => [
+    {
+      noteId: 42,
+      fields: { SentenceAudio: { value: '' }, Picture: { value: '' } },
+    },
+  ];
   deps.mediaGenerator.generateScreenshot = async (_media, time) => {
     screenshots.push(time);
     return Buffer.from('image');
@@ -111,7 +118,11 @@ test('PendingYoutubeMediaQueue treats cache lookup failures as an immediate gene
 
 test('PendingYoutubeMediaQueue drains matching queued jobs when the cache download fails', async () => {
   const statusMessages: string[] = [];
-  const notifications: Array<{ noteId: number; label: string | number; suffix?: string }> = [];
+  const notifications: Array<{
+    noteId: number;
+    label: string | number;
+    notice?: CardUpdateNotice;
+  }> = [];
   const updatedNotes: number[] = [];
   const deps = createDeps({
     client: {
@@ -131,8 +142,8 @@ test('PendingYoutubeMediaQueue drains matching queued jobs when the cache downlo
     showStatusNotification: (message) => {
       statusMessages.push(message);
     },
-    showNotification: async (noteId, label, suffix) => {
-      notifications.push({ noteId, label, suffix });
+    showNotification: async (noteId, label, notice) => {
+      notifications.push({ noteId, label, notice });
     },
   });
   const queue = new PendingYoutubeMediaQueue(deps);
@@ -151,7 +162,9 @@ test('PendingYoutubeMediaQueue drains matching queued jobs when the cache downlo
   await queue.handleReady('https://youtu.be/abc123', '/tmp/media.mkv');
 
   assert.deepEqual(updatedNotes, []);
-  assert.deepEqual(notifications, [{ noteId: 42, label: 'queued', suffix: 'media cache failed' }]);
+  assert.deepEqual(notifications, [
+    { noteId: 42, label: 'queued', notice: { status: 'failed', detail: 'media cache failed' } },
+  ]);
   assert.equal(
     statusMessages.includes('YouTube media cache failed. Media was not added to 1 queued card.'),
     true,
@@ -180,8 +193,6 @@ test('PendingYoutubeMediaQueue defaults missing media flags to enabled when queu
     },
     getConfig: () =>
       ({ media: {}, fields: { audio: 'ExpressionAudio', image: 'Picture' } }) as AnkiConnectConfig,
-    resolveConfiguredFieldName: (noteInfo, ...preferredNames) =>
-      preferredNames.find((name) => name && name in noteInfo.fields) ?? null,
   });
   const queue = new PendingYoutubeMediaQueue(deps);
 
@@ -198,6 +209,42 @@ test('PendingYoutubeMediaQueue defaults missing media flags to enabled when queu
   assert.match(updatedNotes[0]?.fields.ExpressionAudio ?? '', /^\[sound:audio\.mp3\]$/);
   assert.equal('SentenceAudio' in (updatedNotes[0]?.fields ?? {}), false);
   assert.match(updatedNotes[0]?.fields.Picture ?? '', /^<img src="image\.webp">$/);
+});
+
+test('queued media rechecks destinations on the refreshed note before generation', async () => {
+  const notices: Array<CardUpdateNotice | undefined> = [];
+  const calls: string[] = [];
+  const deps = createDeps({
+    showNotification: async (_id, _label, notice) => {
+      notices.push(notice);
+    },
+  });
+  deps.client.notesInfo = async () => [{ noteId: 42, fields: { Picture: { value: '' } } }];
+  deps.mediaGenerator.generateAudio = async () => {
+    calls.push('generate audio');
+    return Buffer.from('audio');
+  };
+  deps.client.storeMediaFile = async (name) => {
+    calls.push(name);
+  };
+  const queue = new PendingYoutubeMediaQueue(deps);
+  queue.enqueue({
+    sourceUrl: 'https://youtu.be/abc123',
+    noteId: 42,
+    startTime: 1,
+    endTime: 2,
+    label: 'test',
+    generateAudio: true,
+    generateImage: true,
+    audioFieldName: 'Clip',
+    imageFieldName: 'Picture',
+  });
+
+  await queue.handleReady('https://youtu.be/abc123', '/cache/video.mkv');
+
+  assert.deepEqual(calls, ['image.webp']);
+  assert.deepEqual(notices, [{ status: 'partial', detail: 'missing audio field "Clip"' }]);
+  assert.equal(queue.hasPendingNote(42), false);
 });
 
 test('PendingYoutubeMediaQueue only announces a download once per source while jobs collect', () => {

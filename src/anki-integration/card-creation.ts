@@ -26,9 +26,14 @@ import {
 import { clampMediaEndTime } from './media-duration';
 import { resolveWordCardKind } from './note-field-utils';
 import type { PendingYoutubeMediaUpdate } from './pending-youtube-media';
+import type { CardUpdateNotice, ShowCardNotification } from './ui-feedback';
 import { resolveMpvVolumeScale } from './mpv-volume';
 
 const log = createLogger('anki').child('integration.card-creation');
+
+function partialUpdateNotice(errors: string[]): CardUpdateNotice | undefined {
+  return errors.length ? { status: 'partial', detail: `${errors.join(', ')} failed` } : undefined;
+}
 
 function shouldGenerateAudio(config: AnkiConnectConfig): boolean {
   return config.media?.generateAudio !== false;
@@ -119,7 +124,7 @@ interface CardCreationDeps {
   showOsdNotification: (text: string) => void;
   showUpdateResult: (message: string, success: boolean) => void;
   showStatusNotification: (message: string) => void;
-  showNotification: (noteId: number, label: string | number, errorSuffix?: string) => Promise<void>;
+  showNotification: ShowCardNotification;
   beginUpdateProgress: (initialMessage: string) => void;
   endUpdateProgress: () => void;
   withUpdateProgress: <T>(initialMessage: string, action: () => Promise<T>) => Promise<T>;
@@ -403,8 +408,7 @@ export class CardCreationService {
           await this.addConfiguredTagsToNote(noteId);
           const label = expressionText || noteId;
           log.info('Updated card from clipboard:', label);
-          const errorSuffix = errors.length > 0 ? `${errors.join(', ')} failed` : undefined;
-          await this.deps.showNotification(noteId, label, errorSuffix);
+          await this.deps.showNotification(noteId, label, partialUpdateNotice(errors));
         }
       } finally {
         this.deps.setUpdateInProgress(false);
@@ -574,8 +578,7 @@ export class CardCreationService {
         await this.addConfiguredTagsToNote(noteId);
         const label = expressionText || noteId;
         log.info('Marked card as audio card:', label);
-        const errorSuffix = errors.length > 0 ? `${errors.join(', ')} failed` : undefined;
-        await this.deps.showNotification(noteId, label, errorSuffix);
+        await this.deps.showNotification(noteId, label, partialUpdateNotice(errors));
       });
     } catch (error) {
       log.error('Error marking card as audio card:', (error as Error).message);
@@ -822,7 +825,7 @@ export class CardCreationService {
               ? { screenshotTime: timingDecision.screenshotTime }
               : {}),
           });
-          await this.deps.showNotification(noteId, label, 'media queued');
+          await this.deps.showNotification(noteId, label, { status: 'queued' });
           return true;
         }
 
@@ -896,8 +899,7 @@ export class CardCreationService {
           }
         }
 
-        const errorSuffix = errors.length > 0 ? `${errors.join(', ')} failed` : undefined;
-        await this.deps.showNotification(noteId, label, errorSuffix);
+        await this.deps.showNotification(noteId, label, partialUpdateNotice(errors));
         return true;
       });
     } catch (error) {
