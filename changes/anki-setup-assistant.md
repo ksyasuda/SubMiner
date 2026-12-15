@@ -1,4 +1,4 @@
 type: added
 area: mining
 
-- Added an Anki Setup Assistant under Settings → Mining & Anki. Choose a deck and note type, preview who fills each field, and test the connection before applying to SubMiner and bundled Yomitan or Hachidori.
+- Open Set up Anki from first-run setup or Settings → Mining & Anki. Choose a deck, use recommended Lapis mappings or Kiku duplicate grouping, and test before applying to SubMiner and bundled Yomitan or Hachidori. Switching note types takes effect without a restart.

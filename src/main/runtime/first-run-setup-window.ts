@@ -43,6 +43,7 @@ export type FirstRunSetupSubmission =
         | 'install-ffmpeg'
         | 'open-yomitan-settings'
         | 'open-config-settings'
+        | 'open-anki-setup'
         | 'refresh'
         | 'finish';
     };
@@ -619,10 +620,10 @@ export function buildFirstRunSetupHtml(model: FirstRunSetupHtmlModel): string {
     ${hostCard}
     <div class="section-head"><h2>Optional setup</h2></div>
     <div class="card">
-      <div><strong>Anki Setup Assistant</strong>
-        <div class="meta">Open SubMiner Settings, then choose Mining &amp; Anki to connect your deck and preview field mappings.</div>
+      <div><strong>Mine cards with Anki</strong>
+        <div class="meta">Connect your deck before finishing setup. Start with Lapis or choose Kiku for duplicate grouping.</div>
       </div>
-      <button onclick="window.location.href='subminer://first-run-setup?action=open-config-settings'">Open SubMiner Settings</button>
+      <button onclick="window.location.href='subminer://first-run-setup?action=open-anki-setup'">Set up Anki</button>
     </div>
     ${renderFfmpegCard(model.ffmpeg)}
     ${mpvExecutablePathCard}
@@ -650,6 +651,7 @@ export function parseFirstRunSetupSubmissionUrl(rawUrl: string): FirstRunSetupSu
     action !== 'install-ffmpeg' &&
     action !== 'open-yomitan-settings' &&
     action !== 'open-config-settings' &&
+    action !== 'open-anki-setup' &&
     action !== 'refresh' &&
     action !== 'finish'
   ) {

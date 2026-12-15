@@ -101,6 +101,7 @@ export interface ConfigSettingsAPI {
     draftUrl?: string,
   ): Promise<ConfigSettingsAnkiListResult>;
   getYomitanAnkiDeckName(): Promise<ConfigSettingsAnkiDeckResult>;
+  onOpenAnkiSetup(callback: () => void): void;
   ankiSetup(request: SetupRequest): Promise<SetupResult>;
 }
 

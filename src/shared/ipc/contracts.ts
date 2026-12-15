@@ -142,6 +142,7 @@ export const IPC_CHANNELS = {
     ankiSetup: 'config-settings:anki-setup',
   },
   event: {
+    openAnkiSetup: 'config-settings:open-anki-setup',
     subtitleSelectionOpen: 'subtitle-selection:opened',
     subtitleGenerationOpen: 'subtitle-generation:opened',
     subtitleGenerationProgress: 'subtitle-generation:progress',

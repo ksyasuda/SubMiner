@@ -254,43 +254,45 @@ function renderAnkiSetupEntry() {
   title.textContent = 'Anki Setup Assistant';
   const open = createElement('button', 'primary-button');
   open.textContent = 'Set up Anki';
-  open.onclick = () => {
-    if (!state.draft) return;
-    const pending = getDirtyOperations(state.draft);
-    if (
-      [...pending.map((op) => op.path), ...state.inputErrors.keys()].some((path) =>
-        /^(ankiConnect\.(enabled|deck|url|proxy|fields|isKiku|isLapis|isSenren|lapisKiku)|dictionaryBackend|yomitan\.externalProfilePath)(\.|$)/.test(
-          path,
-        ),
-      )
-    ) {
-      setStatus(
-        'Save or correct your pending Anki setup edits before opening the assistant.',
-        'error',
-      );
-      return;
-    }
-    openAnkiSetup((saved, choice) => {
-      if (!saved.snapshot || !state.draft) return;
-      state.snapshot = saved.snapshot;
-      const next = createSettingsDraft(saved.snapshot.values);
-      for (const op of pending) {
-        if (op.op === 'reset') resetDraftPath(next, op.path, state.draft.values[op.path]);
-        else setDraftValue(next, op.path, op.value);
-      }
-      state.draft = next;
-      selectSetupModel(choice.model, choice.fields);
-      render();
-      setStatus(
-        saved.restartRequiredFields.length
-          ? 'Anki setup saved. Restart SubMiner before mining to activate all changes.'
-          : 'Anki setup saved. No note was created.',
-        'success',
-      );
-    });
-  };
+  open.onclick = startAnkiSetup;
   entry.append(title, open);
   return entry;
+}
+
+function startAnkiSetup() {
+  if (!state.draft || document.querySelector('dialog.anki-setup[open]')) return;
+  const pending = getDirtyOperations(state.draft);
+  if (
+    [...pending.map((op) => op.path), ...state.inputErrors.keys()].some((path) =>
+      /^(ankiConnect\.(enabled|deck|url|proxy|fields|isKiku|isLapis|isSenren|lapisKiku)|dictionaryBackend|yomitan\.externalProfilePath)(\.|$)/.test(
+        path,
+      ),
+    )
+  ) {
+    setStatus(
+      'Save or correct your pending Anki setup edits before opening the assistant.',
+      'error',
+    );
+    return;
+  }
+  openAnkiSetup((saved, choice) => {
+    if (!saved.snapshot || !state.draft) return;
+    state.snapshot = saved.snapshot;
+    const next = createSettingsDraft(saved.snapshot.values);
+    for (const op of pending) {
+      if (op.op === 'reset') resetDraftPath(next, op.path, state.draft.values[op.path]);
+      else setDraftValue(next, op.path, op.value);
+    }
+    state.draft = next;
+    selectSetupModel(choice.model, choice.fields);
+    render();
+    setStatus(
+      saved.restartRequiredFields.length
+        ? 'Anki setup saved. Restart SubMiner before mining to activate all changes.'
+        : 'Anki setup saved. No note was created.',
+      'success',
+    );
+  });
 }
 
 function renderSettingsContent(snapshot: ConfigSettingsSnapshot): void {
@@ -434,6 +436,18 @@ dom.saveButton.addEventListener('click', () => {
   void save();
 });
 
-void loadSnapshot().catch((error) => {
+const ready = loadSnapshot().catch((error) => {
   setStatus(error instanceof Error ? error.message : 'Failed to load settings', 'error');
+});
+
+window.configSettingsAPI.onOpenAnkiSetup(() => {
+  void ready.then(() => {
+    if (!state.draft) return;
+    state.category = 'mining-anki';
+    dom.searchInput.value = '';
+    state.query = '';
+    render();
+    dom.settingsContent.scrollTop = 0;
+    startAnkiSetup();
+  });
 });

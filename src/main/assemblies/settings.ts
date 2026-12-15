@@ -146,25 +146,7 @@ export function createSettingsAssembly(deps: SettingsAssemblyDeps) {
       const file = configService.getConfigPath();
       return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
     },
-    savePatch: (patch) => {
-      const saved = configSettingsRuntime.savePatch(patch);
-      // Grouping changes live. Never leave a previous deletion policy active until restart.
-      if (saved.ok) {
-        for (const family of ['isKiku', 'isSenren'] as const) {
-          if (
-            patch.operations.some(
-              (op) => op.path === 'ankiConnect.' + family + '.deleteDuplicateInAuto',
-            )
-          ) {
-            const { deleteDuplicateInAuto } = configService.getConfig().ankiConnect[family];
-            appState.ankiIntegration?.applyRuntimeConfigPatch({
-              [family]: { deleteDuplicateInAuto },
-            });
-          }
-        }
-      }
-      return saved;
-    },
+    savePatch: configSettingsRuntime.savePatch,
     inspect: deps.inspectAnkiSetup,
     integrationRunning: () => Boolean(appState.ankiIntegration),
     openExternal: deps.openExternal,
@@ -183,7 +165,19 @@ export function createSettingsAssembly(deps: SettingsAssemblyDeps) {
     return setup(request as SetupRequest);
   });
 
+  function openAnkiSetup(): boolean {
+    if (!configSettingsRuntime.openWindow()) return false;
+    const window = appState.configSettingsWindow;
+    if (!window || window.isDestroyed()) return false;
+    const contents = window.webContents;
+    const open = () => contents.send(IPC_CHANNELS.event.openAnkiSetup);
+    if (!contents.getURL() || contents.isLoadingMainFrame()) contents.once('did-finish-load', open);
+    else open();
+    return true;
+  }
+
   return {
+    openAnkiSetup,
     hotReload: configHotReloadRuntime,
     window: configSettingsRuntime,
   };

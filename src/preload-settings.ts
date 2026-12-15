@@ -19,6 +19,7 @@ const SETTINGS_IPC_CHANNELS = {
   getAnkiModelNames: 'config-settings:anki-model-names',
   getAnkiModelFieldNames: 'config-settings:anki-model-field-names',
   getYomitanAnkiDeckName: 'config-settings:yomitan-anki-deck-name',
+  openAnkiSetup: 'config-settings:open-anki-setup',
   ankiSetup: 'config-settings:anki-setup',
 } as const;
 
@@ -50,6 +51,9 @@ const configSettingsAPI: ConfigSettingsAPI = {
     ipcRenderer.invoke(SETTINGS_IPC_CHANNELS.getAnkiModelFieldNames, modelName, draftUrl),
   getYomitanAnkiDeckName: (): Promise<ConfigSettingsAnkiDeckResult> =>
     ipcRenderer.invoke(SETTINGS_IPC_CHANNELS.getYomitanAnkiDeckName),
+  onOpenAnkiSetup: (callback) => {
+    ipcRenderer.on(SETTINGS_IPC_CHANNELS.openAnkiSetup, () => callback());
+  },
   ankiSetup: (request) => ipcRenderer.invoke(SETTINGS_IPC_CHANNELS.ankiSetup, request),
 };
 

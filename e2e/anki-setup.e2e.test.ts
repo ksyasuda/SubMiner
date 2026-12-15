@@ -30,10 +30,13 @@ test(
       await search('');
       const saveLabel = "document.getElementById('saveButton').textContent";
       assert.equal(await page.evaluate(saveLabel), 'Save 1');
-      await page.evaluate(
-        `[...document.querySelectorAll('.category-button')].find(b => b.textContent.startsWith('Mining & Anki')).click()`,
-      );
-      await click('.setup-entry button');
+      // The first-run shortcut must use the existing Settings draft, even from another category.
+      await session.runAppCommand('--setup');
+      const setup = await session.openPage('data:text/html');
+      await setup.evaluate("document.querySelector('[onclick*=open-anki-setup]').click()");
+      await page.waitFor("document.querySelector('dialog.anki-setup[open]') !== null", {
+        description: 'Set up Anki opens the assistant directly',
+      });
       const status = "document.querySelector('.anki-setup [role=status]')";
       async function waitForCheck() {
         await page.waitFor(
