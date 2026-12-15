@@ -10,6 +10,7 @@ const parser = require(path.join(root, 'dist/core/services/tokenizer/yomitan-par
 const { inspectAnkiBackend } = require(
   path.join(root, 'dist/core/services/tokenizer/anki-setup-backend.js'),
 );
+const { buildSetupPlan, suggestRoles } = require(path.join(root, 'dist/shared/anki-setup.js'));
 const { writeStoredZip } = require(path.join(root, 'dist/shared/stored-zip.js'));
 const { HACHIDORI_POPUP_OPEN_SELECTOR } = require(
   path.join(root, 'dist/renderer/yomitan-popup.js'),
@@ -212,13 +213,30 @@ app
       assert.equal(anki.fieldTemplates.Context.value, '{sentence}');
       assert.deepEqual(anki.templates[0].fieldTemplates, anki.fieldTemplates);
       const backend = await inspectAnkiBackend(parserWindow, false);
+      assert.equal(backend.target.preventsDuplicates, true);
+      const { target } = backend;
+      const mapping = suggestRoles(fields, anki.model, { target, values: {} });
+      const proposed = buildSetupPlan(
+        {
+          model: anki.model,
+          deck: anki.deck,
+          family: 'Custom',
+          kind: 'none',
+          grouping: 'disabled',
+          deleteDuplicate: false,
+          fields,
+          mapping,
+        },
+        target,
+      );
+      assert.equal(proposed.preserve, false);
       const plan = {
         deck: anki.deck,
         model: anki.model,
         server: url,
         proxy: true,
-        preserve: true,
-        templates: { ...anki.fieldTemplates, Image: { value: '', overwriteMode: 'coalesce' } },
+        preserve: proposed.preserve,
+        templates: proposed.templates,
       };
       await backend.test(plan, fields);
       const readAnki = () =>
@@ -228,10 +246,17 @@ app
       assert.deepEqual(await readAnki(), anki);
       const restore = await backend.apply(plan);
       const saved = await readAnki();
-      assert.deepEqual(saved.templates[1], anki.templates[0]);
+      assert.equal(saved.templates.length, anki.templates.length);
+      assert.equal(saved.templates[0].id, anki.templates[0].id);
+      assert.equal(saved.templates[0].fieldTemplates.Image.value, '');
       assert.deepEqual(saved.templates[0].fieldTemplates, plan.templates);
       assert.deepEqual(saved.fieldTemplates, plan.templates);
       await restore();
+      assert.deepEqual(await readAnki(), anki);
+      const custom = await inspectAnkiBackend(parserWindow, false);
+      const restoreCustom = await custom.apply({ ...plan, preserve: true });
+      assert.deepEqual((await readAnki()).templates[1], anki.templates[0]);
+      await restoreCustom();
       assert.deepEqual(await readAnki(), anki);
       console.log('Hachidori Anki auto-population, setup preview, apply and rollback passed');
     } finally {

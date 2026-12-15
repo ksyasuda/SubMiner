@@ -131,6 +131,50 @@ test('test is read only and apply assigns distinct audio fields and opts out of 
   assert.equal(ankiConnect.isSenren.enabled, false);
 });
 
+test('a configured sentence recording takes precedence over the generic Audio alias', async () => {
+  const { data } = await fixture();
+  data.values['ankiConnect.fields.audio'] = 'Audio';
+  assert.deepEqual(suggestRoles(['Front', 'Audio', 'Back'], 'Custom', data), [
+    'word',
+    'audio',
+    'glossary',
+  ]);
+});
+
+test('Senren maps its definition and glossary separately, including on a fresh template', async () => {
+  const { data } = await fixture();
+  assert.deepEqual(suggestRoles(['word', 'definition', 'glossary'], 'Senren 5.1.0', data), [
+    'word',
+    'mainDefinition',
+    'glossary',
+  ]);
+  assert.deepEqual(suggestRoles(['word', 'definition'], 'Custom', data), ['word', 'glossary']);
+});
+
+test('bundled presets update in place and clear stale readings without overwriting custom formats', async () => {
+  const { data, choice } = await fixture();
+  const fields = ['Expression', 'Picture', 'MiscInfo', 'Sentence', 'SentenceFurigana'];
+  const target = data.target;
+  target.fields = {
+    Expression: { value: '{expression}', overwriteMode: 'coalesce' },
+    Picture: { value: '{screenshot}', overwriteMode: 'coalesce' },
+    MiscInfo: { value: '{document-title}', overwriteMode: 'coalesce' },
+    Sentence: {
+      value: '{cloze-prefix}<b>{cloze-body}</b>{cloze-suffix}',
+      overwriteMode: 'coalesce',
+    },
+    SentenceFurigana: { value: '{sentence-furigana-plain}', overwriteMode: 'coalesce' },
+  };
+  const mapping = suggestRoles(fields, choice.model, data);
+  assert.deepEqual(mapping, ['word', 'image', 'miscInfo', 'sentence', 'blank']);
+  const plan = buildSetupPlan({ ...choice, fields, mapping, kind: 'none' }, target);
+  assert.equal(plan.preserve, false);
+  assert.equal(plan.templates.SentenceFurigana?.value, '');
+  target.fields.Picture = { value: '<section>{screenshot}</section>', overwriteMode: 'append' };
+  assert.equal(suggestRoles(fields, choice.model, data)[1], 'keep');
+  assert.equal(buildSetupPlan({ ...choice, fields, mapping, kind: 'none' }, target).preserve, true);
+});
+
 test('the word field can keep a custom expression template', async () => {
   const { choice, data } = await fixture();
   const custom = { value: '<b>{expression}</b>', overwriteMode: 'append' };
@@ -167,8 +211,10 @@ test('failed config save restores the dictionary and invalidates the preview', a
   const h = await fixture();
   h.failSave('before');
   const request = { action: 'apply', choice: h.choice } as const;
-  assert.equal((await h.setup(request)).ok, false);
-  assert.equal((await h.setup(request)).ok, false);
+  const failed = await h.setup(request);
+  assert.ok(!failed.ok && failed.refreshRequired);
+  const stale = await h.setup({ action: 'test', choice: h.choice });
+  assert.ok(!stale.ok && stale.refreshRequired);
   assert.deepEqual(h.writes, ['backend', 'config', 'restore']);
 });
 

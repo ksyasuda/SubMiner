@@ -101,7 +101,11 @@ export function createAnkiSetupHandler(deps: SetupDeps) {
       proxy !== session.data.proxy ||
       deferredProxy !== session.data.deferredProxy
     ) {
-      throw new Error('Settings changed. Refresh and review the mappings again.');
+      return {
+        ok: false,
+        refreshRequired: true,
+        error: 'Settings changed. Refresh and review the mappings again.',
+      };
     }
     const { backend, data } = session;
     if (!data.decks.includes(choice.deck) || !data.models.includes(choice.model)) {
@@ -118,15 +122,20 @@ export function createAnkiSetupHandler(deps: SetupDeps) {
       !fields.length ||
       !isDeepStrictEqual(fields, choice.fields)
     ) {
-      throw new Error('Anki decks, note types or fields changed. Refresh and review the mappings.');
+      return {
+        ok: false,
+        refreshRequired: true,
+        error: 'Anki decks, note types or fields changed. Refresh and review the mappings.',
+      };
     }
     const { patch, templates, preserve } = buildSetupPlan(choice, backend.target);
     const plan = { server, proxy, deck: choice.deck, model: choice.model, templates, preserve };
     try {
       await backend.test({ ...plan, server: checkUrl }, fields);
     } catch (error) {
+      session = undefined;
       throw new Error(
-        `${backend.target.backend} could not verify ${deferredProxy ? 'the proxy upstream' : proxy ? 'the proxy' : 'AnkiConnect'} at ${checkUrl}. ${message(error)} Check ${proxy ? 'the proxy port and upstream URL' : 'the AnkiConnect URL'}, then restart SubMiner if changed.`,
+        `${backend.target.backend} could not verify ${deferredProxy ? 'the proxy upstream' : proxy ? 'the proxy' : 'AnkiConnect'} at ${checkUrl}. ${message(error)} Check ${proxy ? 'the proxy port and upstream URL' : 'the AnkiConnect URL'}, then refresh. Restart SubMiner if you changed the connection.`,
       );
     }
     if (request.action === 'test') return { ok: true };
@@ -138,8 +147,8 @@ export function createAnkiSetupHandler(deps: SetupDeps) {
       if (deps.readConfigFile() !== file)
         throw new Error('Config changed. Refresh before applying.');
     };
-    ensureCurrent();
     session = undefined;
+    ensureCurrent();
     let restore;
     try {
       restore = await backend.apply(plan);
@@ -180,7 +189,8 @@ export function createAnkiSetupHandler(deps: SetupDeps) {
     try {
       return await run(request);
     } catch (error) {
-      return { ok: false, error: message(error) };
+      const refreshRequired = (request.action === 'apply' || request.action === 'test') && !session;
+      return { ok: false, error: message(error), refreshRequired };
     } finally {
       busy = false;
     }

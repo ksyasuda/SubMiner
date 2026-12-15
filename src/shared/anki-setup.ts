@@ -22,7 +22,7 @@ export const roles = {
   reading: ['Reading', '{reading}', 'ExpressionReading', 'Reading', 'Kana', 'WordReading'],
   furigana: ['Furigana', '{furigana-plain}', 'ExpressionFurigana', 'Furigana'],
   glossary: ['Definition', '{glossary}', 'Glossary', 'Definition', 'Meaning', 'Back'],
-  mainDefinition: ['First definition', '{glossary-first}', 'MainDefinition'],
+  mainDefinition: ['First definition', '{glossary-first}', 'MainDefinition', 'Definition'],
   selection: ['Selected text', '{popup-selection-text}', 'SelectionText'],
   wordAudio: ['Pronunciation', '{audio}', 'ExpressionAudio', 'WordAudio', 'Pronunciation', 'Audio'],
   sentence: ['Subtitle', '{sentence}', 'Sentence', 'Context', 'ExampleSentence'],
@@ -49,6 +49,7 @@ export interface SetupTarget {
   server: string;
   enabled: boolean;
   readOnly: boolean;
+  preventsDuplicates?: boolean;
 }
 
 export interface SetupDiscovery {
@@ -79,7 +80,7 @@ export type SetupRequest =
   | { action: 'discover' }
   | { action: 'test' | 'apply'; choice: SetupChoice };
 export type SetupResult =
-  | { ok: false; error: string }
+  | { ok: false; error: string; refreshRequired?: boolean }
   | { ok: true; discovery?: SetupDiscovery; saved?: ConfigSettingsSaveResult };
 
 export function familyFor(model: string): Family {
@@ -87,42 +88,66 @@ export function familyFor(model: string): Family {
   return families.find((f) => f.toLowerCase() === prefix?.toLowerCase()) ?? 'Custom';
 }
 
+// Replace the bundled dictionary defaults with the video frame, metadata and
+// current subtitle. Preserve any other template text written by the user.
+const dictionaryPresets = new Set([
+  '{screenshot}',
+  '{document-title}',
+  '{cloze-prefix}<b>{cloze-body}</b>{cloze-suffix}',
+  '<span class="group">{cloze-prefix}<span class="highlight">{cloze-body}</span>{cloze-suffix}</span>',
+]);
+
+function isSentenceReadingPreset(field: string, value: string) {
+  return (
+    field.toLowerCase() === 'sentencefurigana' &&
+    (value === '{sentence-furigana}' ||
+      value === '{sentence-furigana-plain}' ||
+      value === '<span class="group">{sentence-furigana}</span>')
+  );
+}
+
 export function suggestRoles(fields: string[], model: string, data: SetupDiscovery): Role[] {
   const { target, values } = data;
   const current = target.model === model ? target.fields : {};
-  // The dictionary's own presets can include a screenshot and page title.
-  // Prefer the actual video frame and media metadata on the new format.
-  const preset = new Set([
-    '{screenshot}',
-    '{document-title}',
-    '{cloze-prefix}<b>{cloze-body}</b>{cloze-suffix}',
-    '<span class="group">{cloze-prefix}<span class="highlight">{cloze-body}</span>{cloze-suffix}</span>',
-  ]);
   const mapping: Role[] = fields.map((name) => {
     const value = current[name]?.value;
-    return value && !preset.has(value) ? 'keep' : 'blank';
+    return value && !dictionaryPresets.has(value) ? 'keep' : 'blank';
   });
-  const normalized = fields.map((field) => field.toLowerCase().replace(/[ _-]/g, ''));
+
+  // Match existing markers and explicit destinations before an alias such as
+  // "Audio" can claim a field configured for another role.
   for (const role of roleNames) {
-    if (role === 'blank' || role === 'keep') continue;
-    const [, marker, ...aliases] = roles[role];
-    const configured = values['ankiConnect.fields.' + role];
-    const existing = marker ? fields.findIndex((name) => current[name]?.value === marker) : -1;
-    let index = existing;
-    if (index < 0 && typeof configured === 'string') {
-      index = fields.findIndex((field, i) => field === configured && mapping[i] === 'blank');
-    }
-    if (index < 0) {
-      for (const alias of aliases) {
-        index = normalized.findIndex(
-          (key, i) => key === alias.toLowerCase() && mapping[i] === 'blank',
-        );
-        if (index >= 0) break;
-      }
-    }
+    const marker = roles[role][1];
+    if (!marker) continue;
+    const index = fields.findIndex((name) => current[name]?.value === marker);
     if (index >= 0) mapping[index] = role;
   }
-  return mapping.map((role, i) => (role === 'blank' && current[fields[i]!]?.value ? 'keep' : role));
+  for (const role of configRoles) {
+    if (mapping.includes(role)) continue;
+    const configured = values['ankiConnect.fields.' + role];
+    const index = fields.findIndex((field, i) => field === configured && mapping[i] === 'blank');
+    if (index >= 0) mapping[index] = role;
+  }
+  const normalized = fields.map((field) => field.toLowerCase().replace(/[ _-]/g, ''));
+  for (const role of roleNames) {
+    if (mapping.includes(role)) continue;
+    const [, , ...aliases] = roles[role];
+    for (const alias of aliases) {
+      const index = normalized.findIndex(
+        (key, i) => key === alias.toLowerCase() && mapping[i] === 'blank',
+      );
+      if (index < 0) continue;
+      mapping[index] = role;
+      break;
+    }
+  }
+  const hasSubtitle = mapping.includes('sentence');
+  return mapping.map((role, i) => {
+    const name = fields[i]!;
+    const value = current[name]?.value;
+    if (value && hasSubtitle && isSentenceReadingPreset(name, value)) return 'blank';
+    return role === 'blank' && value ? 'keep' : role;
+  });
 }
 
 export function buildSetupPlan(choice: SetupChoice, target: SetupTarget) {
@@ -197,7 +222,11 @@ export function buildSetupPlan(choice: SetupChoice, target: SetupTarget) {
   const preserve =
     Boolean(target.model && target.model !== model) ||
     Object.entries(target.fields).some(
-      ([name, row]) => row.value && row.value !== templates[name]?.value,
+      ([name, row]) =>
+        row.value &&
+        row.value !== templates[name]?.value &&
+        !dictionaryPresets.has(row.value) &&
+        !isSentenceReadingPreset(name, row.value),
     );
   return { templates, patch, preserve };
 }

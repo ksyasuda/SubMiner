@@ -13,7 +13,7 @@ const plan: SetupWrite = {
   templates: { Expression: { value: '{expression}', overwriteMode: 'coalesce' } },
 };
 
-async function harness() {
+async function harness(response?: Response) {
   const options = {
     profileCurrent: 1,
     profiles: [
@@ -37,6 +37,8 @@ async function harness() {
   let rejectEnable = false;
   type Target = { path: string; value: unknown; optionsContext: { index: number } };
   const context = vm.createContext({
+    AbortSignal,
+    fetch: async () => response?.clone(),
     chrome: {
       storage: { local: { get: async () => ({}), set: async () => {} } },
       runtime: {
@@ -88,6 +90,13 @@ test('Yomitan applies to the first active term format only and rejects a stale p
   options.profileCurrent = 0;
   await assert.rejects(backend.apply(plan), /changed/);
   assert.deepEqual(options.profiles, before.profiles);
+});
+
+test('Yomitan reports the HTTP status before parsing a non-JSON error page', async () => {
+  const gateway = await harness(new Response('Bad Gateway', { status: 502 }));
+  await assert.rejects(gateway.backend.test(plan, ['Expression']), /HTTP 502/);
+  const invalid = await harness(new Response('<html>Wrong service</html>'));
+  await assert.rejects(invalid.backend.test(plan, ['Expression']), /Check the server URL and port/);
 });
 
 test('a per-target Yomitan error rolls back the successful targets', async () => {

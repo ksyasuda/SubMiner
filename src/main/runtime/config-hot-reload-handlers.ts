@@ -136,15 +136,12 @@ function buildAnkiRuntimeConfigPatch(
   if (Object.keys(fieldPatch).length > 0) {
     patch.fields = fieldPatch;
   }
-  if (diff.hotReloadFields.includes('ankiConnect.isLapis.sentenceCardModel')) {
-    patch.isLapis = { sentenceCardModel: config.ankiConnect.isLapis.sentenceCardModel };
-  }
-  if (diff.hotReloadFields.includes('ankiConnect.isKiku.fieldGrouping')) {
-    patch.isKiku = { fieldGrouping: config.ankiConnect.isKiku.fieldGrouping };
-  }
-  if (diff.hotReloadFields.includes('ankiConnect.isSenren.fieldGrouping')) {
-    patch.isSenren = { fieldGrouping: config.ankiConnect.isSenren.fieldGrouping };
-  }
+  // Apply grouping and its deletion policy together when switching note types.
+  if (hasAnyHotReloadField(diff, ['ankiConnect.isLapis']))
+    patch.isLapis = config.ankiConnect.isLapis;
+  if (hasAnyHotReloadField(diff, ['ankiConnect.isKiku'])) patch.isKiku = config.ankiConnect.isKiku;
+  if (hasAnyHotReloadField(diff, ['ankiConnect.isSenren']))
+    patch.isSenren = config.ankiConnect.isSenren;
   if (diff.hotReloadFields.includes('ankiConnect.lapisKiku.wordCardKind')) {
     patch.lapisKiku = { wordCardKind: config.ankiConnect.lapisKiku.wordCardKind };
   }

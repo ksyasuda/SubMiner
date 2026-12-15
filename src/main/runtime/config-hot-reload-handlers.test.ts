@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_CONFIG, deepCloneConfig } from '../../config';
+import { classifyConfigHotReloadDiff } from '../../core/services/config-hot-reload';
 import {
   buildConfigHotReloadPayload,
   createConfigHotReloadAppliedHandler,
@@ -141,8 +142,8 @@ test('createConfigHotReloadAppliedHandler applies safe Anki, annotation, and log
         sentence: 'SentenceCustom',
         miscInfo: 'MiscInfoCustom',
       },
-      isLapis: { sentenceCardModel: 'Sentence Card Custom' },
-      isKiku: { fieldGrouping: 'manual' },
+      isLapis: config.ankiConnect.isLapis,
+      isKiku: config.ankiConnect.isKiku,
       lapisKiku: { wordCardKind: 'click' },
     },
   ]);
@@ -153,6 +154,43 @@ test('createConfigHotReloadAppliedHandler applies safe Anki, annotation, and log
   assert.ok(calls.includes('rotation:14'));
   assert.ok(calls.includes('files:true'));
   assert.ok(calls.includes('broadcast:config:hot-reload'));
+});
+
+test('switching note types updates grouping and deletion policy together without a restart', () => {
+  const patches: unknown[] = [];
+  const apply = createConfigHotReloadAppliedHandler({
+    setKeybindings: () => undefined,
+    setSessionBindings: () => undefined,
+    refreshGlobalAndOverlayShortcuts: () => undefined,
+    setSecondarySubMode: () => undefined,
+    broadcastToOverlayWindows: () => undefined,
+    applyAnkiRuntimeConfigPatch: (patch) => patches.push(patch),
+  });
+  const lapis = deepCloneConfig(DEFAULT_CONFIG);
+  lapis.ankiConnect.isLapis.enabled = true;
+  const kiku = deepCloneConfig(DEFAULT_CONFIG);
+  kiku.ankiConnect.isKiku = { enabled: true, fieldGrouping: 'auto', deleteDuplicateInAuto: false };
+  const senren = deepCloneConfig(DEFAULT_CONFIG);
+  senren.ankiConnect.isSenren = {
+    enabled: true,
+    fieldGrouping: 'manual',
+    deleteDuplicateInAuto: false,
+  };
+
+  for (const [before, after] of [
+    [DEFAULT_CONFIG, lapis],
+    [lapis, kiku],
+    [kiku, senren],
+  ] as const) {
+    const diff = classifyConfigHotReloadDiff(before, after);
+    assert.deepEqual(diff.restartRequiredFields, []);
+    apply(diff, after);
+  }
+  assert.deepEqual(patches, [
+    { isLapis: lapis.ankiConnect.isLapis },
+    { isLapis: kiku.ankiConnect.isLapis, isKiku: kiku.ankiConnect.isKiku },
+    { isKiku: senren.ankiConnect.isKiku, isSenren: senren.ankiConnect.isSenren },
+  ]);
 });
 
 test('createConfigHotReloadAppliedHandler applies only changed Anki media options', () => {

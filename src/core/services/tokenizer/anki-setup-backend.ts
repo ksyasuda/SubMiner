@@ -89,8 +89,11 @@ const INSTALL = String.raw`
           headers: {'Content-Type':'application/json'},
           body: JSON.stringify({action, version: 2, params, ...(anki.apiKey ? {key: anki.apiKey} : {})}),
         });
-        const result = await response.json();
-        if (!response.ok || !Array.isArray(result)) throw new Error(result?.error || 'Expected an AnkiConnect v2 list for ' + action);
+        if (!response.ok) throw new Error('AnkiConnect returned HTTP ' + response.status + ' for ' + action + '.');
+        const result = await response.json().catch(() => {
+          throw new Error('Expected JSON from AnkiConnect. Check the server URL and port.');
+        });
+        if (!Array.isArray(result)) throw new Error(result?.error || 'Expected an AnkiConnect v2 list for ' + action);
         return result;
       };
       const [decks, models, names] = await Promise.all([call('deckNames'), call('modelNames'),
@@ -158,6 +161,7 @@ const INSTALL = String.raw`
   }
   return { backend: hd ? 'Hachidori' : 'Yomitan', readOnly, fields,
     enabled: Boolean(hd) || anki.enable, server: hd ? anki.url : anki.server,
+    preventsDuplicates: Boolean(hd) && first.duplicateBehavior === 'prevent',
     name: (hd ? '' : before.name + ' / ') + first.name, deck: first.deck, model: first.model };
 })`;
 
