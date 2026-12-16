@@ -3,7 +3,7 @@
 # Verification
 
 Status: active  
-Last verified: 2026-12-12
+Last verified: 2026-12-15
 Owner: Kyle Yasuda  
 Read when: selecting the right verification lane for a change
 
@@ -37,7 +37,16 @@ Read when: selecting the right verification lane for a change
 - On failure the reusable gate uploads available launcher smoke artifacts from
   `.tmp/launcher-smoke/` without running launcher smoke again.
 
+Compared with the local gate, [CI](../../.github/workflows/quality-gate.yml)
+also checks native launcher behavior on Windows and macOS, fragments, stats formatting
+and tests, generated config, compiled SQLite, dependency audit and launcher artifacts.
+The separate [E2E job](../../.github/workflows/ci.yml) runs on main and pull requests.
+Public site checks run in [Docs Pages](./documentation.md#publishing-between-releases).
+
 ## Default Handoff Gate
+
+Run from the repo root after `make deps`. The environment suite needs Lua on PATH.
+For substantial changes, run the relevant focused checks below plus this sequence.
 
 ```bash
 bun run typecheck
@@ -47,7 +56,7 @@ bun run build
 bun run test:smoke:dist
 ```
 
-If `docs-site/` changed, also run:
+For `docs-site/` changes, install its separate dependencies with `(cd docs-site && bun install --frozen-lockfile)`, then run these checks.
 
 ```bash
 bun run docs:test
@@ -58,17 +67,19 @@ bun run docs:build
 
 - User-facing `docs-site/` changes: `bun run docs:test`, `bun run docs:build`
 - Internal KB, `AGENTS.md`, or `.agents/skills/**` changes: `bun run test:docs:kb`
-- Config/schema/defaults: `bun run test:config`, then `bun run generate:config-example` if template/defaults changed
-- Launcher/plugin: `bun run test:launcher` or `bun run test:env`
+- Config/schema/defaults: `bun run test:config`, then `bun run generate:config-example` and `bun run verify:config-example` for changes to definitions, defaults or templates
+- Launcher logic or mpv plugin: `bun run test:launcher` covers launcher unit and smoke tests plus Lua tests. Use `bun run test:env` for launcher smoke, Lua and source SQLite together. It omits launcher unit tests.
+- Subtitle synchronization: `bun run test:subtitle` covers `src/subsync/` and selected service and modal tests. Use `bun run test:coverage:subtitle:src` for focused coverage. Other subtitle processing belongs to `bun run test:src`.
+- macOS window and controller helpers: compile the Swift sources on macOS with `bun run build`.
 - Runtime-compat / compiled behavior after `bun run build`: `bun run test:runtime:compat`
-- Stats dashboard UI: `bun run test:stats`
+- Stats dashboard UI: `bun run typecheck:stats` and `bun run test:stats`. The root typecheck excludes `stats/`.
 - Overlay, renderer, mpv, or mining behavior that unit tests cannot show: `bun run build`,
   then `bun run test:e2e` (see [Headless End-to-End Harness](#headless-end-to-end-harness))
 - Build/release scripts (`scripts/**`): `bun run test:scripts`
 - Packaging: build the platform package, then run `bun run test:package <resources-directory>`.
   On headless Linux: `xvfb-run -a bun run test:package dist/release/linux-unpacked/resources`.
   Content checks run inside the electron-builder afterPack hook. See the
-  [release guide](../RELEASING.md#package-contents-checks) for the
+  [packaging guide](./packaging.md#package-contents-checks) for the
   installed-app verification checklist.
 - Dictionary backend windows: after a full build, run `xvfb-run -a bun run test:dictionary:electron` on headless Linux (CI runs it in the Linux E2E job). It uses temporary profiles to check both named settings commands, backend session isolation, the overlay's external-link bridge, and Hachidori's native dictionary parser.
 - Coverage for the maintained source lane: `bun run test:coverage:src`

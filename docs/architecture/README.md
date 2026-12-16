@@ -1,66 +1,57 @@
-<!-- read_when: changing runtime wiring, moving code across layers, or trying to find ownership -->
+<!-- read_when: locating a runtime or deciding which boundary a change crosses -->
 
-# Architecture Map
+# Architecture map
 
 Status: active
-Last verified: 2026-12-12
+Last verified: 2026-12-15
 Owner: Kyle Yasuda
-Read when: runtime ownership, composition boundaries, or layering questions
+Read when: locating a runtime or deciding which boundary a change crosses
 
-SubMiner runs as three cooperating runtimes:
+## Runtime boundaries
 
-- Electron desktop app in `src/`
-- Launcher CLI in `launcher/`, with managed app-installed wrappers in `src/main/runtime/managed-launcher.ts`
-- mpv Lua plugin in `plugin/subminer/`
+The [launcher](../../launcher/main.ts) reads configuration and starts or attaches
+to playback. The [mpv plugin](../../plugin/subminer/main.lua) runs inside the player.
+Electron controls playback over mpv JSON IPC. A separate app control socket routes
+commands to a running instance. See [playback lifecycle](./playback-lifecycle.md).
 
-The desktop app keeps `src/main.ts` as composition root and pushes behavior into small runtime/domain modules.
+The [entry process](../../src/main-entry.ts) establishes the profile before taking
+the single-instance lock. Config bootstrap creates defaults only for a missing file.
+[Main](../../src/main.ts) coordinates boot and builds the [domain assemblies](../../src/main/assemblies/).
+Assemblies own state and supply typed handlers. Services in `src/core/services/`
+implement behavior. Keep call sites direct and follow the [layering rules](./layering.md).
 
-Packaged apps include a private Bun runtime. Setup and release assets provide bootstrap wrappers generated from `src/main/runtime/*-launcher-bootstrap.ts`. macOS runs Bun and the CLI from app resources. Windows stages a versioned private Bun copy under `%LOCALAPPDATA%\SubMiner\launcher-runtime/<version>` so a running launcher does not lock the updater-owned app executable. Linux stages Bun, the matching CLI, and licenses under `${XDG_DATA_HOME:-~/.local/share}/SubMiner/launcher`. Its steady-state path performs one app `stat` and starts the cache without Electron. A missing cache or changed app fingerprint runs `launcher/prepare.cjs` through Electron's Node mode to refresh it. Desktop startup migrates recognized writable legacy JavaScript launchers and refreshes managed payloads after app changes. Development commands still use system Bun.
+Renderer windows use [preload and IPC](./ipc-contracts.md). The stats dashboard
+instead gets data over HTTP from the app or a detached daemon. User plugins run
+in the main process and have a different trust boundary from the mpv Lua plugin.
 
-Update checks and startup launcher migration share a serialized update-state store. Deferred launcher paths are acknowledged only after migration succeeds or the candidate is no longer eligible. Running Windows launchers and unreadable or unwritable candidates remain pending for a later startup.
+## Find a subsystem
 
-## Read Next
+| Question | Guide |
+| --- | --- |
+| Which assembly, service or type owns a change? | [Domain ownership](./domains.md) |
+| How does a cue reach the overlay and mining? | [Subtitle pipeline](./subtitle-pipeline.md) |
+| Why is the first line late or clipped? | [Overlay priming](./subtitle-overlay-priming.md) |
+| Which dictionary session and parser are active? | [Dictionary backends](./dictionary-backends.md) |
+| When is a note ready for consumers? | [Mining lifecycle](./mining-lifecycle.md) |
+| How do extensions load and unload? | [User plugins](./plugins.md) |
+| Which process owns stats and how do records merge? | [Storage and sync](./stats-storage-and-sync.md) |
+| How are chart series and rates computed? | [Trends data flow](./stats-trends-data-flow.md) |
 
-- [Domains](./domains.md) - who owns what
-- [Layering](./layering.md) - how modules should depend on each other
-- [Playback lifecycle](./playback-lifecycle.md) - launcher handoff, startup, and subtitle prefetch
-- [Subtitle Overlay Priming](./subtitle-overlay-priming.md) - visible-overlay subtitle startup flow
-- Public contributor summary: [`docs-site/architecture.md`](../../docs-site/architecture.md)
+## Installed launchers
 
-## Current Shape
+[Managed launchers](../../src/main/runtime/managed-launcher.ts) and the platform
+bootstrap generators use a private Bun runtime. Development uses system Bun.
+The [build script](../../scripts/build-launcher.ts) produces `dist/launcher/`.
 
-- `src/main/` owns composition, runtime setup, IPC wiring, and app lifecycle adapters.
-- `src/main/boot/` owns boot-phase assembly seams so `src/main.ts` can stay focused on lifecycle coordination and startup-path selection.
-- `src/main/runtime/linux-overlay-mode-runtime.ts` owns Linux fullscreen mode state and window replacement. App cleanup cancels pending replacements; the overlay assembly supplies window creation and subtitle refresh hooks.
-- `src/core/services/` owns focused runtime services plus pure or side-effect-bounded logic.
-- `src/core/services/subtitle-generation*.ts` shares local whisper.cpp transcription, safe model downloads, and progress between the launcher and Electron. Optional dialogue mode retains both Silero-detected speech and other audible sections, omits confidently silent gaps, decodes passages independently, and restores original media timing. `src/main/runtime/subtitle-generation-runtime.ts` owns the overlay job lifecycle and only loads completed subtitles into the same media. For Jellyfin playback it reads the item's original-file stream (`toJellyfinOriginalStreamUrl`) into one reused output folder, where each run best-effort deletes earlier files and writes a uniquely named SRT; transcoded playback uses Jellyfin's audio index and only external references, since mpv's track indexes describe the transcode. Subprocess errors redact URL tokens; `src/shared/subtitle-generation*.ts` owns configuration, the multilingual model catalog, and IPC contracts. The overlay runtime retains a session model selection, validates picker requests through IPC, and keeps external model paths authoritative.
-- Subtitle model recommendations use bounded `nvidia-smi` and Whisper CUDA discovery probes in `subtitle-generation-acceleration.ts`. The overlay runtime caches results by executable path for 30 seconds and exposes acceleration status through the existing status IPC. Recommendations do not alter model selection or transcription arguments.
-- `subtitle-generation-reference.ts` ranks mpv's loaded text subtitle tracks, excludes signs/songs and forced references, and extracts timing hints with FFmpeg. The overlay and launcher snapshot references only for matching media, including active subtitle delays. Hints guide long-passage cuts with or without VAD; they never limit audio coverage or replace Whisper timestamps.
-- `src/subsync/` and `src/core/services/subsync*.ts` own built-in subtitle synchronization: format-preserving SRT/VTT/ASS parsing and sign/song/karaoke stripping (`subtitle-lines.ts`), pure-TypeScript alass-based single-shift, framerate-ratio, Viterbi piecewise, and broadcast multi-piece alignment with statistical standing/start-agreement scoring (`alass-align.ts`), cached local audio speech detection preferring Silero VAD when available with a built-in ffmpeg voice-band PCM VAD fallback, single-pass multi-track `ffmpeg` demuxing for embedded tracks, and fast parallel seeked-window audio verification for external-only references (`audio-speech.ts`), plus sidecar/track candidate discovery and audio-alignment verification (`reference-discovery.ts`). Triggering subsync in default `auto` mode evaluates all available tracks and sidecars (skipping signs/songs-tagged embedded tracks), verifies references against audio on local media so misaligned secondary tracks are skipped in favor of better-aligned tracks or audio speech, applies confident syncs automatically, and opens the guided modal (supporting built-in, external `alass`/`ffsubsync`, file browse, sign/split toggles, and manual offset) whenever automatic sync cannot finish cleanly. The service is split into `subsync.ts` (entry points) over `subsync-context`, `subsync-files`, `subsync-candidates`, `subsync-manual`, `subsync-auto`, and `subsync-shared`. Alignment and candidate scoring run in a reusable worker thread (`src/subsync/align-worker.ts`, falling back to the main thread if the worker cannot start), so long movies do not stall mpv IPC or the overlay. Every run goes through `runWithMediaChangeAbort`: when mpv's `path` changes it aborts the run's signal, which kills spawned ffmpeg/VAD/alass/ffsubsync (process tree on Windows) and terminates the align worker, so the global subsync lock is released immediately. In-place rewrites keep a one-time `<file>.orig` backup. A retimed embedded or remote track lives in a `subminer-subsync-*` temp dir that is kept while mpv lists the file, pruned at the start of the next run once it does not, and removed on exit; dirs older than a day from crashed sessions are swept once per process.
-- `src/main/runtime/subtitle-selection.ts` reads and validates mpv subtitle tracks and applies primary/secondary selections. Its opt-in session shortcut opens the shared overlay modal window, with renderer focus and subtitle suppression handled by the modal registry.
-- `src/shared/session-key-sequences.ts` rejects sequence prefixes reserved by single-key actions. The session-binding compiler reserves configured and built-in overlay keys; `src/main/runtime/session-bindings-runtime.ts` adds active mpv bindings and publishes the effective list to both the plugin artifact and the renderer through `session-bindings:changed`. mpv no-op `ignore` bindings do not reserve prefixes.
-- `src/core/services/plugins/` owns user plugins: discovery from `<config dir>/plugins/<id>/plugin.json` for ids enabled in `plugins`, the per-plugin `ctx`, guarded callbacks, and `exec` (no shell, AppImage `LD_LIBRARY_PATH` dropped). `src/main/assemblies/plugins.ts` builds the host. The playback assembly attaches each new mpv client so plugin listeners survive client replacement, the startup assembly starts plugins from the app-ready path after logging is configured, and the `will-quit` cleanup unloads them first, before any teardown. Plugins run in the main process with no sandbox. `src/plugin-api.ts` is the standalone public v1 type contract; internal mpv event and session-action types derive from it. Manifests may declare `apiVersion`, which is checked before loading code. Async activation is bounded and actions wait only for their own plugin. The host owns cached media snapshots and playback ids, including repeated loads of the same path. `ctx.signal` aborts as unloading starts; `ctx.onDispose` manages outside resources and late registrations are disposed immediately. Awaitable `ctx.mpv.request` uses the existing request/response transport. Plugin actions are the `runPluginAction` session action (keybinding command `__plugin-action:<id>/<name>`, CLI `--plugin-action <id>/<name>`); `runAction` waits for an in-progress load so a cold-start CLI action is not dropped. Each plugin gets `<config dir>/plugin-data/<id>/` as `ctx.dataDir`. `ctx.anki` carries the `card-mined` event with unique kept `noteIds` and per-original-note records. Sentence-card creation snapshots media and subtitle context before asynchronous work; the proxy snapshots before forwarding an upstream request. `AnkiIntegration` keeps provenance under original ids through merges and queued YouTube jobs; polling uses null provenance. The event is fed by `AnkiIntegration.setCardsReadyCallback`: polling, the AnkiConnect proxy, and sentence-card creation report a note once its enrichment finishes (or when they see it, if auto-update is off); `AnkiIntegration` holds a sentence card's report until field grouping finishes, and the pending YouTube media queue reports notes whose media it is still waiting on (directly or through the note field grouping merged them into), which is later than `recordCardsMined` (stats counts at add time). Stats-dashboard mining does not emit it. `ctx.anki.invoke` sends one action to the effective `ankiConnect.url` with no retries. `src/main/runtime/plugin-window-runtime.ts` owns plugin windows (`ctx.ui.openWindow`): one window per plugin + HTML path, raised above the overlay like the settings windows, destroyed on unload. `src/main/runtime/plugin-panel-runtime.ts` owns the single `plugin-panel` modal: a new panel aborts the previous handle's signal, updates broadcast to both overlay windows keyed by `panelId`, and the latest content is re-sent once the renderer acknowledges the open.
-- `src/renderer/` owns overlay rendering and input behavior.
-- `src/config/` owns config definitions, defaults, loading, and resolution.
-- `src/types/` owns shared cross-runtime contracts via domain entrypoints; `src/types.ts` stays a compatibility barrel.
-- `src/main/runtime/composers/` owns larger domain compositions.
-- `src/main/assemblies/` owns per-domain assemblies that `src/main.ts` builds once (see [Layering](./layering.md)).
-- `src/main.ts` call sites invoke configured runtime handlers and runtime-object methods directly;
-  do not add local pass-through wrappers around them.
+- macOS runs Bun and the CLI from app resources. Windows stages Bun in
+  `%LOCALAPPDATA%\SubMiner\launcher-runtime/<version>` to avoid locking the updater's copy.
+- Linux caches Bun, the matching CLI and licenses under
+  `${XDG_DATA_HOME:-~/.local/share}/SubMiner/launcher`. A matching app fingerprint
+  takes one stat and skips Electron. A missing or changed cache runs the packaged
+  `launcher/prepare.cjs` through Electron's Node mode.
+- Startup migrates recognized writable legacy launchers and refreshes managed
+  payloads after app changes. A serialized update-state store tracks deferred paths.
+  Acknowledge only successful or ineligible candidates. Busy Windows launchers and
+  inaccessible paths remain pending for retry.
 
-## Architecture Intent
-
-The dictionary backend is selected once at startup by `dictionaryBackend`. Yomitan keeps its existing session and external-profile policy. Hachidori uses `persist:hachidori`; overlay windows select that session before extension loading, including deferred startup. Named settings flags can open either backend without injecting a second reader into the active overlay. The detached stats word helper reads the same config key so dashboard mining uses the active backend.
-
-`setup-state.json` records one backend's status at a time plus `completedDictionaryBackends`, the backends that finished setup before. The app projects the file onto its active backend on startup and stamps that backend into the file. The launcher gates playback on the stamped backend when an app is already running, since a config edit takes effect only after restart.
-
-`vendor/hachidori/` is a submodule of `ksyasuda/hachidori`, tracking the `subminer` branch and pinned to a tested commit. Its nested HoshiDicts submodule and WASM binaries remain upstream versions. Initialize sources with `git submodule update --init --recursive`; merge upstream updates in the fork, test them, then update SubMiner's submodule commit. `SOURCE.json` records the upstream base and artifact checksums; the submodule commit identifies the integrated version. `build:hachidori` verifies recorded artifact checksums and stages the extension for development and packaging. It enables overlay mode, disables custom JavaScript, keeps the lookup highlight on in the overlay first-install options (SubMiner captures media from mpv, not the overlay viewport), removes the unsupported `userScripts` permission, and sets a fixed manifest `key` so the extension ID (and the storage origin holding its dictionaries and settings) does not depend on the userData path, only in that staged copy; the fork keeps upstream browser defaults. Before loading the extension, its session clears service worker registrations so Electron uses the current bundled code; dictionary databases and settings remain intact. First-run setup uses Hachidori sharing messages to link or unlink external dictionary hosts and checks their live inventory. Dictionary imports go through Hachidori's chunked upload requests (`hachidori-linked-import`): an unlinked install imports the ZIP itself and a linked one forwards it to its host. Linked hosts that do not advertise `linked-import-v1` (Hachidori before 0.2.3) cannot receive uploads, and the import reports where to import the ZIP by hand. Linked dictionaries and dictionary edits use the host, while Anki configuration, pronunciation sources, custom buttons, and mining stay local to SubMiner. The parser bridge adapts its runtime messages to the existing subtitle scanner and dictionary automation. Scanning retains term-entry frequencies, and only tokens without ranks need further frequency lookups through the existing term-entry API. This requires a matching definition entry and does not preserve the frequency source's reading provenance. SubMiner consumes native `hachidori-popup-shown` and `hachidori-popup-hidden` attention events for mouse handling, keyboard focus, and the subtitle sidebar. Attention also covers a left press anywhere on the overlay that may start a selection, and the host element only exists after the first lookup, so once a Hachidori event has been seen, popup auto-pause, popup key routing, controller lookup state, and the gate on imported mpv keys and mouse buttons require an unhidden popup pane in the host's shadow root. Auto-pause rechecks after each successful lookup. Hachidori's popup lives in the overlay document rather than an iframe, so wheel events over its host scroll the popup instead of forwarding to mpv. The fork retains host attributes, hover and successful-lookup notifications, and commands that need private reader state. The Anki proxy strips local duplicate/overwrite metadata before forwarding requests and enriches only confirmed writes.
-
-- Small units, explicit boundaries
-- Composition over monoliths
-- Pure helpers where possible
-- Stable user behavior while internals evolve
-
-Startup resolves and creates the user-data directory in `src/main-entry-runtime.ts`
-before the entry process requests Electron's single-instance lock. Main-process
-config bootstrap then writes the default config only when no config file exists.
+See [packaging](../workflow/packaging.md) for artifact checks.

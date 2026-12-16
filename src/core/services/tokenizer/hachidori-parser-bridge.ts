@@ -58,6 +58,10 @@ export const HACHIDORI_PARSER_BRIDGE_SCRIPT = String.raw`
       await chrome.storage.local.set({ subminerAnkiProxyUrl: url });
       return typeof previous === 'string' ? previous : null;
     };
+    globalThis.__subminerAnkiOptions = {
+      read: readOptions,
+      write: (baseRevision, anki) => send('hd_options_write', { baseRevision, options: { anki } }, 'hoshidicts-worker'),
+    };
     ${HACHIDORI_ANKI_SETTINGS_SCRIPT}
     const api = createApiHost({
       engine: fields => engine(fields.type, fields),

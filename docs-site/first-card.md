@@ -22,6 +22,10 @@ Turn one Japanese subtitle into an Anki card with a definition, sentence, audio 
 
 ## 3. Connect Yomitan to your deck
 
+Check the [Anki setup options for your version](/anki-integration#prerequisites). If you already connected your deck and mapped the Lapis fields, [add a word](#_4-add-a-word). Otherwise, follow the manual steps below.
+
+### Manual Yomitan setup
+
 Open SubMiner's dictionary settings with `Alt+Shift+Y`. Under **Anki**, turn on **Enable Anki integration**. SubMiner sets the server address for you.
 
 Open **Configure Anki flashcards…**. On the **Expression** tab, select your **Deck** and set **Model** to **Lapis**. The screenshot shows the initial field values for a test deck named E2E. Choose your own deck, then adjust the fields as described below.
@@ -32,7 +36,7 @@ Open **Configure Anki flashcards…**. On the **Expression** tab, select your **
 | -------------------------------- | -------------------------------------------------- |
 | Expression                       | `{expression}`                                     |
 | ExpressionReading                | `{reading}`                                        |
-| ExpressionFurigana               | `{furigana}`                                       |
+| ExpressionFurigana               | `{furigana-plain}`                                 |
 | Glossary                         | `{glossary}`                                       |
 | ExpressionAudio                  | `{audio}` for dictionary pronunciation             |
 | Sentence                         | `{sentence}`. SubMiner fills in the subtitle line. |

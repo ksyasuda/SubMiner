@@ -1,33 +1,22 @@
-<!-- read_when: starting substantial work in this repo or looking for the internal source of truth -->
+<!-- read_when: finding runtime owners, contributor workflows or release instructions -->
 
-# SubMiner Internal Docs
+# SubMiner internal docs
 
-Status: active  
-Last verified: 2026-05-23  
-Owner: Kyle Yasuda  
-Read when: you need internal architecture, workflow, verification, or release guidance
+Status: active
+Last verified: 2026-12-15
+Owner: Kyle Yasuda
+Read when: finding runtime owners, contributor workflows or release instructions
 
-`docs/` is the internal system of record for agent and contributor knowledge. Start here, then drill into the smallest doc that fits the task.
+Start with the smallest guide that answers the question. `docs/` owns internal
+process and architecture. The public product guides live in `docs-site/`.
 
-## Start Here
-
-- [Architecture](./architecture/README.md) - runtime map, domains, layering rules
-- [Workflow](./workflow/README.md) - planning, execution, verification expectations
-- [Knowledge Base](./knowledge-base/README.md) - how docs are structured, maintained, and audited
-- [Release Guide](./RELEASING.md) - tagged release checklist
-
-## Fast Paths
-
-- New feature or refactor: [Workflow](./workflow/README.md), then [Architecture](./architecture/README.md)
-- Test/build/release work: [Verification](./workflow/verification.md), then [Release Guide](./RELEASING.md)
-- Coverage lane selection or LCOV artifact path: [Verification](./workflow/verification.md)
-- “What owns this behavior?”: [Domains](./architecture/domains.md)
-- “Can these modules depend on each other?”: [Layering](./architecture/layering.md)
-- “What doc should exist for this?”: [Catalog](./knowledge-base/catalog.md)
-
-## Rules
-
-- Treat `docs/` as canonical for internal guidance.
-- Treat `docs-site/` as user-facing/public docs.
-- Keep `AGENTS.md` short; deep detail belongs here.
-- Update docs when behavior, architecture, or workflow meaningfully changes.
+| Task | Start here |
+| --- | --- |
+| Find the owner of a behavior | [Architecture](./architecture/README.md) and [domain map](./architecture/domains.md) |
+| Trace activation and teardown | [Playback lifecycle](./architecture/playback-lifecycle.md) |
+| Change a dependency or IPC channel | [Layering](./architecture/layering.md) and [IPC contracts](./architecture/ipc-contracts.md) |
+| Plan or implement a change | [Workflow](./workflow/README.md) and [testing](./workflow/testing.md) |
+| Choose tests or find coverage | [Verification](./workflow/verification.md) |
+| Update behavior, configuration examples or public docs | [Documentation workflow](./workflow/documentation.md) |
+| Prepare a tag or verify packages | [Releasing](./RELEASING.md) and [packaging](./workflow/packaging.md) |
+| Maintain these guides | [Knowledge base](./knowledge-base/README.md), [catalog](./knowledge-base/catalog.md) and [maintenance notes](./knowledge-base/quality.md) |

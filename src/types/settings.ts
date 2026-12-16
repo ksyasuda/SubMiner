@@ -1,3 +1,4 @@
+import type { SetupRequest, SetupResult } from '../shared/anki-setup';
 import type { ConfigValidationWarning } from './config';
 
 export type ConfigSettingsCategory =
@@ -101,6 +102,8 @@ export interface ConfigSettingsAPI {
     draftUrl?: string,
   ): Promise<ConfigSettingsAnkiListResult>;
   getYomitanAnkiDeckName(): Promise<ConfigSettingsAnkiDeckResult>;
+  onOpenAnkiSetup(callback: () => void): void;
+  ankiSetup(request: SetupRequest): Promise<SetupResult>;
 }
 
 export interface ConfigSettingsAnkiListResult {

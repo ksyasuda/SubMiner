@@ -3,7 +3,7 @@
 # Workflow
 
 Status: active  
-Last verified: 2026-08-13
+Last verified: 2026-12-15
 Owner: Kyle Yasuda  
 Read when: planning or executing nontrivial work in this repo
 
@@ -15,6 +15,8 @@ This section is the internal workflow map for contributors and agents.
 - [Verification](./verification.md) - maintained test/build lanes and handoff gate
 - [Testing](./testing.md) - what a good test looks like and what not to write
 - [Agent Skills](./agent-skills.md) - repo-local workflow skill ownership
+- [Documentation](./documentation.md) - change map, configuration examples and publishing
+- [Packaging](./packaging.md) - installed checks, artifacts, distribution and updates
 - [Release Guide](../RELEASING.md) - tagged release workflow
 
 ## Default Flow

@@ -140,8 +140,10 @@ export const IPC_CHANNELS = {
     mediaTimingReviewFrame: 'media-timing-review:frame',
     mediaTimingReviewStopPreview: 'media-timing-review:stop-preview',
     mediaTimingReviewResolve: 'media-timing-review:resolve',
+    ankiSetup: 'config-settings:anki-setup',
   },
   event: {
+    openAnkiSetup: 'config-settings:open-anki-setup',
     subtitleSelectionOpen: 'subtitle-selection:opened',
     subtitleGenerationOpen: 'subtitle-generation:opened',
     subtitleGenerationProgress: 'subtitle-generation:progress',

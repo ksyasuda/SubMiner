@@ -1,0 +1,83 @@
+<!-- read_when: changing the tracker schema, retention, repairs, HTTP ownership or snapshot merges -->
+
+# Stats storage and sync
+
+Status: active
+Last verified: 2026-12-15
+Owner: Kyle Yasuda
+Read when: changing the tracker schema, retention, repairs, HTTP ownership or snapshot merges
+
+## Process ownership
+
+The [stats assembly](../../src/main/assemblies/stats.ts) wires the tracker, window
+and in-app server. Background commands take a separate path through
+[daemon entry](../../src/stats-daemon-entry.ts), [control](../../src/stats-daemon-control.ts)
+and the [runner](../../src/stats-daemon-runner.ts). The app and daemon coordinate
+through `stats-daemon.json`. [Server routing](../../src/main/runtime/stats-server-routing.ts)
+discards stale state, reuses a live background server or starts the local server.
+For port conflicts or shutdown hangs, run the [compiled smoke test](../workflow/verification.md#compiled-runtime-smoke).
+
+Both serve the same [HTTP API](../../src/core/services/stats-server.ts).
+Change [wire models](../../src/types/stats-wire.ts) and [endpoint types](../../src/types/stats-http-contract.ts)
+together. The [trends guide](./stats-trends-data-flow.md) explains chart aggregation.
+
+## Writes, migrations and retention
+
+- [Tracker startup](../../src/core/services/immersion-tracker-service.ts) opens storage,
+  prepares statements and reconciles interrupted sessions. [Storage](../../src/core/services/immersion-tracker/storage.ts)
+  owns `ensureSchema`, `imm_schema_version`, indexes, upgrade steps and queued writes.
+  Check both a fresh database and an upgrade with existing records. Revisit snapshot
+  compatibility when changing columns used by sync.
+- [Retention](../../src/core/services/immersion-tracker/maintenance.ts) prunes raw events,
+  telemetry, sessions and daily/monthly rollups on separate schedules. A lifetime
+  total can include activity older than every retained session. Preserve that history.
+- The [delete scheduler](../../src/core/services/immersion-tracker/delete-maintenance-scheduler.ts)
+  coalesces and serializes deletes on a worker while playback writes queue. Each
+  batch uses one transaction with lexical and rollup maintenance. Subtract removals
+  with `planLifetimeRemovals` and `applyLifetimeRemovals` in [lifetime](../../src/core/services/immersion-tracker/lifetime.ts).
+  For merges, moves, AniList reassignments and `stats cleanup -l`, use
+  `repairLifetimeSummariesFromMedia` over the per-video ledger. Reserve a full
+  reconstruction from retained sessions for empty-table bootstrap.
+
+## Library identity
+
+`imm_videos`, `imm_media_art` and `imm_youtube_videos` hold media metadata.
+Keep identity aliases and merge recommendations in the storage domain.
+[Franchise grouping](../../src/core/services/immersion-tracker/query-library-groups.ts)
+builds a view over `imm_anime` using union-find and the relation types in
+[the AniList graph](../../src/core/services/anilist/franchise-graph.ts). Grouping
+leaves individual rows intact. The grouped library read, new cover-art links
+and manual changes trigger bounded, rate-limited refreshes with a seven-day
+staleness window. Failed fetches preserve cached relations.
+
+`/api/stats/anime/groups` and `PUT /api/stats/anime/:id/group` expose
+`group_override`. Null follows AniList, zero stands alone, and a positive
+value joins the franchise containing that AniList ID.
+
+## Synchronization
+
+[CLI bindings](../../src/main/sync-cli.ts) and the [sync assembly](../../src/main/assemblies/sync.ts)
+connect the UI and scheduler to [the sync flow](../../src/core/services/stats-sync/sync-flow.ts).
+
+1. For the tracker database, check for a live stats daemon or mpv socket.
+   A separate database path avoids that guard. `--force` explicitly bypasses it.
+2. A two-way run snapshots both sides before merging either. [Transfer](../../src/core/services/stats-sync/snapshot-transfer.ts)
+   selects compressed rsync or scp. [Transfer cache](../../src/core/services/stats-sync/transfer-cache.ts)
+   retains the last received snapshot per hashed peer/database under
+   `sync-transfer-cache/`. Copies seed isolated directories. Older peers can
+   fall back to temp helpers without `--transfer-cache`.
+3. [Merge](../../src/core/services/stats-sync/merge.ts) checks both schemas, opens
+   the incoming snapshot read-only and applies a local transaction. Map natural
+   identities to local IDs, skip unfinished and known sessions, apply lexical
+   deltas, refresh affected rollups and copy remote-only rollups. Replaying the
+   same snapshot must leave counts unchanged.
+4. Franchise overrides use the latest `group_override_updated_at`, including
+   clears. The AniList ID needs no remapping. Each peer rebuilds its own relation
+   cache (`imm_anilist_media` and `imm_anilist_relations`).
+5. The remote merge follows the local commit. A remote failure can leave one
+   side updated. Correct the remote error and retry the same direction.
+
+Exercise changes with the [merge tests](../../src/core/services/stats-sync/merge-occurrences.test.ts)
+and [sync flow tests](../../src/core/services/stats-sync/sync-flow.test.ts) using
+temporary databases. Check an overlapping session, a replay and history outside
+the raw retention window.

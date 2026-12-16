@@ -332,7 +332,7 @@ test('Hachidori frequency lookups match API headwords, readings and requested di
   assert.deepEqual(await query('食べる', null), await query('食べる', 'たべる'));
 });
 
-test('Hachidori syncs the Anki endpoint and every term template through revisioned writes', async () => {
+test('Hachidori syncs the Anki endpoint and first template while preserving other decks', async () => {
   const harness = await createHarness();
   const synced = await syncYomitanDefaultAnkiServer(
     'http://127.0.0.1:8766',
@@ -344,7 +344,7 @@ test('Hachidori syncs the Anki endpoint and every term template through revision
   assert.equal(harness.anki().url, 'http://127.0.0.1:8766');
   assert.deepEqual(
     harness.anki().templates.map((template) => template.deck),
-    ['Mining', 'Mining'],
+    ['Mining', 'Other'],
   );
   assert.equal(harness.proxyUrl(), null);
   assert.equal(

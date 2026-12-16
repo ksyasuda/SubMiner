@@ -141,7 +141,7 @@ test('config settings runtime exposes inferred Yomitan Anki deck lookup', async 
   assert.deepEqual(await handler({}, undefined), { ok: true, value: 'Mining' });
 });
 
-test('config settings runtime persists inferred Yomitan Anki deck when config deck is empty', async () => {
+test('config settings runtime leaves an empty deck untouched when reading the inferred Yomitan deck', async () => {
   const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subminer-settings-'));
   const configPath = path.join(dir, 'config.jsonc');
@@ -194,7 +194,7 @@ test('config settings runtime persists inferred Yomitan Anki deck when config de
     const handler = handlers.get(IPC_CHANNELS.request.getConfigSettingsYomitanAnkiDeckName);
     assert.ok(handler);
     assert.deepEqual(await handler({}, undefined), { ok: true, value: 'Minecraft' });
-    assert.equal(JSON.parse(fs.readFileSync(configPath, 'utf-8')).ankiConnect.deck, 'Minecraft');
+    assert.equal(JSON.parse(fs.readFileSync(configPath, 'utf-8')).ankiConnect.deck, '');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
