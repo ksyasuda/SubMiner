@@ -81,6 +81,19 @@ test(
       );
       await page.evaluate(`${setupButton('Refresh')}.click()`);
       await waitForCheck();
+      await page.evaluate(`${mappingDetails}.open = true`);
+      const glossary = `[...${mappingDetails}.querySelectorAll('select')].find(select => select.labels[0].firstChild.textContent === 'Glossary')`;
+      const markers = await page.evaluate<string[]>(
+        `[...${glossary}.querySelector('optgroup[label="Yomitan markers"]').children].map(option => option.value)`,
+      );
+      assert.ok(markers.includes('{glossary-brief}'));
+      assert.ok(markers.includes('{single-glossary-subminer-e2e-fixture}'));
+      await page.evaluate(`(() => {
+        const select = ${glossary};
+        select.value = '{glossary-brief}';
+        select.dispatchEvent(new Event('change'));
+      })()`);
+      assert.equal(await page.evaluate(`${glossary}.value`), '{glossary-brief}');
       await page.evaluate(`${setupButton('Test setup')}.click()`);
       await waitForCheck();
       assert.match(await page.evaluate<string>(`${status}.textContent`), /Passed/);
@@ -113,6 +126,7 @@ test(
       assert.equal(target.model, 'Lapis');
       assert.equal(target.fields.ExpressionAudio?.value, '{audio}');
       assert.equal(target.fields.SentenceAudio?.value, '');
+      assert.equal(target.fields.Glossary?.value, '{glossary-brief}');
       session.anki.models.push('Kiku', 'Custom note');
       await click('.setup-entry button');
       await waitForCheck();

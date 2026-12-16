@@ -33,8 +33,9 @@ const INSTALL = String.raw`
     }
     const { profileCurrent: index, profiles } = await invoke('optionsGetFull');
     const profile = profiles[index];
-    const { server, enable, cardFormats, apiKey } = profile.options.anki;
-    return { index, name: profile.name, anki: { server, enable, cardFormats, apiKey } };
+    const { anki, dictionaries, general: { language } } = profile.options;
+    const { server, enable, cardFormats, apiKey } = anki;
+    return { index, name: profile.name, language, dictionaries, anki: { server, enable, cardFormats, apiKey } };
   };
   const before = await read();
   const { anki } = before;
@@ -155,11 +156,20 @@ const INSTALL = String.raw`
     }
   };
   let fields = first.fields;
+  let yomitanMarkers;
   if (hd) {
     const { resolveAnkiTemplates } = await import('./anki-templates.js');
     fields = first.fieldTemplates ?? resolveAnkiTemplates(first, Object.values(first.fields).filter(Boolean)).templates;
+  } else {
+    const { getStandardFieldMarkers, getDynamicFieldMarkers } = await import('./js/data/anki-template-util.js');
+    const dictionaryInfo = await invoke('getDictionaryInfo');
+    const markers = [
+      ...getStandardFieldMarkers('term', before.language),
+      ...getDynamicFieldMarkers(before.dictionaries, dictionaryInfo),
+    ];
+    yomitanMarkers = [...new Set(markers.sort())].map(marker => '{' + marker + '}');
   }
-  return { backend: hd ? 'Hachidori' : 'Yomitan', readOnly, fields,
+  return { backend: hd ? 'Hachidori' : 'Yomitan', readOnly, fields, yomitanMarkers,
     enabled: Boolean(hd) || anki.enable, server: hd ? anki.url : anki.server,
     preventsDuplicates: Boolean(hd) && first.duplicateBehavior === 'prevent',
     name: (hd ? '' : before.name + ' / ') + first.name, deck: first.deck, model: first.model };

@@ -47,6 +47,7 @@ async function fixture(running = true) {
         model: 'Kiku 2',
         enabled: false,
         readOnly: false,
+        yomitanMarkers: ['{glossary-brief}', '{glossary}', '{screenshot}'],
         fields: { Extra: { value: 'custom {reading}', overwriteMode: 'append' } },
       },
       test: async (plan) => {
@@ -129,6 +130,25 @@ test('test is read only and apply assigns distinct audio fields and opts out of 
   assert.equal(ankiConnect.isKiku.deleteDuplicateInAuto, false);
   assert.equal(ankiConnect.lapisKiku.wordCardKind, 'click');
   assert.equal(ankiConnect.isSenren.enabled, false);
+});
+
+test('Yomitan marker choices save exactly and use the list from discovery', async () => {
+  const h = await fixture();
+  const glossary = h.fields.indexOf('Glossary');
+  h.choice.mapping[glossary] = '{unknown-marker}';
+  assert.equal((await h.setup({ action: 'test', choice: h.choice })).ok, false);
+  h.choice.mapping[glossary] = '{glossary-brief}';
+  const target = h.data.target;
+  const plan = buildSetupPlan(h.choice, target);
+  assert.equal(plan.templates.Glossary?.value, '{glossary-brief}');
+  assert.throws(
+    () => buildSetupPlan(h.choice, { ...target, backend: 'Hachidori' }),
+    /Invalid Anki setup choices/,
+  );
+  target.fields = plan.templates;
+  assert.equal(suggestRoles(h.fields, h.choice.model, h.data)[glossary], '{glossary-brief}');
+  assert.deepEqual(await h.setup({ action: 'test', choice: h.choice }), { ok: true });
+  assert.deepEqual(h.writes, []);
 });
 
 test('a configured sentence recording takes precedence over the generic Audio alias', async () => {

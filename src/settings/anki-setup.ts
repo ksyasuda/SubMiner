@@ -1,14 +1,16 @@
 import {
+  additionalYomitanMarkers,
   buildSetupPlan,
   families,
   familyFor,
   groupingModes,
+  isSetupRole,
   roleNames,
   roles,
   suggestRoles,
   wordFlags,
   type Family,
-  type Role,
+  type FieldMapping,
   type SetupChoice,
   type SetupDiscovery,
   type SetupRequest,
@@ -36,12 +38,20 @@ function picker<T extends string>(
   value: T,
   change: (next: T) => void,
   label: (item: T) => string = (item) => item,
+  yomitanMarkers: readonly T[] = [],
 ) {
   const row = createElement('label');
   const select = createElement('select', 'config-input');
   for (const item of items) addOption(select, item, label(item));
+  if (yomitanMarkers.length) {
+    const group = createElement('optgroup');
+    group.label = 'Yomitan markers';
+    for (const marker of yomitanMarkers) addOption(group, marker, label(marker));
+    select.append(group);
+  }
+  const choices = [...items, ...yomitanMarkers];
   select.value = value;
-  select.onchange = () => change(items[select.selectedIndex]!);
+  select.onchange = () => change(choices[select.selectedIndex]!);
   row.append(text('span', title), select);
   return row;
 }
@@ -420,8 +430,10 @@ export function openAnkiSetup(
     if (!fields.length) return;
     if (!busy) report('Review the mappings, then test or apply.');
     const assigned = createElement('dl', 'setup-sources');
-    const addSource = (source: string, items: Role[]) => {
-      const labels = items.filter((role) => mapping.includes(role)).map((role) => roles[role][0]);
+    const mappingLabel = (fieldMapping: FieldMapping) =>
+      isSetupRole(fieldMapping) ? roles[fieldMapping][0] : fieldMapping;
+    const addSource = (source: string, items: FieldMapping[]) => {
+      const labels = items.filter((role) => mapping.includes(role)).map(mappingLabel);
       if (!labels.length) return;
       const name = createElement('dt');
       name.textContent = source;
@@ -436,6 +448,7 @@ export function openAnkiSetup(
       'glossary',
       'mainDefinition',
       'wordAudio',
+      ...new Set(mapping.filter((role) => !isSetupRole(role))),
     ]);
     addSource('SubMiner', ['sentence', 'audio', 'image', 'miscInfo']);
     if (assigned.childElementCount) summary.append(assigned);
@@ -444,10 +457,11 @@ export function openAnkiSetup(
         text('p', 'Existing templates are preserved. Expand the field mappings to review them.'),
       );
 
+    const markers = additionalYomitanMarkers(target);
     for (const [i, name] of fields.entries()) {
       const old = model === target.model ? target.fields[name] : undefined;
       const role = mapping[i]!;
-      const marker = role === 'keep' ? old?.value : roles[role][1];
+      const marker = role === 'keep' ? old?.value : isSetupRole(role) ? roles[role][1] : role;
       const flag =
         (choice.family === 'Lapis' || choice.family === 'Kiku') &&
         choice.kind !== 'none' &&
@@ -467,12 +481,13 @@ export function openAnkiSetup(
         name,
         roleNames.filter((r) => r !== 'keep' || old),
         role,
-        (next: Role) => {
+        (next: FieldMapping) => {
           choice.mapping[i] = next;
           renderPreview();
           preview.querySelectorAll('select')[i]?.focus({ preventScroll: true });
         },
-        (item) => roles[item][0],
+        mappingLabel,
+        markers,
       );
       preview.append(group(select, text('span', source)));
     }

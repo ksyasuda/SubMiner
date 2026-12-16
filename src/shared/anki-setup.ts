@@ -37,8 +37,23 @@ export const roles = {
   blank: ['Leave blank', ''],
 } as const;
 export type Role = keyof typeof roles;
+type YomitanMarker = `{${string}}`;
+export type FieldMapping = Role | YomitanMarker;
+const presetMarkers: ReadonlySet<string> = new Set(
+  Object.values(roles).map(([, marker]) => marker),
+);
 export const roleNames = Object.keys(roles) as Role[];
 const configRoles = ['word', 'wordAudio', 'sentence', 'audio', 'image', 'miscInfo'] as const;
+
+export function isSetupRole(mapping: FieldMapping): mapping is Role {
+  return Object.hasOwn(roles, mapping);
+}
+
+export function additionalYomitanMarkers(target: SetupTarget): YomitanMarker[] {
+  return target.backend === 'Yomitan'
+    ? (target.yomitanMarkers ?? []).filter((marker) => !presetMarkers.has(marker))
+    : [];
+}
 
 export interface SetupTarget {
   backend: 'Yomitan' | 'Hachidori';
@@ -50,6 +65,7 @@ export interface SetupTarget {
   enabled: boolean;
   readOnly: boolean;
   preventsDuplicates?: boolean;
+  yomitanMarkers?: YomitanMarker[];
 }
 
 export interface SetupDiscovery {
@@ -69,7 +85,7 @@ export interface SetupChoice {
   model: string;
   family: Family;
   fields: string[];
-  mapping: Role[];
+  mapping: FieldMapping[];
   kind: WordCardKind;
   grouping: (typeof groupingModes)[number];
   deleteDuplicate: boolean;
@@ -106,7 +122,11 @@ function isSentenceReadingPreset(field: string, value: string) {
   );
 }
 
-export function suggestRoles(fields: string[], model: string, data: SetupDiscovery): Role[] {
+export function suggestRoles(
+  fields: string[],
+  model: string,
+  data: SetupDiscovery,
+): FieldMapping[] {
   const { target, values } = data;
   const current = target.model === model ? target.fields : {};
   const mapping: Role[] = fields.map((name) => {
@@ -142,16 +162,21 @@ export function suggestRoles(fields: string[], model: string, data: SetupDiscove
     }
   }
   const hasSubtitle = mapping.includes('sentence');
+  const markers = new Map<string, YomitanMarker>(
+    additionalYomitanMarkers(target).map((marker) => [marker, marker]),
+  );
   return mapping.map((role, i) => {
     const name = fields[i]!;
     const value = current[name]?.value;
     if (value && hasSubtitle && isSentenceReadingPreset(name, value)) return 'blank';
-    return role === 'blank' && value ? 'keep' : role;
+    if (value && (role === 'keep' || role === 'blank')) return markers.get(value) ?? 'keep';
+    return role;
   });
 }
 
 export function buildSetupPlan(choice: SetupChoice, target: SetupTarget) {
   const { model, deck, fields, mapping, family, grouping, kind } = choice;
+  const markers = new Set<FieldMapping>(additionalYomitanMarkers(target));
   if (
     !families.includes(family) ||
     !groupingModes.includes(grouping) ||
@@ -159,7 +184,7 @@ export function buildSetupPlan(choice: SetupChoice, target: SetupTarget) {
     typeof choice.deleteDuplicate !== 'boolean' ||
     !Array.isArray(mapping) ||
     mapping.length !== fields.length ||
-    !mapping.every((role) => roleNames.includes(role))
+    !mapping.every((role) => typeof role === 'string' && (isSetupRole(role) || markers.has(role)))
   ) {
     throw new Error('Invalid Anki setup choices. Refresh and try again.');
   }
@@ -173,7 +198,9 @@ export function buildSetupPlan(choice: SetupChoice, target: SetupTarget) {
   ) {
     throw new Error('Leave card flags blank for SubMiner or choose word card mode none.');
   }
-  const assigned = mapping.filter((role) => role !== 'blank' && role !== 'keep');
+  const assigned = mapping.filter(
+    (role) => isSetupRole(role) && role !== 'blank' && role !== 'keep',
+  );
   if (new Set(assigned).size !== assigned.length) throw new Error('Use each mapping only once.');
   const previous = model === target.model ? target.fields : {};
   const templates: Templates = Object.fromEntries(
@@ -181,12 +208,13 @@ export function buildSetupPlan(choice: SetupChoice, target: SetupTarget) {
       const role = mapping[index]!;
       const old = previous[name];
       if (role === 'keep' && !old) throw new Error('Missing template for ' + name);
-      const value = role === 'keep' ? old!.value : roles[role][1];
+      const value = role === 'keep' ? old!.value : isSetupRole(role) ? roles[role][1] : role;
       return [name, { value, overwriteMode: old?.overwriteMode ?? 'coalesce' }];
     }),
   );
   const first = fields[0];
-  if (!first || !templates[first]?.value.trim() || mapping[0] === 'wordAudio') {
+  const mediaMappings: FieldMapping[] = ['wordAudio', '{screenshot}', '{clipboard-image}'];
+  if (!first || !templates[first]?.value.trim() || mediaMappings.includes(mapping[0]!)) {
     throw new Error('Map the first Anki field (' + first + ') to text supplied by the dictionary.');
   }
   const settings: Record<string, string | boolean> = { deck };

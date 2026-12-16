@@ -11,7 +11,11 @@ export function createElement<K extends keyof HTMLElementTagNameMap>(
   return element;
 }
 
-export function addOption(select: HTMLSelectElement, value: string, label = value): void {
+export function addOption(
+  select: HTMLSelectElement | HTMLOptGroupElement,
+  value: string,
+  label = value,
+): void {
   const option = createElement('option') as HTMLOptionElement;
   option.value = value;
   option.textContent = label;
