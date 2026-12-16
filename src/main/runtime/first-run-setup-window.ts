@@ -253,7 +253,7 @@ function renderSetupStatus(model: SetupStatusModel, hasLegacyPlugin: boolean): s
         ? 'Finish stays unlocked while SubMiner is reusing an external Yomitan profile. If you remove yomitan.externalProfilePath, enable a term dictionary in bundled Yomitan.'
         : verified
           ? 'Ready to finish setup.'
-          : 'You can finish with your current library or add a term dictionary below.'
+          : 'You can finish with your current library or add a term dictionary.'
       : `Enable a term dictionary in ${dictionaryName} before finishing setup.`;
 
   return `
@@ -272,7 +272,7 @@ function renderSetupStatus(model: SetupStatusModel, hasLegacyPlugin: boolean): s
       </div>
       ${renderStatusBadge(yomitanBadgeLabel, yomitanBadgeTone)}
     </div>
-    ${model.canFinish ? '' : options}
+    ${options}
     <div class="actions">
       <button ${model.externalYomitanConfigured ? 'disabled' : ''} onclick="window.location.href='subminer://first-run-setup?action=open-yomitan-settings'">Open ${dictionaryName} Settings</button>
       <button class="ghost" onclick="window.location.href='subminer://first-run-setup?action=refresh'">Refresh status</button>
@@ -280,8 +280,7 @@ function renderSetupStatus(model: SetupStatusModel, hasLegacyPlugin: boolean): s
       <button class="primary" ${model.canFinish ? '' : 'disabled'} onclick="window.location.href='subminer://first-run-setup?action=finish'">${finishButtonLabel}</button>
     </div>
     <div class="message" id="dictionary-progress">${model.message ? escapeHtml(model.message) : ''}</div>
-    ${footerMessage === view?.lookup.message ? '' : `<div class="footer">${escapeHtml(footerMessage)}</div>`}
-    ${model.canFinish ? options : ''}`;
+    ${footerMessage === view?.lookup.message ? '' : `<div class="footer">${escapeHtml(footerMessage)}</div>`}`;
 }
 
 export function buildFirstRunSetupHtml(model: FirstRunSetupHtmlModel): string {
@@ -605,6 +604,9 @@ export function buildFirstRunSetupHtml(model: FirstRunSetupHtmlModel): string {
       gap: 6px;
       margin-top: 8px;
     }
+    .dictionary-options summary { cursor: pointer; }
+    .dictionary-options summary::marker { color: var(--blue); }
+    .dictionary-options summary .meta { float: inline-end; }
     .dictionary-options input { accent-color: var(--blue); }
     .dictionary-options select {
       max-width: 100%;

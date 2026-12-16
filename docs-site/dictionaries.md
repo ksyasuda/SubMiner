@@ -1,6 +1,6 @@
 ---
 title: Japanese dictionaries for Yomitan and Hachidori
-description: Import Jitendex, add frequency and pitch accent dictionaries, switch lookup backends, or link a shared Hachidori dictionary host.
+description: Install Jitendex or JMdict, add frequency and pitch accent dictionaries, switch lookup backends, or link a shared Hachidori dictionary host.
 ---
 
 # Dictionary setup
@@ -9,12 +9,15 @@ Press `Alt+Shift+Y` to open the dictionary that SubMiner is using. Start with a 
 
 ## Install and check dictionaries
 
-In first-run setup, choose **Install selected** to download dictionaries into the running backend. Missing **Jitendex** definitions and **Jiten** frequency ranks are selected for you. You can clear either box, add JMnedict for names, or choose the kanji and grammar options available for your backend. To return later, open **SubMiner Settings → Integrations → Dictionary Lookup → Open dictionary setup**.
+For English definitions, choose **Jitendex** for examples and usage notes, **JMdict** for shorter entries, or both. A fresh setup selects Jitendex and **Jiten** frequency ranks. To use only JMdict, check it and clear the other boxes. Click **Install selected** to download your choices into Yomitan or Hachidori.
 
-- **Finish setup** requires an enabled term dictionary in the bundled profile. If only frequency ranks installed, retry Jitendex or import another term dictionary. During an import you can still open SubMiner Settings. Other setup actions wait until the library check finishes.
+You can also add **JMnedict** for proper names or choose the kanji and grammar options available for your backend. To return later, open **SubMiner Settings → Integrations → Dictionary Lookup → Open dictionary setup**.
+
+- **Finish setup** requires an enabled term dictionary in the bundled profile. If only frequency ranks installed, install Jitendex or JMdict, or import a term dictionary. During an import you can still open SubMiner Settings. Other setup actions wait until the library check finishes.
 - Use **Import ZIP** to choose a local Yomitan-format archive. Leave it compressed.
 - Setup enables new imports in the active profile and skips installed recommendations, including dated editions. Use **Enable dictionary** for a disabled dictionary. For updates, ordering and profiles, open the backend's own settings.
-- If a download fails, **Retry** applies to that item. Successful imports stay installed. If setup cannot check the library after an import, it shows the last known status. Choose **Refresh status** before retrying the import.
+- When setup is ready, **Recommended dictionaries** collapses. Expand it to add more dictionaries. If a download fails, the list stays open so you can **Retry** that item. Successful imports stay installed.
+- If setup cannot check the library after an import, it shows the last known status. Choose **Refresh status** before retrying the import.
 - **Refresh status** checks for a definition of 食べる, 日本 or 猫 in the active profile. **Verified** means a lookup returned a definition. A names-only or specialized dictionary may miss all three. You can still finish setup with it.
 
 SubMiner leaves external read-only Yomitan profiles alone. Manage those dictionaries in the original profile.
@@ -23,7 +26,7 @@ SubMiner leaves external read-only Yomitan profiles alone. Manage those dictiona
 
 | Goal                              | What to add                                                                                                                    |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Look up Japanese words in English | [Jitendex](https://jitendex.org/) includes definitions, examples, and usage notes. Start here.                                 |
+| Look up Japanese words in English | [Jitendex](https://jitendex.org/) for examples or [JMdict](https://github.com/yomidevs/jmdict-yomitan) for short definitions. |
 | See how common a word is          | A frequency list such as JPDB or Jiten adds ranks. See [frequency highlighting](/subtitle-annotations#frequency-highlighting). |
 | Check a word's pitch              | A compatible pitch accent dictionary adds pronunciation patterns to entries.                                                   |
 | Recognize names from a show       | [Generate a character dictionary](/character-dictionary) for that series.                                                      |

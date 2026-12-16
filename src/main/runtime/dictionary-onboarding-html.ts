@@ -33,7 +33,11 @@ export function renderDictionaryOptions(
   if (view.blocked)
     return view.blocked === view.lookup.message ? '' : '<p>' + escapeHtml(view.blocked) + '</p>';
   let hasSelection = false;
-  const rows = dictionarySources(backend).map((source) => {
+  const sources = dictionarySources(backend);
+  const hasJMdict = sources.some(
+    (source) => source.id === 'jmdict' && findInstalled(source, view.items),
+  );
+  const rows = sources.map((source) => {
     const installed = findInstalled(source, view.items);
     const failure = view.failures.get(source.id);
     const status = !installed
@@ -43,7 +47,7 @@ export function renderDictionaryOptions(
         : installed.enabled
           ? ' · Installed'
           : ' · Disabled';
-    const checked = !installed && source.recommended;
+    const checked = !installed && source.preselected && !(source.id === 'jitendex' && hasJMdict);
     if (checked) hasSelection = true;
     return `<div>
       <label><input type="checkbox" name="id" value="${source.id}" ${installed ? 'disabled' : checked ? 'checked' : ''}>
@@ -52,9 +56,10 @@ export function renderDictionaryOptions(
     </div>`;
   });
   const disabled = view.items.filter((item) => !item.enabled && item.importSuccess !== false);
-  return `<div class="card block dictionary-options">
+  const expanded = !ready || view.failures.size > 0;
+  return `<details class="card block dictionary-options"${expanded ? ' open' : ''}>
+    <summary><strong>Recommended dictionaries</strong><span class="meta">${linked ? 'Shared host · Confirmation required' : 'Local to SubMiner'}</span></summary>
     <form onchange="this.querySelector('button[type=submit]').disabled = !this.querySelector('input:checked')" onsubmit="event.preventDefault(); const params = new URLSearchParams(new FormData(this)); params.set('action','install-dictionaries'); window.location.href='subminer://first-run-setup?'+params">
-      <div class="card-head"><strong>Recommended dictionaries</strong><span class="meta">${linked ? 'Shared host · Confirmation required' : 'Local to SubMiner'}</span></div>
       <div class="dictionary-list">${rows.join('')}</div>
       <div class="inline-actions">
         <button class="${ready ? 'ghost' : 'primary'}" type="submit" ${hasSelection ? '' : 'disabled'}>Install selected</button>
@@ -69,5 +74,5 @@ export function renderDictionaryOptions(
     </form>`
         : ''
     }
-  </div>`;
+  </details>`;
 }

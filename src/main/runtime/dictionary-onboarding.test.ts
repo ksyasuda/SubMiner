@@ -51,6 +51,27 @@ function setup(items: LibraryItem[], overrides: Partial<Dependencies>) {
   });
 }
 
+test('JMdict works alone and does not preselect Jitendex on the next visit', async () => {
+  const items: LibraryItem[] = [jiten, { title: 'JMnedict [2026-01-01]', enabled: true }];
+  const onboarding = setup(items, {
+    apply: async (operation) => {
+      assert.equal(operation.kind, 'install');
+      assert.equal(operation.source.id, 'jmdict');
+      items.push({ title: 'JMdict [2026-01-01]', enabled: true, terms: 10 });
+    },
+  });
+  assert.equal(
+    await onboarding.run({ action: 'install-dictionaries', ids: ['jmdict'] }),
+    'JMdict [2026-01-01] installed.',
+  );
+  const view = await onboarding.view();
+  assert.ok(view);
+  const html = renderDictionaryOptions('yomitan', view, false);
+  assert.match(html, /value="jmdict" disabled/);
+  assert.doesNotMatch(html, /value="jitendex" (checked|disabled)/);
+  assert.match(html, /type="submit" disabled/);
+});
+
 test('only missing catalogue sources run, each result is verified independently and retry leaves successes alone', async () => {
   const items: LibraryItem[] = [jitendex, { title: 'JMnedict [2024-01-01]', enabled: true }];
   const imports: string[] = [];

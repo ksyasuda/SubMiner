@@ -247,7 +247,7 @@ Start SubMiner. The setup window opens on first launch.
 The top of the window shows what you need to finish setup.
 
 1. **Config file.** Created at `~/.config/SubMiner/config.jsonc` (Linux and macOS) or `%APPDATA%\SubMiner\config.jsonc` (Windows).
-2. **Dictionaries.** Choose **Install selected** for Jitendex definitions and Jiten frequency ranks, or **Import ZIP** to use your own [term dictionary](/dictionaries). SubMiner checks for a real definition after import. For manual setup, choose **Open Yomitan Settings** or **Open Hachidori Settings**. Return to setup to check again.
+2. **Dictionaries.** Select **Jitendex**, **JMdict**, or both for English definitions. **Jiten** adds optional frequency ranks. Click **Install selected** or use **Import ZIP** for your own [term dictionary](/dictionaries). SubMiner checks for a real definition after import. For manual setup, choose **Open Yomitan Settings** or **Open Hachidori Settings**. Return to setup to check again.
 
 For local dictionaries, **Finish setup** requires a config file and an enabled term dictionary. Frequency ranks alone cannot provide definitions. Before finishing, scroll down to **Optional setup** if you need any of these tools.
 

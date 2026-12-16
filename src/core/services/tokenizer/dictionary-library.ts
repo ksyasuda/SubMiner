@@ -5,25 +5,31 @@ export interface DictionarySource {
   id: string;
   label: string;
   title: RegExp;
-  recommended?: boolean;
+  preselected?: boolean;
   url?: string;
 }
 
-// Only these entries from the two bundled recommended catalogues can be requested.
-// Hachidori resolves and validates its own URLs from the source IDs.
+// Setup accepts only these source IDs. Hachidori resolves its own catalogue
+// entries by ID, while JMdict uses the same ZIP download on both backends.
 const shared: DictionarySource[] = [
   {
     id: 'jitendex',
-    label: 'Jitendex · English definitions',
+    label: 'Jitendex · Definitions with examples',
     title: /^Jitendex(?:\.org)?(?: \[\d{4}-\d{2}-\d{2}\])?$/i,
-    recommended: true,
+    preselected: true,
     url: 'https://github.com/stephenmk/stephenmk.github.io/releases/latest/download/jitendex-yomitan.zip',
+  },
+  {
+    id: 'jmdict',
+    label: 'JMdict · Concise definitions',
+    title: /^JMdict(?: \[\d{4}-\d{2}-\d{2}\])?$/i,
+    url: 'https://github.com/yomidevs/jmdict-yomitan/releases/latest/download/JMdict_english.zip',
   },
   {
     id: 'jiten',
     label: 'Jiten · Frequency ranks',
     title: /^Jiten(?: Frequency Dictionary)?(?: \[\d{4}-\d{2}-\d{2}\])?$/i,
-    recommended: true,
+    preselected: true,
     url: 'https://api.jiten.moe/api/frequency-list/download?downloadType=yomitan',
   },
   {
@@ -139,7 +145,10 @@ export async function checkDictionaryLookup(
   lookup: (text: string) => Promise<unknown>,
 ): Promise<LookupResult> {
   if (!items.length)
-    return { status: 'missing', message: 'Install Jitendex or import a term dictionary ZIP.' };
+    return {
+      status: 'missing',
+      message: 'Choose Jitendex, JMdict, or both for English definitions.',
+    };
   const enabled = items.filter((item) => item.enabled && item.importSuccess !== false);
   if (!enabled.length && items.some((item) => item.importSuccess === false)) {
     return {

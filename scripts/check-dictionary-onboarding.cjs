@@ -18,7 +18,7 @@ async function waitFor(read, description) {
 module.exports = async function checkOnboarding(profile, backend, targetSession) {
   const root = process.cwd();
   const fixture = (title, bank, entries) => {
-    const file = path.join(profile, bank + '.zip');
+    const file = path.join(profile, title + '.zip');
     writeStoredZip(file, [
       {
         name: 'index.json',
@@ -41,13 +41,21 @@ module.exports = async function checkOnboarding(profile, backend, targetSession)
   const terms = fixture('Jitendex.org [2026-01-01]', 'term_bank_1', [
     ['猫', 'ねこ', '', '', 0, ['cat'], 1, ''],
   ]);
+  const jmdict = fixture('JMdict [2026-01-01]', 'term_bank_1', [
+    ['食べる', 'たべる', '', '', 0, ['to eat'], 1, ''],
+  ]);
   dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [ranks] });
   let downloads = 0;
+  let failJMdict = true;
   let releaseDownload;
   const downloadGate = new Promise((resolve) => {
     releaseDownload = resolve;
   });
   const serve = async (url) => {
+    if (url.endsWith('/JMdict_english.zip')) {
+      if (failJMdict) return new Response(null, { status: 503 });
+      return new Response(fs.readFileSync(jmdict));
+    }
     if (!url.endsWith('/jitendex-yomitan.zip')) return new Response(null, { status: 404 });
     downloads++;
     if (downloads === 1) {
@@ -58,8 +66,9 @@ module.exports = async function checkOnboarding(profile, backend, targetSession)
       headers: { 'Content-Type': 'application/zip', 'Access-Control-Allow-Origin': '*' },
     });
   };
-  if (backend === 'yomitan') globalThis.fetch = async (url) => serve(String(url));
-  else targetSession.protocol.handle('https', (request) => serve(request.url));
+  globalThis.fetch = async (url) => serve(String(url));
+  if (backend === 'hachidori')
+    targetSession.protocol.handle('https', (request) => serve(request.url));
   app.emit('second-instance', {}, [process.execPath, root, '--settings'], root);
   const settings = await waitFor(
     () =>
@@ -100,6 +109,8 @@ module.exports = async function checkOnboarding(profile, backend, targetSession)
     }
   };
   await waitForStatus('Install selected');
+  const recommendationsOpen = () => run("document.querySelector('.dictionary-options').open");
+  assert.equal(await recommendationsOpen(), true);
   const finishDisabled = () => run("document.querySelector('[onclick*=finish]').disabled");
   assert.equal(await finishDisabled(), true);
   assert.equal(
@@ -146,6 +157,8 @@ module.exports = async function checkOnboarding(profile, backend, targetSession)
   await waitForStatus('Jitendex.org [2026-01-01] installed.');
   await waitForStatus('Found a definition for 猫');
   assert.equal(await finishDisabled(), false);
+  assert.equal(await recommendationsOpen(), false);
+  assert.equal(await run("!!document.querySelector('.dictionary-options + .actions')"), true);
   assert.equal(
     await run("document.querySelector('#setup-status button.primary').textContent"),
     'Finish setup',
@@ -173,9 +186,26 @@ module.exports = async function checkOnboarding(profile, backend, targetSession)
   await run("document.querySelector('[onclick*=refresh]').click()");
   await waitForStatus('Term dictionaries are disabled');
   assert.equal(await finishDisabled(), true);
+  assert.equal(await recommendationsOpen(), true);
   await run("document.querySelector('select[name=dictionary]').form.requestSubmit()");
   await waitForStatus('Found a definition for 猫');
   assert.equal(await finishDisabled(), false);
+  await run("document.querySelector('.dictionary-options summary').click()");
+  await waitForStatus('Install selected');
+  await run("document.querySelector('[value=jmdict]').click()");
+  await run("document.querySelector('.dictionary-options button[type=submit]').click()");
+  await waitForStatus('Retry JMdict');
+  assert.equal(await finishDisabled(), false);
+  assert.equal(await recommendationsOpen(), true);
+  failJMdict = false;
+  await run(
+    "document.querySelector('.dictionary-options [onclick*=install-dictionaries]').click()",
+  );
+  await waitForStatus('JMdict [2026-01-01] installed.');
+  await waitForStatus('Found a definition for 食べる');
+  assert.equal(await recommendationsOpen(), false);
+  assert.equal(await run("document.querySelector('[value=jmdict]').disabled"), true);
+  assert.equal(await run("document.querySelector('[value=jitendex]').disabled"), true);
   assert.equal(downloads, 2);
   console.log(
     'PASS ' +

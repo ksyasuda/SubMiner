@@ -88,10 +88,11 @@ async function installHachidori(
     await send({ type: 'enable', title: operation.title });
     return;
   }
-  if (operation.kind === 'import') {
-    await serveDictionaryZipOnce(operation.path, (url) => send({ type: 'upload', url }));
-    return;
-  }
+  const upload = (url: string) => send({ type: 'upload', url });
+  if (operation.kind === 'import') return serveDictionaryZipOnce(operation.path, upload);
+  // JMdict isn't in Hachidori's native catalogue. Use its non-replacing ZIP importer.
+  if (operation.source.id === 'jmdict')
+    return downloadDictionary(operation.source, progress, upload);
   const { id } = operation.source;
   const read = (sourceIds: string[]): Promise<InstallSnapshot> =>
     send({ type: 'setup', sourceIds });
@@ -117,12 +118,12 @@ async function installHachidori(
 
 // Download separately so a stalled publisher cannot leave Yomitan's URL importer
 // waiting indefinitely, and the UI can distinguish a download from an import.
-async function downloadYomitanDictionary(
+async function downloadDictionary(
   source: DictionarySource,
   progress: (message: string) => void,
   importUrl: (url: string) => Promise<void>,
 ) {
-  if (!source.url) throw new Error('No Yomitan download is available.');
+  if (!source.url) throw new Error('No dictionary download is available.');
   progress('Downloading…');
   const response = await fetch(source.url, {
     credentials: 'omit',
@@ -200,7 +201,7 @@ export async function applyDictionaryOperation(
         throw new Error(result?.error || 'Yomitan import failed. Check dictionary settings.');
     };
     if (operation.kind === 'import') await serveDictionaryZipOnce(operation.path, importUrl);
-    else await downloadYomitanDictionary(operation.source, progress, importUrl);
+    else await downloadDictionary(operation.source, progress, importUrl);
   } finally {
     clearYomitanParserCachesForWindow(window);
   }

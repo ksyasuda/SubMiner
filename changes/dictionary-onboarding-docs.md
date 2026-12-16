@@ -1,4 +1,4 @@
 type: docs
 area: documentation
 
-- Updated the installation, dictionary and first-card guides to show how to install dictionaries and verify a definition in setup.
+- Updated the setup guides to explain how to install Jitendex, JMdict, or both and verify a definition.

@@ -29,7 +29,8 @@ skip sample lookups at playback startup.
 
 [Onboarding](../../src/main/runtime/dictionary-onboarding.ts) handles consent and
 retries. The [installer](../../src/core/services/tokenizer/dictionary-install.ts)
-uses Yomitan automation or Hachidori's native catalogue. Hachidori ZIP
+uses Yomitan automation or Hachidori's native catalogue. SubMiner downloads
+JMdict for both readers because Hachidori's catalogue lacks it. Hachidori ZIP
 uploads disable replacement and recheck the destination before committing.
 
 ## Profiles and builds

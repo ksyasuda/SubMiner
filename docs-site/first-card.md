@@ -10,7 +10,7 @@ Turn one Japanese subtitle into an Anki card with a definition, sentence, audio 
 ## 1. Get ready to watch
 
 1. [Install mpv and SubMiner](/installation) and open first-run setup. SubMiner's bundled Yomitan has a separate dictionary collection from your browser.
-2. Choose **Install selected** to get **Jitendex** for Japanese-to-English definitions and **Jiten** for frequency ranks. If you already have a [dictionary ZIP](/dictionaries#install-and-check-dictionaries), choose **Import ZIP**.
+2. Choose **Jitendex** for definitions with examples, **JMdict** for concise definitions, or both. Leave **Jiten** checked for frequency ranks. Click **Install selected**. If you already have a [dictionary ZIP](/dictionaries#install-and-check-dictionaries), choose **Import ZIP**.
 3. Look for **Verified**. That means SubMiner found a definition for a sample word. If a download failed, choose **Retry** next to that dictionary.
 4. Under **Optional setup**, choose **Download FFmpeg** if FFmpeg is missing so your card can include audio and a screenshot. Install the `subminer` command if you want to use the terminal example below. Leave setup open while you connect Anki in steps 2 and 3, then click **Finish setup**.
 
