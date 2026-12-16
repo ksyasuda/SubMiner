@@ -51,15 +51,15 @@ Track watch time, vocabulary growth, and mined cards in the [local dashboard](ht
 
 | Feature                                                                                                                 | What you can do                                                       |
 | ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| [Keyboard](https://docs.subminer.moe/shortcuts) and [controller](https://docs.subminer.moe/usage#controller-support)    | Select, look up, and mine words without a mouse.                      |
+| [Keyboard](https://docs.subminer.moe/shortcuts) and [controller](https://docs.subminer.moe/controller)                  | Select, look up, and mine words without a mouse.                      |
 | [Subtitle sidebar](https://docs.subminer.moe/subtitle-sidebar)                                                          | Reread the transcript, jump to a line, or copy a selection.           |
 | [Jimaku](https://docs.subminer.moe/jimaku-integration) and [TsukiHime](https://docs.subminer.moe/tsukihime-integration) | Find and load subtitles during playback.                              |
-| [Subtitle sync](https://docs.subminer.moe/mining-workflow#fix-subtitle-timing-subsync)                                  | Align subtitles to another track or speech with the built-in tool.    |
+| [Subtitle sync](https://docs.subminer.moe/subtitle-sync)                                                                | Align subtitles to another track or speech with the built-in tool.    |
 | [Subtitle generation](https://docs.subminer.moe/subtitle-generation)                                                    | Transcribe Japanese audio locally with whisper.cpp.                   |
 | [YouTube](https://docs.subminer.moe/youtube-integration) and [other URLs](https://docs.subminer.moe/usage#other-urls)   | Stream videos with yt-dlp and load matching subtitles.                |
 | [Jellyfin](https://docs.subminer.moe/jellyfin-integration)                                                              | Browse a library or cast from a Jellyfin client.                      |
 | [AniList](https://docs.subminer.moe/anilist-integration) and [AniSkip](https://docs.subminer.moe/aniskip-integration)   | Sync episode progress and skip openings and endings.                  |
-| [Stats sync](https://docs.subminer.moe/launcher-script#sync-between-machines)                                           | Merge watch history across computers over SSH.                        |
+| [Stats sync](https://docs.subminer.moe/sync)                                                                            | Merge watch history across computers over SSH.                        |
 | [WebSocket](https://docs.subminer.moe/websocket-texthooker-api) and [plugins](https://docs.subminer.moe/plugins)        | Stream subtitle text to a browser or write your own playback actions. |
 
 ## Requirements
@@ -132,13 +132,13 @@ Open SubMiner from your applications menu, or run `~/.local/bin/SubMiner.AppImag
 1. Install [Anki](https://apps.ankiweb.net/) and [AnkiConnect](https://ankiweb.net/shared/info/2055492159). Restart Anki and leave it running.
 2. In SubMiner's Yomitan settings (`Alt+Shift+Y`), enable Anki integration and configure the deck, note type, and fields. [Follow the illustrated walkthrough](https://docs.subminer.moe/first-card).
 3. Run `subminer video.mkv` with a video that has Japanese text subtitles. On Windows you can also drag the video onto the **SubMiner mpv** shortcut.
-4. Hover a word, holding your scan modifier if needed, and click **+** in the dictionary popup. Check the new note in Anki's **Browse** window.
+4. Hold `Shift` and hover a word (or just hover if you turned off Yomitan's scan modifier), then click **+** in the dictionary popup. Check the new note in Anki's **Browse** window.
 
 For help, run `subminer doctor` or see [Troubleshooting](https://docs.subminer.moe/troubleshooting). If you already launch mpv yourself, see [manual startup](https://docs.subminer.moe/installation#launching-mpv-yourself).
 
 ## Documentation and contributing
 
-[Everyday usage](https://docs.subminer.moe/usage) · [Shortcuts](https://docs.subminer.moe/shortcuts) · [Configuration](https://docs.subminer.moe/configuration) · [Privacy](https://docs.subminer.moe/main/privacy) · [All guides](https://docs.subminer.moe/)
+[Everyday usage](https://docs.subminer.moe/usage) · [Shortcuts](https://docs.subminer.moe/shortcuts) · [Configuration](https://docs.subminer.moe/configuration) · [Privacy](https://docs.subminer.moe/privacy) · [All guides](https://docs.subminer.moe/)
 
 The docs cover the latest stable release. See the [development docs](https://docs.subminer.moe/main/) for unreleased features.
 

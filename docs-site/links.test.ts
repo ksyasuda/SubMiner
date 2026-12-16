@@ -21,7 +21,7 @@ function slugify(heading: string): string {
 }
 
 const EXCLUDED_PAGES = new Set(['README.md']);
-const UNLISTED_ROUTES = new Set(['/demos']);
+const UNLISTED_ROUTES = new Set<string>();
 const PUBLIC_PREFIXES = ['/assets/', '/screenshots/', '/config.example.jsonc', '/favicon'];
 
 function loadPages(): Map<string, string> {

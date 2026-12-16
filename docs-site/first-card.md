@@ -3,24 +3,21 @@ title: Make your first Anki card from Japanese subtitles
 description: Connect Yomitan to AnkiConnect, set up the Lapis note type, and check the definition, sentence audio, and screenshot on your first card.
 ---
 
-# Mine your first word
+# Your first card
 
 Turn one Japanese subtitle into an Anki card with a definition, sentence, audio clip, and screenshot. This walkthrough uses SubMiner's bundled Yomitan and the Lapis note type. If you already use Hachidori, follow the [Hachidori setup](#using-hachidori) below.
 
-## 1. Get ready to watch
+::: tip Before you start
+Finish [Installation](/installation) first, including installing a term dictionary (such as Jitendex) and downloading FFmpeg in first-run setup so cards can include audio and screenshots.
+:::
 
-1. [Install mpv and SubMiner](/installation). In first-run setup, choose **Open Yomitan Settings**. Your browser's Yomitan has a separate dictionary collection.
-2. Under **Dictionaries → Get recommended dictionaries**, install **Jitendex** for Japanese-to-English definitions. You can also [import a dictionary ZIP](/dictionaries#yomitan-setup).
-3. Return to setup. The dictionary count updates automatically. If it still shows zero after the import finishes, click **Refresh status**.
-4. Under **Optional setup**, choose **Download FFmpeg** if FFmpeg is missing so your card can include audio and a screenshot. Install the `subminer` command if you want to use the terminal example below. Then click **Finish setup** at the top.
-
-## 2. Prepare Anki
+## 1. Prepare Anki {#_2-prepare-anki}
 
 1. Install [Anki Desktop](https://apps.ankiweb.net/). In **Tools → Add-ons → Get Add-ons**, enter `2055492159` for [AnkiConnect](https://ankiweb.net/shared/info/2055492159). Restart Anki and leave it running.
 2. Download the example deck from [Lapis releases](https://github.com/donkuri/lapis/releases/latest) and import it in Anki with **File → Import**. This adds the Lapis note type. Skip this step if you already have it.
 3. Choose or create a deck for your words. The **deck** is where you study them. The **note type** determines which fields each note has and how Anki displays them.
 
-## 3. Connect Yomitan to your deck
+## 2. Connect Yomitan to your deck {#_3-connect-yomitan-to-your-deck}
 
 Open SubMiner's dictionary settings with `Alt+Shift+Y`. Under **Anki**, turn on **Enable Anki integration**. SubMiner sets the server address for you.
 
@@ -44,7 +41,7 @@ Clear any automatic `{sentence-furigana}` value in **SentenceFurigana** so a lat
 
 If you [selected Hachidori](/dictionaries#hachidori-setup), skip the Yomitan steps. Import a term dictionary in Hachidori or link a dictionary host. Set your deck in SubMiner's **Mining & Anki** settings. With Anki running, open Hachidori settings and check the first Anki template. Choose your note type if several match. Keep the [SubMiner proxy](/anki-integration#hachidori-settings-from-subminer) enabled for media.
 
-## 4. Add a word
+## 3. Add a word
 
 Open a video with Japanese text subtitles. Replace the example path with your own file.
 
@@ -54,11 +51,11 @@ subminer "episode 01.mkv"
 
 On Windows you can drag the video onto the **SubMiner mpv** shortcut. If you have a separate SRT file, drop it onto the overlay. Press `J` to cycle tracks until you see Japanese.
 
-Hover a word and hold your scan modifier (try `Shift`) if needed. In Yomitan, click the **+** for the Expression format next to the definition you want. In Hachidori, use the popup's Anki action.
+Hold `Shift` and hover over a word (or just hover if you turned off Yomitan's scan modifier). In Yomitan, click the **+** for the Expression format next to the definition you want. In Hachidori, use the popup's Anki action.
 
 ![A dictionary lookup over Japanese subtitles in the SubMiner overlay](/screenshots/yomitan-lookup.png)
 
-## 5. Check the result
+## 4. Check the result
 
 In Anki, open **Browse**, search for `added:1`, and preview the new card. Read the definition, play the sentence audio, and check that the picture matches the scene. The exact layout depends on your note type.
 

@@ -17,7 +17,7 @@ hero:
       text: Install
       link: /installation
     - theme: alt
-      text: Mine your first word
+      text: Your first card
       link: /first-card
 
 features:

@@ -7,7 +7,7 @@ description: Connect a gamepad, remap buttons and stick directions, and use comb
 
 Use a gamepad to look up words and mine cards. For keyboard controls, see [keyboard-only mining](/shortcuts#keyboard-only-mining).
 
-1. Set `controller.enabled` to `true` in your config.
+1. Enable controller support under **Settings → Input → Controller** (or set `controller.enabled` to `true` in `config.jsonc`).
 2. Connect a controller and press a button. SubMiner uses the first one it sees and announces it through [`ankiConnect.behavior.notificationType`](/configuration#ankiconnect).
 3. Press `Y` on the controller to turn on keyboard-only mode. Most controller actions only work in this mode.
 4. Move between words with the left stick, press `A` to look one up, and `X` to mine it.

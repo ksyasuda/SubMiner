@@ -11,6 +11,8 @@ Open **Settings** from the tray or run `subminer settings`. If you prefer editin
 
 For local videos and Jellyfin, load an English track when one exists and reveal it on hover.
 
+In **Settings → Behavior → Subtitle Behavior**, turn on **Auto Load Secondary Sub**, set **Secondary Sub Languages** to `en, eng`, and set **Default Mode** to `hover`. Or in `config.jsonc`:
+
 ```jsonc
 {
   "secondarySub": {
@@ -27,6 +29,8 @@ Press `Ctrl/Cmd+Shift+V` to cycle display modes. [YouTube uses its own track pic
 
 Keep playback going while the pointer crosses a subtitle. Pause when a lookup opens.
 
+In **Settings → Behavior → Playback Behavior**, turn off **Auto Pause Video On Hover** and leave **Auto Pause Video On Yomitan Popup** on. Or in `config.jsonc`:
+
 ```jsonc
 {
   "subtitleStyle": {
@@ -36,11 +40,13 @@ Keep playback going while the pointer crosses a subtitle. Pause when a lookup op
 }
 ```
 
-For [keyboard-only mining](/shortcuts#keyboard-only-mining), you can also enable `subtitleStyle.autoPauseVideoOnKeyboardMode`.
+For [keyboard-only mining](/shortcuts#keyboard-only-mining), you can also enable `subtitleStyle.autoPauseVideoOnKeyboardMode` in the same section.
 
 ## Check timing before saving
 
 Open the [guided sync picker](/subtitle-sync) every time and save a separate retimed subtitle file. Turn on [media review](/anki-integration#review-media-timing) to adjust card clips before creation.
+
+In Settings, set **Integrations → Subtitle Sync** (`mode: manual`, `replace: false`) and turn on **Mining & Anki → Media Capture → Review Timing**. Or in `config.jsonc`:
 
 ```jsonc
 {

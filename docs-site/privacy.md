@@ -24,7 +24,9 @@ The optional [WebSocket streams and texthooker page](/websocket-texthooker-api) 
 
 ## Reduce background activity
 
-[Discord presence](/configuration#discord-rich-presence), [immersion tracking](/configuration#immersion-tracking), [AniSkip](/configuration#mpv-launcher), and [automatic update checks](/configuration#updates) are enabled on a fresh install. To switch off those four features, merge these entries into [your config](/configuration#configuration-file) and restart SubMiner.
+[Discord presence](/configuration#discord-rich-presence), [immersion tracking](/configuration#immersion-tracking), [AniSkip](/configuration#mpv-launcher), and [automatic update checks](/configuration#updates) are enabled on a fresh install.
+
+You can switch them off in the Settings window (**Integrations → Discord Rich Presence**, **Tracking & App → Immersion tracking**, **Behavior → mpv Playback**, and **Tracking & App → Updates**), or merge these entries into [your config](/configuration#configuration-file) and restart SubMiner:
 
 ```jsonc
 {

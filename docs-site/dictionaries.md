@@ -20,14 +20,13 @@ Frequency and pitch dictionaries supplement definitions. If setup shows an insta
 
 ## Yomitan setup
 
-For a walkthrough from installation to a first lookup, see [How to use Yomitan with mpv](/mpv-yomitan).
+Yomitan is the default backend. If you haven't installed a dictionary yet, complete [first-run setup](/installation#_3-launch-and-first-run-setup) or open Yomitan settings any time with `Alt+Shift+Y` (or `subminer app --yomitan`).
 
-1. In first-run setup, click **Open Yomitan Settings**. Later you can use `subminer app --yomitan`.
-2. Open **Dictionaries → Get recommended dictionaries** and choose Japanese, or open **Configure installed and enabled dictionaries** to import a Yomitan-format ZIP. Keep the ZIP compressed.
-3. Check that your term dictionary is enabled in the active profile. Return to setup so SubMiner can check the dictionary count automatically. If the count is still zero after the import finishes, click **Refresh status**. Then choose **Finish setup**.
-4. Try a lookup on a Japanese subtitle. If you need to hold a modifier such as `Shift`, you can change it under **Scanning**.
+1. Open **Dictionaries → Get recommended dictionaries** and choose Japanese, or open **Configure installed and enabled dictionaries** to import a Yomitan-format ZIP (keep the ZIP compressed).
+2. Confirm your term dictionary is enabled in the active profile.
+3. By default, hold `Shift` while hovering a word to scan. You can change or disable the scan modifier under **Scanning**.
 
-To create cards, [enable Anki and select a note type](/first-card#_3-connect-yomitan-to-your-deck).
+To create cards, [enable Anki and select a note type](/first-card#_3-connect-yomitan-to-your-deck). For a lookup-only walkthrough, see [How to use Yomitan with mpv](/mpv-yomitan).
 
 ## Hachidori setup
 

@@ -37,7 +37,7 @@ For more detail, raise the log level for one run:
 
 ```bash
 subminer --log-level debug video.mkv
-SubMiner.AppImage --start --log-level debug
+subminer app --start --log-level debug
 ```
 
 The default level is `warn`. `--dev` and `--debug` switch the app into dev mode but do not change log verbosity. To inspect the overlay itself, focus it and press `y` then `d` to open DevTools.
@@ -56,11 +56,11 @@ SubMiner reconnects on its own if mpv restarts.
 When `connect ENOENT /tmp/subminer-socket` follows a cast in the app log, SubMiner could not start mpv, so the socket never appeared. Look for `Failed handling Jellyfin remote Play event` or `Failed to launch mpv for Jellyfin remote playback` just before it.
 
 - Check that `mpv --version` works in a terminal.
-- If it does, SubMiner is not finding mpv where it is installed. Set `mpv.executablePath` to the output of `command -v mpv`. See [Casting from Jellyfin](/jellyfin-integration#casting-from-jellyfin) for where SubMiner looks.
+- If it does, SubMiner is not finding mpv where it is installed. Set `mpv.executablePath` to the full path to mpv (`command -v mpv` on Linux/macOS, or `where.exe mpv` on Windows). See [Casting from Jellyfin](/jellyfin-integration#casting-from-jellyfin) for where SubMiner looks.
 
 ## Overlay does not appear
 
-- Confirm SubMiner is running (`SubMiner.AppImage --start`, or check for the process).
+- Confirm SubMiner is running (`subminer app --start`, or check for the process).
 - Linux: Hyprland and Sway work natively. Any other compositor needs mpv and SubMiner under X11 or Xwayland, with `xdotool`, `xprop`, and `xwininfo` installed. See [KDE Plasma and other Wayland compositors](#kde-plasma-and-other-wayland-compositors).
 - macOS: grant Accessibility permission. See [macOS](#macos).
 - Windows: leave the affected mpv window open for at least five seconds, then collect the daily
@@ -91,7 +91,7 @@ If the position is only slightly off, right-click and drag the subtitle text to 
 
 If you have not set up dictionaries yet, start with [Yomitan setup](/dictionaries#yomitan-setup).
 
-- Open Yomitan settings (`Alt+Shift+Y` or `SubMiner.AppImage --yomitan`) and confirm at least one dictionary is imported and enabled.
+- Open Yomitan settings (`Alt+Shift+Y` or `subminer app --yomitan`) and confirm at least one dictionary is imported and enabled.
 - If `yomitan.externalProfilePath` is set, manage dictionaries in that external profile. SubMiner opens it read-only and has no settings window of its own in that mode.
 - Check the log for "Loaded Yomitan extension".
 
@@ -169,7 +169,7 @@ Start with the [built-in sync guide](/subtitle-sync). The external engines are o
 
 **A sync made the timing worse**: the first in-place sync keeps the original as `<file>.orig` next to the subtitle. Rename it back over the subtitle to restore it.
 
-**"Configured alass executable not found"** / **"Configured ffsubsync executable not found"**: choose **Built-in (alass)** to sync without installing either tool. If you prefer an [external engine](/installation#optional-external-subtitle-sync-engines), install it and check `subsync.alass_path` or `subsync.ffsubsync_path`.
+**"Configured alass executable not found"** / **"Configured ffsubsync executable not found"**: choose **Built-in (alass)** to sync without installing either tool. If you prefer an [external engine](/subtitle-sync#optional-external-engines), install it and check `subsync.alass_path` or `subsync.ffsubsync_path`.
 
 **"Could not download the streamed subtitle track (HTTP 404)"** (or another reason): the subtitle host refused the download. SubMiner sends the same Referer and User-Agent mpv uses for the stream, but not cookies, so hosts that need a login cookie can still refuse it. Use **Browse…** to pick a downloaded subtitle file instead.
 

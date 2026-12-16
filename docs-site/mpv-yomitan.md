@@ -11,12 +11,10 @@ SubMiner runs Yomitan in an overlay that follows your mpv window. You can hover 
 
 ## Set up the dictionary
 
-1. [Install mpv and SubMiner](/installation) and open SubMiner. Keep **Yomitan** as the dictionary backend. Install the optional `subminer` command if you plan to use the terminal.
-2. Choose **Open Yomitan Settings**. If you have already finished setup, press `Alt+Shift+Y` while SubMiner is running.
-3. Under **Dictionaries → Get recommended dictionaries**, install Jitendex for Japanese-to-English definitions. If you already have a dictionary ZIP, use **Configure installed and enabled dictionaries** to import it.
-4. Return to first-run setup. The dictionary count updates automatically. If it still shows zero after the import finishes, click **Refresh status**. Then choose **Finish setup**.
+Finish [Installation](/installation#_3-launch-and-first-run-setup) with **Yomitan** as your dictionary backend and a term dictionary such as Jitendex installed.
 
-**Already use Yomitan in a browser?** SubMiner keeps its own copy. Import your term dictionary here too. You can add [frequency, pitch accent, and character dictionaries](/dictionaries) later.
+- **Already finished setup?** Press `Alt+Shift+Y` while SubMiner is running to open Yomitan settings and manage dictionaries.
+- **Already use Yomitan in a browser?** SubMiner keeps its own copy, so import your term dictionary here too. You can add [frequency, pitch accent, and character dictionaries](/dictionaries) later.
 
 ## Try a lookup with your own subtitles
 
@@ -28,7 +26,7 @@ subminer "episode.mkv"
 
 On Windows, you can also drop the video onto the **SubMiner mpv** shortcut.
 
-Press `J` until the Japanese track is selected. Move the pointer over a word in the overlay and hold `Shift` if your scanning settings require it. For example, hovering over 食べた should bring up the dictionary form 食べる.
+Press `J` until the Japanese track is selected. Hold `Shift` and hover over a word in the overlay (or just hover if you turned off Yomitan's scan modifier). For example, hovering over 食べた should bring up the dictionary form 食べる.
 
 ### Look up a word with the keyboard
 
