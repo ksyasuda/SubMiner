@@ -132,7 +132,7 @@ Open SubMiner from your applications menu, or run `~/.local/bin/SubMiner.AppImag
 1. Install [Anki](https://apps.ankiweb.net/) and [AnkiConnect](https://ankiweb.net/shared/info/2055492159). Restart Anki and leave it running.
 2. In SubMiner's Yomitan settings (`Alt+Shift+Y`), enable Anki integration and configure the deck, note type, and fields. [Follow the illustrated walkthrough](https://docs.subminer.moe/first-card).
 3. Run `subminer video.mkv` with a video that has Japanese text subtitles. On Windows you can also drag the video onto the **SubMiner mpv** shortcut.
-4. Hold `Shift` and hover a word (or just hover if you turned off Yomitan's scan modifier), then click **+** in the dictionary popup. Check the new note in Anki's **Browse** window.
+4. Hover a word while holding your Yomitan scan modifier (`Shift` by default, or none if disabled), then click **+** in the dictionary popup. Check the new note in Anki's **Browse** window.
 
 For help, run `subminer doctor` or see [Troubleshooting](https://docs.subminer.moe/troubleshooting). If you already launch mpv yourself, see [manual startup](https://docs.subminer.moe/installation#launching-mpv-yourself).
 
