@@ -160,7 +160,16 @@ app
     );
     // Exercise discovery and revisioned options writes in the real extension,
     // without creating a note or changing the user's Anki collection.
-    const fields = ['Term', 'Reading', 'Definition', 'Context', 'Pronunciation', 'Image'];
+    const fields = [
+      'Term',
+      'Reading',
+      'Definition',
+      'Context',
+      'Pronunciation',
+      'Image',
+      'IsWordAndSentenceCard',
+      'IsClickCard',
+    ];
     const metadataServer = http.createServer((request, response) => {
       let body = '';
       request.on('data', (chunk) => {
@@ -220,8 +229,8 @@ app
         {
           model: anki.model,
           deck: anki.deck,
-          family: 'Custom',
-          kind: 'none',
+          family: 'Kiku',
+          kind: 'click',
           grouping: 'disabled',
           deleteDuplicate: false,
           fields,
@@ -249,6 +258,8 @@ app
       assert.equal(saved.templates.length, anki.templates.length);
       assert.equal(saved.templates[0].id, anki.templates[0].id);
       assert.equal(saved.templates[0].fieldTemplates.Image.value, '');
+      assert.equal(saved.templates[0].fieldTemplates.IsClickCard.value, 'x');
+      assert.equal(saved.templates[0].fieldTemplates.IsWordAndSentenceCard.value, '');
       assert.deepEqual(saved.templates[0].fieldTemplates, plan.templates);
       assert.deepEqual(saved.fieldTemplates, plan.templates);
       await restore();

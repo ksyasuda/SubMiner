@@ -5,12 +5,14 @@ import {
   familyFor,
   groupingModes,
   isSetupRole,
+  resolveSetupMappings,
   roleNames,
   roles,
   suggestRoles,
   wordFlags,
   type Family,
   type FieldMapping,
+  type Role,
   type SetupChoice,
   type SetupDiscovery,
   type SetupRequest,
@@ -34,26 +36,50 @@ function button(label: string, onClick: () => void, style = 'secondary-button') 
 
 function picker<T extends string>(
   title: string,
-  items: readonly T[],
+  items: readonly (T | { label: string; items: readonly T[] })[],
   value: T,
   change: (next: T) => void,
   label: (item: T) => string = (item) => item,
-  yomitanMarkers: readonly T[] = [],
 ) {
   const row = createElement('label');
   const select = createElement('select', 'config-input');
-  for (const item of items) addOption(select, item, label(item));
-  if (yomitanMarkers.length) {
+  const choices: T[] = [];
+  for (const item of items) {
+    if (typeof item === 'string') {
+      addOption(select, item, label(item));
+      choices.push(item);
+      continue;
+    }
     const group = createElement('optgroup');
-    group.label = 'Yomitan markers';
-    for (const marker of yomitanMarkers) addOption(group, marker, label(marker));
+    group.label = item.label;
+    for (const option of item.items) addOption(group, option, label(option));
+    choices.push(...item.items);
     select.append(group);
   }
-  const choices = [...items, ...yomitanMarkers];
   select.value = value;
   select.onchange = () => change(choices[select.selectedIndex]!);
   row.append(text('span', title), select);
   return row;
+}
+
+// The dictionary stores {sentence}, but SubMiner supplies the subtitle from playback.
+const dictionaryRoles = roleNames.filter((role) => role !== 'sentence' && roles[role][1]);
+const subMinerRoles: Role[] = ['sentence', 'audio', 'image', 'miscInfo'];
+
+function mappingOptionLabel(mapping: FieldMapping) {
+  if (!isSetupRole(mapping)) return mapping;
+  switch (mapping) {
+    case 'sentence':
+      return 'Sentence';
+    case 'audio':
+      return 'Sentence Audio';
+    case 'image':
+      return 'Picture';
+    case 'keep':
+      return 'Keep existing template';
+    default:
+      return roles[mapping][1] || roles[mapping][0];
+  }
 }
 
 function group(...children: HTMLElement[]) {
@@ -423,7 +449,8 @@ export function openAnkiSetup(
 
   function renderPreview() {
     const { target } = data;
-    const { fields, model, mapping } = choice;
+    const { fields, model } = choice;
+    const { flags, mapping } = resolveSetupMappings(choice);
     preview.replaceChildren();
     summary.textContent = '';
     valid = false;
@@ -450,46 +477,54 @@ export function openAnkiSetup(
       'wordAudio',
       ...new Set(mapping.filter((role) => !isSetupRole(role))),
     ]);
-    addSource('SubMiner', ['sentence', 'audio', 'image', 'miscInfo']);
+    addSource('SubMiner', subMinerRoles);
     if (assigned.childElementCount) summary.append(assigned);
     if (mapping.includes('keep'))
       summary.append(
         text('p', 'Existing templates are preserved. Expand the field mappings to review them.'),
       );
 
-    const markers = additionalYomitanMarkers(target);
+    const markers = [...dictionaryRoles, ...additionalYomitanMarkers(target)];
     for (const [i, name] of fields.entries()) {
+      const flag = flags.get(name);
+      if (flag !== undefined) {
+        const label = createElement('label');
+        const output = createElement('output');
+        output.value = flag || 'Blank';
+        output.toggleAttribute('data-active', Boolean(flag));
+        label.append(text('span', name), output);
+        label.title = 'Controlled by Advanced options → Word card mode';
+        preview.append(group(label, text('span', 'SubMiner')));
+        continue;
+      }
       const old = model === target.model ? target.fields[name] : undefined;
       const role = mapping[i]!;
-      const marker = role === 'keep' ? old?.value : isSetupRole(role) ? roles[role][1] : role;
-      const flag =
-        (choice.family === 'Lapis' || choice.family === 'Kiku') &&
-        choice.kind !== 'none' &&
-        Object.values(wordFlags).includes(name);
-      const source = flag
-        ? 'SubMiner · ' + (name === wordFlags[choice.kind] ? 'set' : 'clear')
-        : role === 'sentence'
-          ? 'SubMiner'
-          : marker
-            ? target.backend + ' ' + marker
-            : role !== 'blank' && role !== 'keep'
-              ? 'SubMiner'
-              : name === 'SentenceFurigana' && mapping.includes('sentence')
-                ? 'SubMiner when the subtitle changes'
-                : 'Unused';
-      const select = picker(
+      const source = text('span', target.backend);
+      if (role === 'keep' && old?.value) {
+        source.title = old.value;
+      } else if (role === 'blank' || role === 'keep') {
+        const fillsReading = name === 'SentenceFurigana' && mapping.includes('sentence');
+        source.textContent = fillsReading ? 'SubMiner' : 'Unused';
+        if (fillsReading) source.title = 'Filled when the subtitle changes';
+      } else if (isSetupRole(role) && subMinerRoles.includes(role)) {
+        source.textContent = 'SubMiner';
+      }
+      const select = picker<FieldMapping>(
         name,
-        roleNames.filter((r) => r !== 'keep' || old),
+        [
+          { label: target.backend, items: markers },
+          { label: 'SubMiner', items: subMinerRoles },
+          { label: 'Other', items: old ? ['keep', 'blank'] : ['blank'] },
+        ],
         role,
-        (next: FieldMapping) => {
+        (next) => {
           choice.mapping[i] = next;
           renderPreview();
-          preview.querySelectorAll('select')[i]?.focus({ preventScroll: true });
+          preview.children[i]?.querySelector('select')?.focus({ preventScroll: true });
         },
-        mappingLabel,
-        markers,
+        mappingOptionLabel,
       );
-      preview.append(group(select, text('span', source)));
+      preview.append(group(select, source));
     }
     try {
       const { preserve } = buildSetupPlan(choice, target);

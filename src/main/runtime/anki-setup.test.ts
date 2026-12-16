@@ -117,6 +117,7 @@ test('test is read only and apply assigns distinct audio fields and opts out of 
   const plan = buildSetupPlan(h.choice, h.data.target);
   assert.equal(plan.templates.ExpressionAudio?.value, '{audio}');
   assert.equal(plan.templates.SentenceAudio?.value, '');
+  assert.equal(plan.templates.IsClickCard?.value, 'x');
   assert.deepEqual(plan.templates.Extra, h.data.target.fields.Extra);
   assert.equal(plan.preserve, false);
   assert.deepEqual(await h.setup({ action: 'test', choice: h.choice }), { ok: true });
@@ -130,6 +131,33 @@ test('test is read only and apply assigns distinct audio fields and opts out of 
   assert.equal(ankiConnect.isKiku.deleteDuplicateInAuto, false);
   assert.equal(ankiConnect.lapisKiku.wordCardKind, 'click');
   assert.equal(ankiConnect.isSenren.enabled, false);
+});
+
+test('word card mode overrides only the managed flags and restores manual mappings when disabled', async () => {
+  const { choice, data } = await fixture();
+  const target = data.target;
+  target.backend = 'Hachidori';
+  choice.fields.push('IsWordAndSentenceCard', 'IsSentenceCard', 'IsAudioCard');
+  target.fields.IsWordAndSentenceCard = { value: 'x', overwriteMode: 'coalesce' };
+  choice.mapping = suggestRoles(choice.fields, choice.model, data);
+  const plan = buildSetupPlan(choice, target);
+  assert.equal(plan.preserve, false);
+  assert.equal(plan.templates.IsWordAndSentenceCard?.value, '');
+  assert.equal(plan.templates.IsClickCard?.value, 'x');
+  assert.equal(plan.templates.IsSentenceCard?.value, '');
+  assert.equal(plan.templates.IsAudioCard?.value, '');
+
+  target.fields.IsAudioCard = { value: 'custom flag', overwriteMode: 'append' };
+  choice.mapping = suggestRoles(choice.fields, choice.model, data);
+  const managed = buildSetupPlan({ ...choice, kind: 'sentence' }, target);
+  assert.equal(managed.preserve, true);
+  assert.equal(managed.templates.IsAudioCard?.value, '');
+  assert.equal(managed.templates.IsSentenceCard?.value, 'x');
+  const manual = buildSetupPlan({ ...choice, kind: 'none' }, target);
+  assert.equal(manual.preserve, false);
+  assert.deepEqual(manual.templates.IsAudioCard, target.fields.IsAudioCard);
+  assert.equal(manual.templates.IsWordAndSentenceCard?.value, 'x');
+  assert.equal(manual.templates.IsClickCard?.value, '');
 });
 
 test('Yomitan marker choices save exactly and use the list from discovery', async () => {

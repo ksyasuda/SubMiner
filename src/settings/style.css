@@ -982,7 +982,7 @@ code {
 
 .setup-body .setup-row:has(> span) {
   display: grid;
-  grid-template-columns: 2fr 1fr;
+  grid-template-columns: minmax(0, 1fr) 7em;
   padding: 4px 0;
   border-bottom: 1px solid var(--line);
   overflow-wrap: anywhere;
@@ -990,10 +990,20 @@ code {
 
 .setup-body .setup-row:has(> span) label {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 2fr minmax(0, 3fr);
   align-items: center;
   gap: 10px;
   margin: 0;
+}
+
+.setup-mappings output {
+  padding: 6px 10px;
+  color: var(--muted);
+}
+
+.setup-mappings output[data-active] {
+  color: var(--ctp-teal);
+  font-weight: 700;
 }
 
 .setup-body .setup-warning,

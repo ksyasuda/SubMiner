@@ -25,7 +25,7 @@ On first run, choose **Optional setup → Set up Anki**. To return later, open *
 
 1. Pick an installed deck and note type. **Lapis** is recommended for new users. **Kiku** adds [duplicate grouping](#field-grouping-kiku-senren). You can also keep Senren or choose **Custom** for a different layout. If a note type is missing, open its guide in the assistant, download the example deck, use **File → Import** in Anki, then **Refresh**. The assistant never imports decks.
 2. Check the summary of what your dictionary and SubMiner will add. For standard Lapis cards you can go straight to **Test setup**. To change [word card mode](#word-card-type-kiku-lapis) or identify a renamed note type, open **Advanced options**.
-3. For custom fields, open **Customize field mappings**. Give Anki's first field text from the dictionary and keep word pronunciation separate from sentence audio. With Yomitan, use **Yomitan markers** in each field dropdown for options like `{glossary-brief}` and markers from your enabled dictionaries. Use **Keep template** to preserve an existing template that combines markers or adds formatting. If your note type lacks a field for sentence audio or screenshots, turn off that media option in **Mining & Anki** to avoid missing field warnings.
+3. Open **Customize field mappings** to change what goes into each field. Choose a text marker such as `{expression}` from **Yomitan** or **Hachidori** for Anki's first field. Yomitan also lists markers from enabled dictionaries. Keep word pronunciation (`{audio}`) separate from **SubMiner → Sentence Audio**. Under **SubMiner** you can also choose **Sentence**, **Picture**, or **Metadata**. Use **Other → Keep existing template** to preserve custom formatting or combined markers. If your note type lacks a field for sentence audio or screenshots, turn off that media option in **Mining & Anki** to avoid missing field warnings.
 4. **Test setup** checks AnkiConnect, the dictionary connection, and the selected deck, note type and fields without saving or adding a note. In standalone Settings or first-run setup the proxy might not be running. The assistant checks its upstream instead and tells you to test again during playback.
 5. **Apply** repeats the checks and saves the deck, field mappings and selected features in SubMiner. It sets the server and enables Anki on the active bundled Yomitan profile, or updates Hachidori's local first template even with a linked host. Switching between Lapis, Kiku and Senren takes effect without restarting SubMiner.
 
@@ -244,7 +244,9 @@ Sentence cards and audio cards (`Ctrl/Cmd+Shift+A`) always write to the `Sentenc
 
 ## Word card type (Kiku/Lapis)
 
-When `isKiku` or `isLapis` is enabled, SubMiner sets a card-type flag on word cards it fills. Choose the flag with `ankiConnect.lapisKiku.wordCardKind`:
+In the Anki Setup Assistant, choose **Advanced options → Word card mode**. Under **Customize field mappings**, the selected flag shows `x` and the others show **Blank**. These rows update as you change modes. **Apply** writes those values into the Yomitan or Hachidori template for new notes and saves the mode in SubMiner. To edit the flag mappings yourself, choose **Leave card type unchanged**.
+
+When `isKiku` or `isLapis` is enabled, SubMiner also sets the flag when it fills a word card. The mode is stored in `ankiConnect.lapisKiku.wordCardKind`.
 
 | Value               | Flag                    |
 | ------------------- | ----------------------- |

@@ -1,4 +1,8 @@
-import { CARD_KIND_FLAG_FIELDS, isWordCardKind } from '../anki-integration/card-kinds';
+import {
+  applyCardKindFlagFields,
+  CARD_KIND_FLAG_FIELDS,
+  isWordCardKind,
+} from '../anki-integration/card-kinds';
 import type { WordCardKind } from '../types/anki';
 import type { ConfigSettingsPatch, ConfigSettingsSaveResult } from '../types/settings';
 
@@ -174,30 +178,35 @@ export function suggestRoles(
   });
 }
 
+// Keep manual choices in the draft so switching back to "unchanged" restores them.
+export function resolveSetupMappings(choice: SetupChoice) {
+  const { family, kind, fields } = choice;
+  const values: Record<string, string> = {};
+  if ((family === 'Kiku' || family === 'Lapis') && kind !== 'none') {
+    applyCardKindFlagFields(values, kind, (name) => (fields.includes(name) ? name : null));
+  }
+  const flags = new Map(Object.entries(values));
+  const mapping = choice.mapping.map((role, i) => (flags.has(fields[i]!) ? 'blank' : role));
+  return { flags, mapping };
+}
+
 export function buildSetupPlan(choice: SetupChoice, target: SetupTarget) {
-  const { model, deck, fields, mapping, family, grouping, kind } = choice;
+  const { model, deck, fields, family, grouping, kind } = choice;
   const markers = new Set<FieldMapping>(additionalYomitanMarkers(target));
   if (
     !families.includes(family) ||
     !groupingModes.includes(grouping) ||
     !isWordCardKind(kind) ||
     typeof choice.deleteDuplicate !== 'boolean' ||
-    !Array.isArray(mapping) ||
-    mapping.length !== fields.length ||
-    !mapping.every((role) => typeof role === 'string' && (isSetupRole(role) || markers.has(role)))
+    !Array.isArray(choice.mapping) ||
+    choice.mapping.length !== fields.length ||
+    !choice.mapping.every(
+      (role) => typeof role === 'string' && (isSetupRole(role) || markers.has(role)),
+    )
   ) {
     throw new Error('Invalid Anki setup choices. Refresh and try again.');
   }
-  if (
-    (family === 'Kiku' || family === 'Lapis') &&
-    kind !== 'none' &&
-    fields.some(
-      (name, i) =>
-        Object.values(wordFlags).includes(name) && mapping[i] !== 'blank' && mapping[i] !== 'keep',
-    )
-  ) {
-    throw new Error('Leave card flags blank for SubMiner or choose word card mode none.');
-  }
+  const { flags, mapping } = resolveSetupMappings(choice);
   const assigned = mapping.filter(
     (role) => isSetupRole(role) && role !== 'blank' && role !== 'keep',
   );
@@ -208,13 +217,20 @@ export function buildSetupPlan(choice: SetupChoice, target: SetupTarget) {
       const role = mapping[index]!;
       const old = previous[name];
       if (role === 'keep' && !old) throw new Error('Missing template for ' + name);
-      const value = role === 'keep' ? old!.value : isSetupRole(role) ? roles[role][1] : role;
+      const value =
+        flags.get(name) ??
+        (role === 'keep' ? old!.value : isSetupRole(role) ? roles[role][1] : role);
       return [name, { value, overwriteMode: old?.overwriteMode ?? 'coalesce' }];
     }),
   );
   const first = fields[0];
   const mediaMappings: FieldMapping[] = ['wordAudio', '{screenshot}', '{clipboard-image}'];
-  if (!first || !templates[first]?.value.trim() || mediaMappings.includes(mapping[0]!)) {
+  if (
+    !first ||
+    flags.has(first) ||
+    !templates[first]?.value.trim() ||
+    mediaMappings.includes(mapping[0]!)
+  ) {
     throw new Error('Map the first Anki field (' + first + ') to text supplied by the dictionary.');
   }
   const settings: Record<string, string | boolean> = { deck };
@@ -253,6 +269,7 @@ export function buildSetupPlan(choice: SetupChoice, target: SetupTarget) {
       ([name, row]) =>
         row.value &&
         row.value !== templates[name]?.value &&
+        !(flags.has(name) && row.value === 'x') &&
         !dictionaryPresets.has(row.value) &&
         !isSentenceReadingPreset(name, row.value),
     );

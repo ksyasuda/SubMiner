@@ -82,14 +82,31 @@ test(
       await page.evaluate(`${setupButton('Refresh')}.click()`);
       await waitForCheck();
       await page.evaluate(`${mappingDetails}.open = true`);
-      const sentenceSource = await page.evaluate<string>(
-        `[...${mappingDetails}.querySelectorAll('.setup-row')].find(row => row.querySelector('label > span').textContent === 'Sentence').querySelector(':scope > span').textContent`,
-      );
-      assert.equal(sentenceSource, 'SubMiner');
+      const rows = await page.evaluate<Record<string, string[]>>(`Object.fromEntries(
+        [...${mappingDetails}.querySelectorAll('.setup-row')].map(row => [
+          row.querySelector('label > span').textContent,
+          [row.querySelector('option:checked, output').textContent, row.querySelector(':scope > span').textContent],
+        ])
+      )`);
+      assert.deepEqual(rows.Expression, ['{expression}', 'Yomitan']);
+      assert.deepEqual(rows.ExpressionAudio, ['{audio}', 'Yomitan']);
+      assert.deepEqual(rows.Sentence, ['Sentence', 'SubMiner']);
+      assert.deepEqual(rows.SentenceAudio, ['Sentence Audio', 'SubMiner']);
+      assert.deepEqual(rows.Picture, ['Picture', 'SubMiner']);
+      assert.deepEqual(rows.IsWordAndSentenceCard, ['x', 'SubMiner']);
+      assert.deepEqual(rows.IsClickCard, ['Blank', 'SubMiner']);
       const glossary = `[...${mappingDetails}.querySelectorAll('select')].find(select => select.labels[0].firstChild.textContent === 'Glossary')`;
-      const markers = await page.evaluate<string[]>(
-        `[...${glossary}.querySelector('optgroup[label="Yomitan markers"]').children].map(option => option.value)`,
-      );
+      const groups = await page.evaluate<Record<string, string[]>>(`Object.fromEntries(
+        [...${glossary}.querySelectorAll('optgroup')].map(group => [
+          group.label, [...group.children].map(option => option.textContent),
+        ])
+      )`);
+      assert.deepEqual(Object.keys(groups), ['Yomitan', 'SubMiner', 'Other']);
+      assert.deepEqual(groups.SubMiner, ['Sentence', 'Sentence Audio', 'Picture', 'Metadata']);
+      assert.ok(groups.Other?.includes('Leave blank'));
+      const markers = groups.Yomitan!;
+      assert.equal(markers.filter((marker) => marker === '{expression}').length, 1);
+      assert.ok(!markers.includes('{sentence}'));
       assert.ok(markers.includes('{glossary-brief}'));
       assert.ok(markers.includes('{single-glossary-subminer-e2e-fixture}'));
       await page.evaluate(`(() => {
@@ -132,6 +149,7 @@ test(
       assert.equal(target.fields.Sentence?.value, '{sentence}');
       assert.equal(target.fields.SentenceAudio?.value, '');
       assert.equal(target.fields.Glossary?.value, '{glossary-brief}');
+      assert.equal(target.fields.IsWordAndSentenceCard?.value, 'x');
       session.anki.models.push('Kiku', 'Custom note');
       await click('.setup-entry button');
       await waitForCheck();
@@ -147,6 +165,22 @@ test(
       await choose('Note type', 'Kiku');
       await waitForCheck();
       assert.equal(await page.evaluate(`${mappingDetails}.open || ${advanced}.open`), false);
+      await page.evaluate(`${mappingDetails}.open = ${advanced}.open = true`);
+      await choose('Word card mode', 'none');
+      await choose('IsClickCard', '{glossary-brief}');
+      await choose('Word card mode', 'click');
+      const flags = `[...${mappingDetails}.querySelectorAll('output')].map(output => output.value)`;
+      assert.deepEqual(await page.evaluate(flags), ['Blank', 'x', 'Blank', 'Blank']);
+      await choose('Word card mode', 'none');
+      assert.deepEqual(await page.evaluate(flags), []);
+      assert.equal(
+        await page.evaluate(`[...${mappingDetails}.querySelectorAll('select')].find(
+          select => select.labels[0].firstChild.textContent === 'IsClickCard'
+        ).value`),
+        '{glossary-brief}',
+      );
+      await choose('Word card mode', 'audio');
+      assert.deepEqual(await page.evaluate(flags), ['Blank', 'Blank', 'Blank', 'x']);
       assert.equal(await page.evaluate("!!document.querySelector('.setup-delete')"), false);
       await choose('Duplicate field grouping', 'auto');
       assert.equal(
@@ -154,6 +188,11 @@ test(
         false,
       );
       await apply();
+      const savedFlags =
+        await page.evaluate(`window.configSettingsAPI.ankiSetup({ action: 'discover' })
+        .then(r => ['IsWordAndSentenceCard', 'IsClickCard', 'IsSentenceCard', 'IsAudioCard']
+          .map(name => r.discovery.target.fields[name].value))`);
+      assert.deepEqual(savedFlags, ['', '', '', 'x']);
       await click('#saveButton');
       await page.waitFor(`${saveLabel} === 'Save'`, { description: 'saving the pending edit' });
       const values = await page.evaluate<Record<string, unknown>>(
@@ -161,6 +200,7 @@ test(
       );
       assert.equal(values[unrelated], false);
       assert.equal(values['ankiConnect.isKiku.enabled'], true);
+      assert.equal(values['ankiConnect.lapisKiku.wordCardKind'], 'audio');
       assert.equal(values['ankiConnect.isLapis.enabled'], false);
       assert.equal(values['ankiConnect.isKiku.fieldGrouping'], 'auto');
       assert.equal(values['ankiConnect.isKiku.deleteDuplicateInAuto'], false);
