@@ -1,4 +1,5 @@
 import test from 'node:test';
+import type { LookupStatus } from '../../core/services/tokenizer/dictionary-library';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -194,6 +195,33 @@ test('setup service auto-completes legacy installs with config and dictionaries'
     assert.equal(snapshot.state.completionSource, 'legacy_auto_detected');
     assert.equal(snapshot.dictionaryCount, 2);
     assert.equal(snapshot.canFinish, true);
+  });
+});
+
+test('setup rechecks active term dictionaries before auto-completing or finishing', async () => {
+  await withTempDir(async (configDir) => {
+    fs.writeFileSync(path.join(configDir, 'config.jsonc'), '{}');
+    let status: LookupStatus = 'frequency';
+    const service = createFirstRunSetupService({
+      configDir,
+      getYomitanDictionaryCount: async () => 1,
+      getDictionaryView: async () => ({
+        items: [],
+        failures: new Map(),
+        lookup: { status, message: status },
+      }),
+      detectPluginInstalled: () => false,
+    });
+    assert.equal((await service.ensureSetupStateInitialized()).state.status, 'incomplete');
+    status = 'verified';
+    assert.equal((await service.getDictionaryStatus()).canFinish, true);
+    for (status of ['disabled', 'frequency', 'unavailable', 'missing', 'supplemental'] as const) {
+      const snapshot = await service.markSetupCompleted();
+      assert.equal(snapshot.canFinish, false, status);
+      assert.equal(snapshot.state.status, 'incomplete', status);
+    }
+    status = 'unverified';
+    assert.equal((await service.markSetupCompleted()).state.status, 'completed');
   });
 });
 
@@ -456,9 +484,13 @@ test('setup service marks cancelled when popup closes before completion', async 
     fs.mkdirSync(configDir, { recursive: true });
     fs.writeFileSync(path.join(configDir, 'config.jsonc'), '{}');
 
+    let probes = 0;
     const service = createFirstRunSetupService({
       configDir,
-      getYomitanDictionaryCount: async () => 0,
+      getYomitanDictionaryCount: async () => {
+        probes++;
+        return 0;
+      },
       detectPluginInstalled: () => true,
       installPlugin: async () => ({
         ok: true,
@@ -471,8 +503,10 @@ test('setup service marks cancelled when popup closes before completion', async 
 
     await service.ensureSetupStateInitialized();
     await service.markSetupInProgress();
+    const previousProbes = probes;
     const cancelled = await service.markSetupCancelled();
-    assert.equal(cancelled.state.status, 'cancelled');
+    assert.equal(cancelled.status, 'cancelled');
+    assert.equal(probes, previousProbes);
   });
 });
 

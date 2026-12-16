@@ -880,27 +880,14 @@ function buildDeltaSectionWithClaude(
   return validateDeltaOutput(runClaude(prompt, CLAUDE_CLI_ARGS));
 }
 
-function stripDetailsBlocks(body: string): string {
-  return body.replace(/<details>[\s\S]*?<\/details>\s*/gm, '').trim();
-}
-
-function buildReleaseSection(
-  version: string,
-  date: string,
-  fragments: ChangeFragment[],
-  deps?: ChangelogFsDeps,
-): string {
-  if (fragments.length === 0) {
-    throw new Error('No changelog fragments found in changes/.');
+function stableHighlights(body: string): string {
+  const highlights = body.replace(/<details>[\s\S]*?<\/details>\s*/g, '').trim();
+  if (!highlights || /<\/?details>|^### Internal\s*$/m.test(highlights)) {
+    throw new Error(
+      'Check the stable changelog for empty highlights or an incomplete Internal section.',
+    );
   }
-
-  const polished = polishFragmentsWithClaude(fragments, {
-    mode: 'changelog',
-    version,
-    date,
-    deps,
-  });
-  return [`## v${version} (${date})`, '', polished, ''].join('\n');
+  return highlights;
 }
 
 function ensureChangelogHeader(existingChangelog: string): string {
@@ -1034,7 +1021,6 @@ export function writeChangelogArtifacts(options?: ChangelogOptions): {
   const version = resolveVersion(options ?? {});
   const date = resolveDate(options?.date);
   const fragments = readChangeFragments(cwd, options?.deps);
-  const contributions = resolveContributionsForFragments(fragments, cwd, options?.deps);
   const existingChangelogPath = path.join(cwd, 'CHANGELOG.md');
   const existingChangelog = existsSync(existingChangelogPath)
     ? readFileSync(existingChangelogPath, 'utf8')
@@ -1042,28 +1028,27 @@ export function writeChangelogArtifacts(options?: ChangelogOptions): {
   const outputPaths = resolveChangelogOutputPaths({ cwd });
   const existingReleaseSection = extractReleaseSectionBody(existingChangelog, version);
   if (existingReleaseSection !== null) {
-    log(`Existing section found for v${version}; skipping changelog prepend.`);
-    for (const fragment of fragments) {
-      rmSync(fragment.path);
-      log(`Removed ${fragment.path}`);
+    if (fragments.length > 0) {
+      throw new Error(
+        `CHANGELOG already contains v${version}. Refusing to consume pending fragments. Check the target version or use changelog:release-notes to regenerate notes only.`,
+      );
     }
-
-    const releaseNotesPath = writeReleaseNotesFile(
-      cwd,
-      stripDetailsBlocks(existingReleaseSection),
-      options?.deps,
-      { contributions },
-    );
-    log(`Generated ${releaseNotesPath}`);
-
-    return {
-      deletedFragmentPaths: fragments.map((fragment) => fragment.path),
-      outputPaths,
-      releaseNotesPath,
-    };
+    const releaseNotesPath = writeReleaseNotesForVersion(options);
+    return { deletedFragmentPaths: [], outputPaths, releaseNotesPath };
   }
 
-  const releaseSection = buildReleaseSection(version, date, fragments, options?.deps);
+  if (fragments.length && fragments.every((fragment) => fragment.type === 'internal')) {
+    throw new Error('No user-facing changelog fragments found in changes/.');
+  }
+  const contributions = resolveContributionsForFragments(fragments, cwd, options?.deps);
+  const polished = polishFragmentsWithClaude(fragments, {
+    mode: 'changelog',
+    version,
+    date,
+    deps: options?.deps,
+  });
+  const highlights = stableHighlights(polished);
+  const releaseSection = [`## v${version} (${date})`, '', polished, ''].join('\n');
   const nextChangelog = prependReleaseSection(existingChangelog, releaseSection, version);
 
   for (const outputPath of outputPaths) {
@@ -1072,13 +1057,7 @@ export function writeChangelogArtifacts(options?: ChangelogOptions): {
     log(`Updated ${outputPath}`);
   }
 
-  const releaseNotesBody = polishFragmentsWithClaude(fragments, {
-    mode: 'release-notes',
-    version,
-    date,
-    deps: options?.deps,
-  });
-  const releaseNotesPath = writeReleaseNotesFile(cwd, releaseNotesBody, options?.deps, {
+  const releaseNotesPath = writeReleaseNotesFile(cwd, highlights, options?.deps, {
     contributions,
   });
   log(`Generated ${releaseNotesPath}`);
@@ -1316,7 +1295,7 @@ export function writeReleaseNotesForVersion(options?: ChangelogOptions): string 
     ? extractContributorSections(readFileSync(releaseNotesPath, 'utf8'))
     : [];
 
-  return writeReleaseNotesFile(cwd, stripDetailsBlocks(changes), options?.deps, {
+  return writeReleaseNotesFile(cwd, stableHighlights(changes), options?.deps, {
     contributorSections,
   });
 }

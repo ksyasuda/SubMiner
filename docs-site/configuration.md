@@ -61,7 +61,7 @@ These apply live:
 - `ankiConnect.deck`, `ankiConnect.fields.*`, `ankiConnect.behavior.autoUpdateNewCards`
 - `ankiConnect.media.normalizeAudio`, `media.mirrorMpvVolume`, `media.reviewTiming`
 - `ankiConnect.knownWords` (`highlightEnabled`, `refreshMinutes`, `addMinedWordsImmediately`, `matchMode`, `decks`) and `ankiConnect.nPlusOne.*`
-- `ankiConnect.isLapis.sentenceCardModel`, `isKiku.fieldGrouping`, `isSenren.fieldGrouping`, `lapisKiku.wordCardKind`
+- `ankiConnect.isLapis` (`enabled`, `sentenceCardModel`), `ankiConnect.isKiku` and `ankiConnect.isSenren` (`enabled`, `fieldGrouping`, `deleteDuplicateInAuto`), and `ankiConnect.lapisKiku.wordCardKind`
 
 These are read at the start of the next operation, so changes take effect on the next request or run: `jimaku`, `tmdb`, `subsync`, `subtitleGeneration`, `notifications`, `jellyfin.episodePlaylist`.
 
@@ -479,7 +479,7 @@ Search and download Japanese subtitles from [Jimaku](https://jimaku.cc). See [Ji
 
 | Key                                         | Default               | What it does                                                                      |
 | ------------------------------------------- | --------------------- | --------------------------------------------------------------------------------- |
-| `jimaku.apiKey`                             | `""`                  | Required for searches unless `apiKeyCommand` supplies it                           |
+| `jimaku.apiKey`                             | `""`                  | Required for searches unless `apiKeyCommand` supplies it                          |
 | `jimaku.apiKeyCommand`                      | `""`                  | Shell command that prints the key. Use instead of `apiKey`                        |
 | `jimaku.apiBaseUrl`                         | `"https://jimaku.cc"` | API base URL                                                                      |
 | `jimaku.languagePreference`                 | `"ja"`                | Preferred language: `ja`, `en`, or `none`                                         |
@@ -599,7 +599,7 @@ Records watch sessions, subtitle lines, and mining in a local SQLite database th
 | `immersionTracking.queueCap`                     | `1000`       | Queue size. The oldest writes drop when full                      |
 | `immersionTracking.payloadCapBytes`              | `256`        | Maximum event payload size before truncation                      |
 | `immersionTracking.maintenanceIntervalMs`        | `86400000`   | How often pruning and rollups run (24 h)                          |
-| `immersionTracking.retentionMode`                | `"preset"`   | [Presets and explicit overrides](/immersion-tracking#retention)    |
+| `immersionTracking.retentionMode`                | `"preset"`   | [Presets and explicit overrides](/immersion-tracking#retention)   |
 | `immersionTracking.retentionPreset`              | `"balanced"` | `minimal`, `balanced`, or `deep-history`                          |
 | `immersionTracking.retention.eventsDays`         | `0`          | Days to keep raw events. `0` keeps everything                     |
 | `immersionTracking.retention.telemetryDays`      | `0`          | Days to keep telemetry                                            |

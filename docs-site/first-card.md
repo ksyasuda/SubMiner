@@ -8,7 +8,7 @@ description: Connect Yomitan to AnkiConnect, set up the Lapis note type, and che
 Turn one Japanese subtitle into an Anki card with a definition, sentence, audio clip, and screenshot. This walkthrough uses SubMiner's bundled Yomitan and the Lapis note type. If you already use Hachidori, follow the [Hachidori setup](#using-hachidori) below.
 
 ::: tip Before you start
-Finish [Installation](/installation) first, including installing a term dictionary (such as Jitendex) and downloading FFmpeg in first-run setup so cards can include audio and screenshots.
+Finish [Installation](/installation) first, including installing a term dictionary (**Jitendex**, **JMdict**, or both) with **Verified** lookups and downloading FFmpeg in first-run setup so cards can include audio and screenshots.
 :::
 
 ## 1. Prepare Anki {#_2-prepare-anki}
@@ -18,6 +18,10 @@ Finish [Installation](/installation) first, including installing a term dictiona
 3. Choose or create a deck for your words. The **deck** is where you study them. The **note type** determines which fields each note has and how Anki displays them.
 
 ## 2. Connect Yomitan to your deck {#_3-connect-yomitan-to-your-deck}
+
+Check the [Anki setup options for your version](/anki-integration#prerequisites). If you already connected your deck and mapped the Lapis fields, [add a word](#_4-add-a-word). Otherwise, follow the manual steps below.
+
+### Manual Yomitan setup
 
 Open SubMiner's dictionary settings with `Alt+Shift+Y`. Under **Anki**, turn on **Enable Anki integration**. SubMiner sets the server address for you.
 
@@ -29,7 +33,7 @@ Open **Configure Anki flashcards…**. On the **Expression** tab, select your **
 | -------------------------------- | -------------------------------------------------- |
 | Expression                       | `{expression}`                                     |
 | ExpressionReading                | `{reading}`                                        |
-| ExpressionFurigana               | `{furigana}`                                       |
+| ExpressionFurigana               | `{furigana-plain}`                                 |
 | Glossary                         | `{glossary}`                                       |
 | ExpressionAudio                  | `{audio}` for dictionary pronunciation             |
 | Sentence                         | `{sentence}`. SubMiner fills in the subtitle line. |
@@ -41,7 +45,7 @@ Clear any automatic `{sentence-furigana}` value in **SentenceFurigana** so a lat
 
 If you [selected Hachidori](/dictionaries#hachidori-setup), skip the Yomitan steps. Import a term dictionary in Hachidori or link a dictionary host. Set your deck in SubMiner's **Mining & Anki** settings. With Anki running, open Hachidori settings and check the first Anki template. Choose your note type if several match. Keep the [SubMiner proxy](/anki-integration#hachidori-settings-from-subminer) enabled for media.
 
-## 3. Add a word
+## 3. Add a word {#_4-add-a-word}
 
 Open a video with Japanese text subtitles. Replace the example path with your own file.
 

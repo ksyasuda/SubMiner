@@ -1,3 +1,4 @@
+import type { SetupRequest, SetupResult } from '../shared/anki-setup';
 import type { ConfigValidationWarning } from './config';
 
 export type ConfigSettingsCategory =
@@ -87,6 +88,7 @@ export interface ConfigSettingsSaveResult {
 }
 
 export interface ConfigSettingsAPI {
+  openDictionarySetup(): Promise<boolean>;
   getSnapshot(): Promise<ConfigSettingsSnapshot>;
   savePatch(patch: ConfigSettingsPatch): Promise<ConfigSettingsSaveResult>;
   openSettingsFile(): Promise<boolean>;
@@ -100,6 +102,8 @@ export interface ConfigSettingsAPI {
     draftUrl?: string,
   ): Promise<ConfigSettingsAnkiListResult>;
   getYomitanAnkiDeckName(): Promise<ConfigSettingsAnkiDeckResult>;
+  onOpenAnkiSetup(callback: () => void): void;
+  ankiSetup(request: SetupRequest): Promise<SetupResult>;
 }
 
 export interface ConfigSettingsAnkiListResult {

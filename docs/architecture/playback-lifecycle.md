@@ -3,7 +3,7 @@
 # Playback lifecycle
 
 Status: active
-Last verified: 2026-12-12
+Last verified: 2026-12-15
 Owner: Kyle Yasuda
 Read when: tracing the launcher handoff, app lifecycle, or subtitle prefetch
 
@@ -58,6 +58,22 @@ The sockets in this flow are described in [IPC + runtime contracts](../../docs-s
 5. The playback assembly routes mpv property changes to the subtitle pipeline. `SubtitleProcessingController` normalizes, tokenizes, and merges text for the renderer. See [overlay priming](./subtitle-overlay-priming.md) when the overlay opens on an existing cue.
 6. On quit, unload plugins before their dependencies. Cleanup closes windows, shortcuts, watchers, sockets, and integration services and flushes immersion writes to SQLite.
 
+## Jellyfin playlist handoff
+
+[Playlist setup](../../src/main/runtime/jellyfin-episode-playlist.ts) waits for the first
+`time-pos` before inserting neighboring episodes. mpv starts them itself.
+`adoptQueuedEpisode` in [playback launch](../../src/main/runtime/jellyfin-playback-launch.ts)
+recognizes the path, switches reporting and subtitles, and supplies metadata before
+immersion tracking starts a session. Avoid a second `loadfile`. The
+`subminer-managed-playlist-entries` message tells the Lua plugin to skip
+subtitle rearming and overlay auto-start for managed entries.
+
+Always give entries a display title because the URL carries an API key.
+mpv 0.42+ accepts per-file options and writable `playlist/N/title`. With older
+players advertising `user-data/subminer/playlist-entry-options`, the app uses
+an in-memory M3U with an `#EXTINF` title. The plugin's `on_load` hook applies
+options received through `subminer-playlist-entry-options`.
+
 ## State ownership
 
 [Domain assemblies](./domains.md) own mutable state. For reducer-driven domains such as AniList, use the transition helpers in `src/main/state.ts`. Test both the change and the metadata that must survive it. See [layering](./layering.md) for typed IPC and CLI slices.
@@ -66,7 +82,7 @@ The sockets in this flow are described in [IPC + runtime contracts](../../docs-s
 
 SubMiner tokenizes upcoming subtitle lines before they appear, so they render from a warm cache. `SubtitlePrefetchService` (`src/core/services/subtitle-prefetch.ts`) gets the cue list from an external subtitle file or uses FFmpeg to extract an embedded text track from local media. It parses the cues with `subtitle-cue-parser.ts`, picks a window of upcoming lines from the playback position, and tokenizes them through the live pipeline, storing results in the `SubtitleProcessingController` cache.
 
-The prefetcher pauses while SubMiner processes the current line. It recomputes its window on seek and re-prefetches when the cache is invalidated, for example after a word is marked known.
+The [subtitle pipeline](./subtitle-pipeline.md) continues warming beyond the priority window. The prefetcher pauses while SubMiner processes the current line. It recomputes its window on seek and re-prefetches when the cache is invalidated, for example after a word is marked known.
 
 ```mermaid
 flowchart TB

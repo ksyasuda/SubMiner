@@ -1,3 +1,5 @@
+import type { DictionarySubmission, DictionaryView } from './dictionary-onboarding';
+import { escapeHtml, lookupLabels, renderDictionaryOptions } from './dictionary-onboarding-html';
 import type { FfmpegSetupStatus } from '../../core/services/managed-ffmpeg';
 import type { HachidoriHostStatus } from '../../shared/hachidori-sharing';
 import type { DictionaryBackend } from '../../types/config';
@@ -27,6 +29,7 @@ type FirstRunSetupWindowLike = FocusableWindowLike & {
 };
 
 export type FirstRunSetupSubmission =
+  | DictionarySubmission
   | { action: 'configure-mpv-executable-path'; mpvExecutablePath: string }
   | {
       action: 'configure-windows-mpv-shortcuts';
@@ -43,6 +46,7 @@ export type FirstRunSetupSubmission =
         | 'install-ffmpeg'
         | 'open-yomitan-settings'
         | 'open-config-settings'
+        | 'open-anki-setup'
         | 'refresh'
         | 'finish';
     };
@@ -50,6 +54,7 @@ export type FirstRunSetupSubmission =
 export type FirstRunSetupAction = FirstRunSetupSubmission['action'];
 
 export interface FirstRunSetupHtmlModel {
+  dictionaryView?: DictionaryView;
   dictionaryBackend?: DictionaryBackend;
   hachidoriHost?: HachidoriHostStatus;
   configReady: boolean;
@@ -72,14 +77,6 @@ export interface FirstRunSetupHtmlModel {
   commandLineLauncher: CommandLineLauncherSnapshot;
   ffmpeg: FfmpegSetupStatus;
   message: string | null;
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
 }
 
 function renderStatusBadge(value: string, tone: 'ready' | 'warn' | 'muted' | 'danger'): string {
@@ -212,13 +209,12 @@ function renderFfmpegCard(ffmpeg: FfmpegSetupStatus): string {
     </div>`;
 }
 
-function renderSetupStatus(
-  model: Omit<SetupDictionaryStatus, 'dictionaryBackend'> & {
-    dictionaryBackend?: DictionaryBackend;
-    message?: string | null;
-  },
-  hasLegacyPlugin: boolean,
-): string {
+type SetupStatusModel = Omit<SetupDictionaryStatus, 'dictionaryBackend'> & {
+  dictionaryBackend?: DictionaryBackend;
+  message?: string | null;
+};
+
+function renderSetupStatus(model: SetupStatusModel, hasLegacyPlugin: boolean): string {
   const dictionaryName = model.dictionaryBackend === 'hachidori' ? 'Hachidori' : 'Yomitan';
   const host = model.hachidoriHost;
   const finishButtonLabel =
@@ -231,24 +227,34 @@ function renderSetupStatus(
         : model.externalYomitanConfigured
           ? 'External profile configured. SubMiner is reusing that Yomitan profile for this setup run.'
           : `${model.dictionaryCount} installed`;
+  const view = model.dictionaryView;
+  const verified = view ? view.lookup.status === 'verified' : model.dictionaryCount >= 1;
   const yomitanBadgeLabel = model.externalYomitanConfigured
-    ? 'External'
-    : model.dictionaryCount >= 1
-      ? 'Ready'
-      : 'Missing';
-  const yomitanBadgeTone = model.externalYomitanConfigured
-    ? 'ready'
-    : model.dictionaryCount >= 1
-      ? 'ready'
-      : 'warn';
+    ? 'Read-only'
+    : view
+      ? lookupLabels[view.lookup.status]
+      : verified
+        ? 'Ready'
+        : 'Missing';
+  const yomitanBadgeTone = model.externalYomitanConfigured || verified ? 'ready' : 'warn';
   const blockerMessage = getFirstRunSetupCompletionMessage(model);
+  const options = view
+    ? renderDictionaryOptions(
+        model.dictionaryBackend ?? 'yomitan',
+        view,
+        host?.kind === 'connected',
+        model.canFinish,
+      )
+    : '';
   const footerMessage = blockerMessage
     ? blockerMessage
     : model.canFinish
       ? model.externalYomitanConfigured
-        ? 'Finish stays unlocked while SubMiner is reusing an external Yomitan profile. If you later launch without yomitan.externalProfilePath, setup will require at least one internal dictionary.'
-        : 'Ready to finish setup.'
-      : `Finish stays locked until ${dictionaryName} reports at least one installed dictionary.`;
+        ? 'Finish stays unlocked while SubMiner is reusing an external Yomitan profile. If you remove yomitan.externalProfilePath, enable a term dictionary in bundled Yomitan.'
+        : verified
+          ? 'Ready to finish setup.'
+          : 'You can finish with your current library or add a term dictionary.'
+      : `Enable a term dictionary in ${dictionaryName} before finishing setup.`;
 
   return `
     <div class="card">
@@ -262,17 +268,19 @@ function renderSetupStatus(
       <div>
         <strong>${dictionaryName} dictionaries</strong>
         <div class="meta">${escapeHtml(yomitanMeta)}</div>
+        ${view ? `<div class="meta">${escapeHtml(view.lookup.message)}</div>` : ''}
       </div>
       ${renderStatusBadge(yomitanBadgeLabel, yomitanBadgeTone)}
     </div>
+    ${options}
     <div class="actions">
-      <button onclick="window.location.href='subminer://first-run-setup?action=open-yomitan-settings'">Open ${dictionaryName} Settings</button>
+      <button ${model.externalYomitanConfigured ? 'disabled' : ''} onclick="window.location.href='subminer://first-run-setup?action=open-yomitan-settings'">Open ${dictionaryName} Settings</button>
       <button class="ghost" onclick="window.location.href='subminer://first-run-setup?action=refresh'">Refresh status</button>
       <button onclick="window.location.href='subminer://first-run-setup?action=open-config-settings'">Open SubMiner Settings</button>
       <button class="primary" ${model.canFinish ? '' : 'disabled'} onclick="window.location.href='subminer://first-run-setup?action=finish'">${finishButtonLabel}</button>
     </div>
-    <div class="message">${model.message ? escapeHtml(model.message) : ''}</div>
-    <div class="footer">${escapeHtml(footerMessage)}</div>`;
+    <div class="message" id="dictionary-progress">${model.message ? escapeHtml(model.message) : ''}</div>
+    ${footerMessage === view?.lookup.message ? '' : `<div class="footer">${escapeHtml(footerMessage)}</div>`}`;
 }
 
 export function buildFirstRunSetupHtml(model: FirstRunSetupHtmlModel): string {
@@ -384,7 +392,7 @@ export function buildFirstRunSetupHtml(model: FirstRunSetupHtmlModel): string {
       ? `
     <div class="card block">
       <strong>Dictionary source</strong>
-      <p class="meta">Import dictionaries through Hachidori Settings to keep them in SubMiner, or connect to an existing library below.</p>
+      <p class="meta">Install locally in SubMiner or connect to an existing library below.</p>
       <details class="external-host"${linked ? ' open' : ''}>
       <summary>Use an external dictionary host</summary>
       <p class="meta">Connect to Hachidori in another app, browser, or Docker container to use the dictionaries already installed there. You won't need to import a second copy into SubMiner.</p>
@@ -590,6 +598,29 @@ export function buildFirstRunSetupHtml(model: FirstRunSetupHtmlModel): string {
       cursor: not-allowed;
       opacity: 0.55;
     }
+    .dictionary-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .dictionary-options summary { cursor: pointer; }
+    .dictionary-options summary::marker { color: var(--blue); }
+    .dictionary-options summary .meta { float: inline-end; }
+    .dictionary-options input { accent-color: var(--blue); }
+    .dictionary-options select {
+      max-width: 100%;
+      border: 1px solid var(--surface-strong);
+      background: var(--mantle);
+      border-radius: 8px;
+      padding: 6px;
+    }
+    @media (max-height: 650px) {
+      main { padding: 10px 14px; }
+      .card { padding: 8px 10px; margin-bottom: 6px; }
+      .actions, .inline-actions { margin-top: 8px; }
+      button { padding: 8px 10px; }
+    }
     .message {
       margin-top: 12px;
       color: var(--muted);
@@ -618,6 +649,12 @@ export function buildFirstRunSetupHtml(model: FirstRunSetupHtmlModel): string {
     ${legacyPluginCard}
     ${hostCard}
     <div class="section-head"><h2>Optional setup</h2></div>
+    <div class="card">
+      <div><strong>Mine cards with Anki</strong>
+        <div class="meta">Connect your deck before finishing setup. Start with Lapis or choose Kiku for duplicate grouping.</div>
+      </div>
+      <button onclick="window.location.href='subminer://first-run-setup?action=open-anki-setup'">Set up Anki</button>
+    </div>
     ${renderFfmpegCard(model.ffmpeg)}
     ${mpvExecutablePathCard}
     ${windowsShortcutCard}
@@ -633,6 +670,10 @@ export function parseFirstRunSetupSubmissionUrl(rawUrl: string): FirstRunSetupSu
   }
   const parsed = new URL(rawUrl);
   const action = parsed.searchParams.get('action');
+  if (action === 'install-dictionaries') return { action, ids: parsed.searchParams.getAll('id') };
+  if (action === 'import-dictionary') return { action };
+  if (action === 'enable-dictionary')
+    return { action, title: parsed.searchParams.get('title') ?? '' };
   if (
     action !== 'link-hachidori-host' &&
     action !== 'unlink-hachidori-host' &&
@@ -644,6 +685,7 @@ export function parseFirstRunSetupSubmissionUrl(rawUrl: string): FirstRunSetupSu
     action !== 'install-ffmpeg' &&
     action !== 'open-yomitan-settings' &&
     action !== 'open-config-settings' &&
+    action !== 'open-anki-setup' &&
     action !== 'refresh' &&
     action !== 'finish'
   ) {
@@ -705,6 +747,10 @@ export function createHandleFirstRunSetupNavigationHandler(deps: {
   };
 }
 
+type DictionaryRefresh = SetupDictionaryStatus & {
+  message?: string | null;
+};
+
 export function createOpenFirstRunSetupWindowHandler<
   TWindow extends FirstRunSetupWindowLike,
 >(deps: {
@@ -712,11 +758,13 @@ export function createOpenFirstRunSetupWindowHandler<
   createSetupWindow: () => TWindow;
   getSetupSnapshot: () => Promise<FirstRunSetupHtmlModel>;
   buildSetupHtml: (model: FirstRunSetupHtmlModel) => string;
+  onPageLoaded?: () => void;
   parseSubmissionUrl: (rawUrl: string) => FirstRunSetupSubmission | null;
   handleAction: (submission: FirstRunSetupSubmission) => Promise<{
     closeWindow?: boolean;
     skipRender?: boolean;
-    refreshOnFocus?: () => Promise<SetupDictionaryStatus>;
+    refreshOnFocus?: () => Promise<DictionaryRefresh>;
+    dictionaryResult?: { refresh: () => Promise<DictionaryRefresh>; message?: string | null };
   } | void>;
   markSetupInProgress: () => Promise<unknown>;
   markSetupCancelled: () => Promise<unknown>;
@@ -729,7 +777,12 @@ export function createOpenFirstRunSetupWindowHandler<
   encodeURIComponent: (value: string) => string;
   logError: (message: string, error: unknown) => void;
 }) {
-  return (): void => {
+  // An import can outlive its window. Deliver its result to the current setup page.
+  let showDictionaryResult:
+    | ((status: DictionaryRefresh | undefined, message?: string | null) => Promise<void>)
+    | undefined;
+
+  return ({ fromSettings = false } = {}): void => {
     if (deps.maybeFocusExistingSetupWindow()) {
       return;
     }
@@ -739,12 +792,14 @@ export function createOpenFirstRunSetupWindowHandler<
     setupWindow.show?.();
     setupWindow.focus();
 
+    let lastStatus: SetupStatusModel | undefined;
     let hasLegacyPlugin = false;
     const render = async (): Promise<void> => {
       const model = await deps.getSetupSnapshot();
       if (setupWindow.isDestroyed()) {
         return;
       }
+      lastStatus = model;
       hasLegacyPlugin = Boolean(model.legacyMpvPluginPaths?.length);
       const html = deps.buildSetupHtml(model);
       if (setupWindow.isDestroyed()) {
@@ -752,6 +807,7 @@ export function createOpenFirstRunSetupWindowHandler<
       }
       await setupWindow.loadURL(`data:text/html;charset=utf-8,${deps.encodeURIComponent(html)}`);
       if (!setupWindow.isDestroyed()) {
+        deps.onPageLoaded?.();
         setupWindow.show?.();
         setupWindow.focus();
       }
@@ -760,7 +816,15 @@ export function createOpenFirstRunSetupWindowHandler<
     // Only the first return from dictionary settings needs a check. Leave the
     // forms in place and discard a slow result if another action supersedes it.
     let actionId = 0;
-    let refreshOnFocus: (() => Promise<SetupDictionaryStatus>) | undefined;
+    let refreshOnFocus: (() => Promise<DictionaryRefresh>) | undefined;
+    const updateStatus = (status: SetupStatusModel) => {
+      if (setupWindow.isDestroyed()) return;
+      lastStatus = status;
+      const html = renderSetupStatus(status, hasLegacyPlugin);
+      return setupWindow.webContents.executeJavaScript(
+        `document.getElementById('setup-status').innerHTML = ${JSON.stringify(html)};`,
+      );
+    };
     setupWindow.on('focus', () => {
       if (!refreshOnFocus) return;
       const refresh = refreshOnFocus;
@@ -768,11 +832,7 @@ export function createOpenFirstRunSetupWindowHandler<
       const currentAction = actionId;
       void refresh()
         .then((status) => {
-          if (setupWindow.isDestroyed() || currentAction !== actionId) return;
-          const html = renderSetupStatus(status, hasLegacyPlugin);
-          return setupWindow.webContents.executeJavaScript(
-            `document.getElementById('setup-status').innerHTML = ${JSON.stringify(html)};`,
-          );
+          if (currentAction === actionId) return updateStatus(status);
         })
         .catch((error) => deps.logError('Failed refreshing setup dictionary status', error));
     });
@@ -787,6 +847,20 @@ export function createOpenFirstRunSetupWindowHandler<
           if (!setupWindow.isDestroyed()) {
             setupWindow.close();
           }
+          return;
+        }
+        if (result?.dictionaryResult) {
+          const { refresh, message } = result.dictionaryResult;
+          let status: DictionaryRefresh;
+          try {
+            status = await refresh();
+          } catch (error) {
+            deps.logError('Failed refreshing setup dictionary status', error);
+            const warning = 'Could not check dictionaries. Try Refresh status.';
+            await showDictionaryResult?.(undefined, message ? message + ' ' + warning : warning);
+            return;
+          }
+          await showDictionaryResult?.(status, message);
           return;
         }
         if (result?.refreshOnFocus) {
@@ -821,18 +895,26 @@ export function createOpenFirstRunSetupWindowHandler<
           deps.logError('Failed marking first-run setup cancelled', error);
         });
       }
+      showDictionaryResult = undefined;
       deps.clearSetupWindow();
       if (
-        (setupCompleted && deps.shouldQuitWhenClosedCompleted?.()) ||
+        (setupCompleted && !fromSettings && deps.shouldQuitWhenClosedCompleted?.()) ||
         (!setupCompleted && deps.shouldQuitWhenClosedIncomplete())
       ) {
         deps.quitApp();
       }
     });
 
-    void deps
-      .markSetupInProgress()
+    // Managing dictionaries from Settings must not restart legacy plugin setup.
+    const starting =
+      fromSettings && deps.isSetupCompleted() ? Promise.resolve() : deps.markSetupInProgress();
+    const ready = starting
       .then(() => render())
       .catch((error) => deps.logError('Failed opening first-run setup window', error));
+    showDictionaryResult = async (status, message) => {
+      await ready;
+      const current = status ?? lastStatus;
+      if (current) await updateStatus({ ...current, message });
+    };
   };
 }

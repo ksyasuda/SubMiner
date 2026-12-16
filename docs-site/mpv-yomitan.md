@@ -11,9 +11,9 @@ SubMiner runs Yomitan in an overlay that follows your mpv window. You can hover 
 
 ## Set up the dictionary
 
-Finish [Installation](/installation#_3-launch-and-first-run-setup) with **Yomitan** as your dictionary backend and a term dictionary such as Jitendex installed.
+Finish [Installation](/installation#_3-launch-and-first-run-setup) with **Yomitan** as your dictionary backend and a term dictionary (**Jitendex**, **JMdict**, or both) showing **Verified** in setup. If a lookup fails, [check your dictionaries](/dictionaries#install-and-check-dictionaries).
 
-- **Already finished setup?** Press `Alt+Shift+Y` while SubMiner is running to open Yomitan settings and manage dictionaries.
+- **Already finished setup?** Reopen dictionary setup from **SubMiner Settings → Integrations → Dictionary Lookup → Open dictionary setup**, or press `Alt+Shift+Y` while SubMiner is running to open Yomitan settings directly.
 - **Already use Yomitan in a browser?** SubMiner keeps its own copy, so import your term dictionary here too. You can add [frequency, pitch accent, and character dictionaries](/dictionaries) later.
 
 ## Try a lookup with your own subtitles

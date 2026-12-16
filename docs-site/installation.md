@@ -185,9 +185,9 @@ Start SubMiner. The setup window opens on first launch.
 The top of the window shows what you need to finish setup:
 
 1. **Config file.** Created automatically at `~/.config/SubMiner/config.jsonc` (Linux and macOS) or `%APPDATA%\SubMiner\config.jsonc` (Windows).
-2. **Dictionaries.** Choose **Open Yomitan Settings** (or **Open Hachidori Settings** if you switched backends) and [install a term dictionary](/dictionaries) such as Jitendex under **Dictionaries → Get recommended dictionaries**. SubMiner has its own dictionary collection, separate from your browser. When you return to setup, the dictionary count updates automatically. If it still shows zero after the import finishes, click **Refresh status**.
+2. **Dictionaries.** Select **Jitendex**, **JMdict**, or both for English definitions. **Jiten** adds optional frequency ranks. Click **Install selected** or use **Import ZIP** for your own [term dictionary](/dictionaries). SubMiner checks for a real definition after import. For manual setup, choose **Open Yomitan Settings** or **Open Hachidori Settings**. Return to setup to check again.
 
-For local dictionaries, **Finish setup** unlocks once the config exists and at least one dictionary is installed. Before finishing, scroll down to **Optional setup** if you want any of these:
+For local dictionaries, **Finish setup** requires a config file and an enabled term dictionary. Frequency ranks alone cannot provide definitions. Before finishing, scroll down to **Optional setup** if you want any of these:
 
 - **FFmpeg.** Needed for Anki audio clips, screenshots, embedded subtitle extraction, and audio-based subtitle sync. If `ffmpeg` and `ffprobe` are already on your `PATH`, there is nothing to do. Otherwise **Download FFmpeg** saves a static build next to your config file under `tools/ffmpeg/`. A system install always takes priority.
 - **mpv path and shortcuts** (Windows only). Specify the full path to `mpv.exe` if needed, or create a **SubMiner mpv** Start menu or desktop shortcut.

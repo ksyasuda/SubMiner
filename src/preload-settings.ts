@@ -9,6 +9,7 @@ import type {
 } from './types/settings';
 
 const SETTINGS_IPC_CHANNELS = {
+  openDictionarySetup: 'config-settings:open-dictionary-setup',
   getSnapshot: 'config:get-settings-snapshot',
   savePatch: 'config:save-settings-patch',
   openFile: 'config:open-settings-file',
@@ -19,9 +20,13 @@ const SETTINGS_IPC_CHANNELS = {
   getAnkiModelNames: 'config-settings:anki-model-names',
   getAnkiModelFieldNames: 'config-settings:anki-model-field-names',
   getYomitanAnkiDeckName: 'config-settings:yomitan-anki-deck-name',
+  openAnkiSetup: 'config-settings:open-anki-setup',
+  ankiSetup: 'config-settings:anki-setup',
 } as const;
 
 const configSettingsAPI: ConfigSettingsAPI = {
+  openDictionarySetup: (): Promise<boolean> =>
+    ipcRenderer.invoke(SETTINGS_IPC_CHANNELS.openDictionarySetup),
   getSnapshot: (): Promise<ConfigSettingsSnapshot> =>
     ipcRenderer.invoke(SETTINGS_IPC_CHANNELS.getSnapshot),
   savePatch: (patch: ConfigSettingsPatch): Promise<ConfigSettingsSaveResult> =>
@@ -49,6 +54,10 @@ const configSettingsAPI: ConfigSettingsAPI = {
     ipcRenderer.invoke(SETTINGS_IPC_CHANNELS.getAnkiModelFieldNames, modelName, draftUrl),
   getYomitanAnkiDeckName: (): Promise<ConfigSettingsAnkiDeckResult> =>
     ipcRenderer.invoke(SETTINGS_IPC_CHANNELS.getYomitanAnkiDeckName),
+  onOpenAnkiSetup: (callback) => {
+    ipcRenderer.on(SETTINGS_IPC_CHANNELS.openAnkiSetup, () => callback());
+  },
+  ankiSetup: (request) => ipcRenderer.invoke(SETTINGS_IPC_CHANNELS.ankiSetup, request),
 };
 
 contextBridge.exposeInMainWorld('configSettingsAPI', configSettingsAPI);

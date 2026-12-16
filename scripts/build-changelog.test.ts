@@ -220,12 +220,6 @@ test('writeChangelogArtifacts ignores README, groups fragments by type, writes r
       assert.equal(project.exists('changes/002.md'), false);
       assert.equal(project.exists('changes/README.md'), true);
 
-      assert.deepEqual(
-        stub.calls.map((call) => modeFromPrompt(call.input)),
-        ['changelog', 'release-notes'],
-        'expected one Claude call per output (changelog + release notes)',
-      );
-
       const changelog = project.read('CHANGELOG.md');
       assert.match(changelog, /^# Changelog\n\n## v0\.4\.1 \(2026-03-07\)\n\n/);
       assert.match(changelog, /### Added\n- Polished: added entry\./);
@@ -241,7 +235,7 @@ test('writeChangelogArtifacts ignores README, groups fragments by type, writes r
   );
 });
 
-test('writeChangelogArtifacts skips changelog prepend when release section already exists', async () => {
+test('writeChangelogArtifacts preserves pending fragments when the version already exists', async () => {
   const { writeChangelogArtifacts } = await loadModule();
   const existingChangelog = [
     '# Changelog',
@@ -259,19 +253,14 @@ test('writeChangelogArtifacts skips changelog prepend when release section alrea
       'changes/001.md': fragment('added', 'overlay', '- Stale release fragment.'),
     },
     (project) => {
-      const result = writeChangelogArtifacts({
-        cwd: project.projectRoot,
-        version: '0.4.1',
-        date: '2026-03-08',
-      });
-
-      assert.deepEqual(result.deletedFragmentPaths, [project.at('changes/001.md')]);
-      assert.equal(project.exists('changes/001.md'), false);
-      assert.equal(project.read('CHANGELOG.md'), existingChangelog);
-      assert.match(
-        project.read('packaging/release-notes/release-notes.md'),
-        /## Highlights\n### Added\n- Existing release bullet\./,
+      const pending = project.read('changes/001.md');
+      assert.throws(
+        () => writeChangelogArtifacts({ cwd: project.projectRoot, version: '0.4.1' }),
+        /v0\.4\.1.*pending fragments/,
       );
+      assert.equal(project.read('changes/001.md'), pending);
+      assert.equal(project.read('CHANGELOG.md'), existingChangelog);
+      assert.equal(project.exists('packaging/release-notes/release-notes.md'), false);
     },
   );
 });
@@ -777,8 +766,18 @@ test('writeChangelogArtifacts rejects changelog-mode output that omits the Inter
   );
 });
 
-test('writeChangelogArtifacts filters internal fragments from the release-notes Claude prompt', async () => {
-  const { writeChangelogArtifacts } = await loadModule();
+test('stable generation refuses to publish an unclosed internal section', async () => {
+  await expectChangelogFailure(
+    'unclosed-internal',
+    { ...aChange, 'changes/002.md': fragment('internal', 'release', '- Internal change.') },
+    () =>
+      '### Added\n- Feature.\n\n<details><summary>Internal changes</summary>\n### Internal\n- Internal change.',
+    /incomplete Internal section/,
+  );
+});
+
+test('stable highlights match CI regeneration and exclude internal changes', async () => {
+  const { writeChangelogArtifacts, writeReleaseNotesForVersion } = await loadModule();
 
   await withProject(
     'release-notes-internal-filter',
@@ -788,33 +787,21 @@ test('writeChangelogArtifacts filters internal fragments from the release-notes 
       'changes/002.md': fragment('internal', 'release', '- An internal CI tweak.'),
     },
     (project) => {
-      const stub = defaultStubClaude();
-      writeChangelogArtifacts({
+      const stub = recordingRunClaude((input) =>
+        modeFromPrompt(input) === 'changelog'
+          ? defaultPolishedBody(input)
+          : '### Added\n- Different wording.',
+      );
+      const options = {
         cwd: project.projectRoot,
         version: '0.5.0',
-        date: '2026-04-06',
         deps: { runClaude: stub.runClaude },
-      });
-
-      const changelogCall = stub.calls.find((call) => modeFromPrompt(call.input) === 'changelog');
-      const releaseNotesCall = stub.calls.find(
-        (call) => modeFromPrompt(call.input) === 'release-notes',
-      );
-      assert.ok(changelogCall, 'expected a changelog-mode invocation');
-      assert.ok(releaseNotesCall, 'expected a release-notes-mode invocation');
-
-      assert.deepEqual(
-        fragmentTypesInPrompt(changelogCall.input).sort(),
-        ['added', 'internal'],
-        'changelog mode keeps internal fragments',
-      );
-      assert.deepEqual(
-        fragmentTypesInPrompt(releaseNotesCall.input),
-        ['added'],
-        'release-notes mode drops internal fragments',
-      );
-
-      const releaseNotes = project.read('packaging/release-notes/release-notes.md');
+      };
+      const { releaseNotesPath } = writeChangelogArtifacts(options);
+      const releaseNotes = fs.readFileSync(releaseNotesPath, 'utf8');
+      writeReleaseNotesForVersion(options);
+      assert.equal(fs.readFileSync(releaseNotesPath, 'utf8'), releaseNotes);
+      assert.match(releaseNotes, /Polished: added entry/);
       assert.doesNotMatch(releaseNotes, /<details>/);
       assert.doesNotMatch(releaseNotes, /### Internal/);
       assert.match(
@@ -1073,7 +1060,6 @@ test('writeChangelogArtifacts strips <details> blocks from release notes when re
     'reuse-existing-section',
     {
       'CHANGELOG.md': existingChangelog,
-      'changes/001.md': fragment('added', 'overlay', '- Stale fragment.'),
     },
     (project) => {
       const stub = defaultStubClaude();

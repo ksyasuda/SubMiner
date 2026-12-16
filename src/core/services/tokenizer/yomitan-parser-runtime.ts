@@ -620,7 +620,7 @@ function resolveBackendSession(electron: typeof import('electron'), extension: E
     : electron.session.defaultSession;
 }
 
-async function ensureYomitanParserWindow(
+export async function ensureYomitanParserWindow(
   deps: YomitanParserRuntimeDeps,
   logger: LoggerLike,
 ): Promise<boolean> {
@@ -770,7 +770,7 @@ async function createYomitanExtensionWindow(
   }
 }
 
-async function invokeYomitanSettingsAutomation<T>(
+export async function invokeYomitanSettingsAutomation<T>(
   script: string,
   deps: YomitanParserRuntimeDeps,
   logger: LoggerLike,
@@ -812,7 +812,7 @@ async function invokeYomitanSettingsAutomation<T>(
   }
 }
 
-async function serveDictionaryZipOnce<T>(
+export async function serveDictionaryZipOnce<T>(
   zipPath: string,
   callback: (url: string) => Promise<T>,
 ): Promise<T> {
@@ -1501,6 +1501,8 @@ export async function syncYomitanDefaultAnkiServer(
             cardFormat.deck = targetDeck;
             changed = true;
           }
+          // Secondary formats can intentionally mine into different decks.
+          break;
         }
 
         const terms = targetProfile.options.anki.terms;
@@ -1685,7 +1687,7 @@ export async function requestHachidoriSharing(
   return status;
 }
 
-async function invokeYomitanBackendAction<T>(
+export async function invokeYomitanBackendAction<T>(
   action: string,
   params: unknown,
   deps: YomitanParserRuntimeDeps,

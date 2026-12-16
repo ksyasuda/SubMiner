@@ -1,16 +1,15 @@
-# Stats Trends Data Flow
+<!-- read_when: changing chart payloads, vocabulary queries or dashboard performance -->
 
-read_when: touching stats trend charts, changing stats API payloads, or debugging dashboard performance
+# Stats trends data flow
 
-## Summary
+Status: active
+Last verified: 2026-12-15
+Owner: Kyle Yasuda
+Read when: changing chart payloads, vocabulary queries or dashboard performance
 
-Trend charts now consume one chart-oriented backend payload from `/api/stats/trends/dashboard`.
-
-## Why
-
-- remove repeated client-side dataset rebuilding in `TrendsTab`
-- collapse multiple network round-trips into one request
-- keep heavy chart shaping close to tracker/query logic
+[Trend queries](../../src/core/services/immersion-tracker/query-trends.ts) serve
+a chart-ready payload at `/api/stats/trends/dashboard`. Keep aggregation close
+to [storage](./stats-storage-and-sync.md) so `TrendsTab` can render from one request.
 
 ## Date Ranges And Buckets
 
@@ -43,7 +42,7 @@ Trend charts now consume one chart-oriented backend payload from `/api/stats/tre
 
 ## Rates
 
-Rates are `null` when the underlying data is under 30 active minutes or 2,000 words, and charts draw that as a gap. Daily views rate a trailing 7 calendar days, volume-weighted, which is why the query loads days before the range. Week and month views rate each bucket.
+Time-based rates need 30 active minutes. Word-based rates need 2,000 words. Below the applicable threshold the API returns `null` and charts show a gap. Daily views rate a trailing 7 calendar days, volume-weighted, which is why the query loads days before the range. Week and month views rate each bucket.
 
 ## Title Filter
 
@@ -51,7 +50,7 @@ Rates are `null` when the underlying data is under 30 active minutes or 2,000 wo
 
 ## Metric Semantics
 
-- subtitle-count stats now use Yomitan merged-token counts as the source of truth
+- subtitle-count stats now use merged-token counts from the active parser as the source of truth
 - `tokensSeen` is the only active subtitle-count metric in tracker/session/rollup/query paths
 - no whitespace/CJK-character fallback remains in the live stats path
 

@@ -241,6 +241,19 @@ export function renderControl(
       select.append(option);
     }
     select.addEventListener('change', () => context.updateDraft(field.configPath, select.value));
+    if (field.configPath === 'dictionaryBackend') {
+      const wrapper = createElement('div', 'stacked-control');
+      const setup = createElement('button', 'secondary-button compact-button');
+      setup.type = 'button';
+      setup.textContent = 'Open dictionary setup';
+      setup.title = 'Uses the running backend. Restart SubMiner after switching backends.';
+      setup.addEventListener('click', async () => {
+        const opened = await window.configSettingsAPI.openDictionarySetup().catch(() => false);
+        if (!opened) context.setFieldError(field.configPath, 'Could not open dictionary setup.');
+      });
+      wrapper.append(select, setup);
+      return wrapper;
+    }
     return select;
   }
 

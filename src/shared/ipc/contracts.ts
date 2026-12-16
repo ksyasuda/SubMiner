@@ -111,6 +111,7 @@ export const IPC_CHANNELS = {
     tsukihimeDownloadFile: 'tsukihime:download-file',
     tsukihimeGetSecondaryLanguages: 'tsukihime:get-secondary-languages',
     kikuBuildMergePreview: 'kiku:build-merge-preview',
+    openDictionarySetup: 'config-settings:open-dictionary-setup',
     getConfigSettingsSnapshot: 'config:get-settings-snapshot',
     saveConfigSettingsPatch: 'config:save-settings-patch',
     openConfigSettingsFile: 'config:open-settings-file',
@@ -139,8 +140,10 @@ export const IPC_CHANNELS = {
     mediaTimingReviewFrame: 'media-timing-review:frame',
     mediaTimingReviewStopPreview: 'media-timing-review:stop-preview',
     mediaTimingReviewResolve: 'media-timing-review:resolve',
+    ankiSetup: 'config-settings:anki-setup',
   },
   event: {
+    openAnkiSetup: 'config-settings:open-anki-setup',
     subtitleSelectionOpen: 'subtitle-selection:opened',
     subtitleGenerationOpen: 'subtitle-generation:opened',
     subtitleGenerationProgress: 'subtitle-generation:progress',
