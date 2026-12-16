@@ -17,7 +17,8 @@ You can also add **JMnedict** for proper names or choose the kanji and grammar o
 - Use **Import ZIP** to choose a local Yomitan-format archive. Leave it compressed.
 - Setup enables new imports in the active profile and skips installed recommendations, including dated editions. Use **Enable dictionary** for a disabled dictionary. For updates, ordering and profiles, open the backend's own settings.
 - When setup is ready, **Recommended dictionaries** collapses. Expand it to add more dictionaries. If a download fails, the list stays open so you can **Retry** that item. Successful imports stay installed.
-- If setup cannot check the library after an import, it shows the last known status. Choose **Refresh status** before retrying the import.
+- If a dictionary shows **Incomplete**, open dictionary settings and remove that incomplete entry. Return to setup, choose **Refresh status**, then retry the import.
+- If you switch Yomitan profiles during a lookup, choose **Refresh status** to check the new profile. If setup cannot check the library after an import, refresh before retrying.
 - **Refresh status** checks for a definition of 食べる, 日本 or 猫 in the active profile. **Verified** means a lookup returned a definition. A names-only or specialized dictionary may miss all three. You can still finish setup with it.
 
 SubMiner leaves external read-only Yomitan profiles alone. Manage those dictionaries in the original profile.

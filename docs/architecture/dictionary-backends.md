@@ -24,14 +24,17 @@ running app, the launcher checks that stamp. Restart to apply a backend change.
 Settings reopens setup through `config-settings:open-dictionary-setup`.
 The [setup service](../../src/main/runtime/first-run-setup-service.ts) checks the
 [active library](../../src/core/services/tokenizer/dictionary-library.ts) and tries
-a sample lookup on first run and when finishing setup. Completed installations
-skip sample lookups at playback startup.
+a sample lookup on first run and when finishing setup. If Yomitan's active
+profile changes during the lookup, setup discards the result. Completed
+installations skip sample lookups at playback startup.
 
 [Onboarding](../../src/main/runtime/dictionary-onboarding.ts) handles consent and
 retries. The [installer](../../src/core/services/tokenizer/dictionary-install.ts)
 uses Yomitan automation or Hachidori's native catalogue. SubMiner downloads
-JMdict for both readers because Hachidori's catalogue lacks it. Hachidori ZIP
-uploads disable replacement and recheck the destination before committing.
+JMdict for both readers because Hachidori's catalogue lacks it. The bundled
+[worker bridge](../../scripts/hachidori-dictionary-setup.js) checks the confirmed
+destination and routes each install, enable and ZIP upload message on the same
+queue as host changes. Setup uploads disable replacement.
 
 ## Profiles and builds
 

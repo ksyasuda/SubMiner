@@ -3,7 +3,9 @@ import test from 'node:test';
 import {
   checkDictionaryLookup,
   type LibraryItem,
+  verifyDictionaryLibrary,
 } from '../../core/services/tokenizer/dictionary-library';
+import { createBackendDeps } from '../../core/services/tokenizer/yomitan-scan-test-harness';
 import { createDictionaryOnboarding } from './dictionary-onboarding';
 import { renderDictionaryOptions } from './dictionary-onboarding-html';
 import type { HachidoriHostStatus } from '../../shared/hachidori-sharing';
@@ -50,6 +52,54 @@ function setup(items: LibraryItem[], overrides: Partial<Dependencies>) {
     ...overrides,
   });
 }
+
+test('setup discards a successful lookup when the active Yomitan profile changes', async () => {
+  let profileCurrent = 0;
+  const deps = createBackendDeps({
+    dictionaryInfo: [jitendex],
+    actions: {
+      optionsGetFull: () => ({
+        profileCurrent,
+        profiles: [true, false].map((enabled) => ({
+          options: { dictionaries: [{ name: jitendex.title, enabled }] },
+        })),
+      }),
+      termsFind: () => {
+        profileCurrent = 1;
+        return { dictionaryEntries: [{ definitions: [{ entries: ['to eat'] }] }] };
+      },
+    },
+  });
+  const inspect = () => verifyDictionaryLibrary(deps, { error: assert.fail });
+  const onboarding = setup([], { inspect });
+  const stale = await onboarding.view();
+  assert.equal(stale?.lookup.status, 'unavailable');
+  assert.match(stale?.lookup.message ?? '', /Refresh status/);
+  assert.equal((await onboarding.view())?.lookup.status, 'disabled');
+});
+
+test('incomplete recommendations explain removal and allow retry after removal', async () => {
+  const items: LibraryItem[] = [{ ...jitendex, importSuccess: false }];
+  let writes = 0;
+  const onboarding = setup(items, {
+    apply: async () => {
+      writes++;
+      items.push({ ...jitendex, enabled: true });
+    },
+  });
+  const install = () => onboarding.run({ action: 'install-dictionaries', ids: ['jitendex'] });
+  assert.match((await install()) ?? '', /Remove the incomplete entry/);
+  assert.equal(writes, 0);
+  const view = await onboarding.view();
+  assert.ok(view);
+  const html = renderDictionaryOptions('yomitan', view, false, true);
+  assert.match(html, /Remove the incomplete entry/);
+  assert.doesNotMatch(html, /Enable dictionary/);
+  items.pop();
+  assert.match(renderDictionaryOptions('yomitan', view, false), /Retry Jitendex/);
+  assert.equal(await install(), jitendex.title + ' installed.');
+  assert.equal(writes, 1);
+});
 
 test('JMdict works alone and does not preselect Jitendex on the next visit', async () => {
   const items: LibraryItem[] = [jiten, { title: 'JMnedict [2026-01-01]', enabled: true }];

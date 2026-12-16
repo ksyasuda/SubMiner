@@ -173,6 +173,21 @@ module.exports = async function checkOnboarding(profile, backend, targetSession)
       w.webContents.getURL().endsWith(backend === 'yomitan' ? '/search.html' : '/settings.html'),
   );
   assert.ok(parser);
+  if (backend === 'hachidori') {
+    // A confirmation for a host that has since been unlinked must never fall
+    // through to this local library, even for an in-progress upload.
+    const rejected = await parser.webContents.executeJavaScript(`Promise.all(
+      ['hd_setup_install', 'enable-dictionary', 'hd_import_begin', 'hd_import_chunk', 'hd_import_commit']
+        .map(type => chrome.runtime.sendMessage({
+          target: 'subminer-dictionary-setup', type, requestId: crypto.randomUUID(),
+          destination: { address: 'localhost:8771', name: 'Former host' },
+        }))
+    )`);
+    for (const reply of rejected) {
+      assert.equal(reply.ok, false);
+      assert.match(reply.error, /destination changed/);
+    }
+  }
   await parser.webContents.executeJavaScript(`(async () => {
     const invoke = (action, params) => new Promise((resolve,reject) => {
       const send = globalThis.__subminerDictionarySendMessage ?? chrome.runtime.sendMessage.bind(chrome.runtime);

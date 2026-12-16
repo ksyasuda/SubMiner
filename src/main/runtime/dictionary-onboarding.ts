@@ -2,6 +2,7 @@ import path from 'node:path';
 import {
   dictionarySources,
   findInstalled,
+  INCOMPLETE_IMPORT_GUIDANCE,
   type LibraryItem,
   type LookupResult,
 } from '../../core/services/tokenizer/dictionary-library';
@@ -128,14 +129,19 @@ export function createDictionaryOnboarding(deps: {
           const before = await deps.readItems();
           if (operation.kind === 'install') {
             failures.delete(operation.source.id);
-            if (findInstalled(operation.source, before)) {
+            const existing = findInstalled(operation.source, before);
+            if (existing?.importSuccess === false) throw new Error(INCOMPLETE_IMPORT_GUIDANCE);
+            if (existing) {
               results.push(label + ' already installed.');
               continue;
             }
           }
           if (
             operation.kind === 'enable' &&
-            !before.some((item) => item.title === operation.title && !item.enabled)
+            !before.some(
+              (item) =>
+                item.title === operation.title && !item.enabled && item.importSuccess !== false,
+            )
           ) {
             throw new Error('Dictionary state changed. Refresh status.');
           }
@@ -157,8 +163,7 @@ export function createDictionaryOnboarding(deps: {
                   : undefined;
           if (!installed)
             throw new Error('Could not verify this change. Check dictionary settings and retry.');
-          if (installed.importSuccess === false)
-            throw new Error('Incomplete import. Check dictionary settings before retrying.');
+          if (installed.importSuccess === false) throw new Error(INCOMPLETE_IMPORT_GUIDANCE);
           // Yomitan can import a ZIP without enabling it in the active profile.
           // Never turn an existing disabled dictionary back on implicitly.
           if (!installed.enabled && deps.backend === 'yomitan' && added.includes(installed)) {

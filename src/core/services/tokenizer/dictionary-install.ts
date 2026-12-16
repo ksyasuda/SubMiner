@@ -2,7 +2,6 @@ import { mkdtemp, open, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { HACHIDORI_LINKED_IMPORT_CAPABILITY } from '../../../shared/hachidori-sharing';
 import type { DictionaryBackend } from '../../../types/config';
 import { type DictionarySource, type ParserDeps, type ParserLogger } from './dictionary-library';
 import {
@@ -24,47 +23,30 @@ type HachidoriRequest =
   | { type: 'upload'; url: string }
   | { type: 'enable'; title: string };
 
-// Check where Hachidori will route the request again inside the extension, after
-// waits such as reading a ZIP. The generated character dictionary path replaces
-// an existing archive intentionally and must never be used for setup imports.
+// Only the bundled worker can bind the confirmed destination to routing.
 function hachidoriRequest(request: HachidoriRequest, destination: DictionaryDestination) {
   return `(async () => {
     const request = ${JSON.stringify(request)};
     const destination = ${JSON.stringify(destination)};
-    const send = async (target, type, fields = {}) => {
-      const reply = await chrome.runtime.sendMessage({target, type, requestId: crypto.randomUUID(), ...fields});
+    const send = async (type, fields) => {
+      const reply = await chrome.runtime.sendMessage({
+        ...fields, target: 'subminer-dictionary-setup', type, destination, requestId: crypto.randomUUID(),
+      });
       if (!reply?.ok) throw new Error(reply?.error || 'Hachidori did not respond.');
       return reply;
     };
-    const checkDestination = async () => {
-      const {sharing} = await send('hachidori-sharing', 'hd_sharing_status');
-      const client = sharing?.client;
-      const valid = destination === null ? client?.linked === false :
-        client?.linked && client.connected && client.address === destination.address &&
-        client.host?.name === destination.name &&
-        client.host.capabilities?.includes(${JSON.stringify(HACHIDORI_LINKED_IMPORT_CAPABILITY)});
-      if (!valid) throw new Error('Dictionary destination changed or disconnected. Refresh status.');
-    };
     if (request.type === 'setup') {
-      await checkDestination();
-      return send('hachidori-setup', 'hd_setup_install', {sourceIds: request.sourceIds});
+      return send('hd_setup_install', {sourceIds: request.sourceIds});
     }
     if (request.type === 'enable') {
-      const {state} = await send('hoshidicts-worker', 'hd_state_read');
-      const dictionaries = state.dictionaries.map(item => item.title === request.title ? {...item, enabled: true} : item);
-      await checkDestination();
-      await send('hoshidicts-offscreen', 'hd_apply_state', {baseRevision: state.revision, dictionaries});
-      return;
+      return send('enable-dictionary', {title: request.title});
     }
     const {uploadDictionary} = await import('./linked-import.js');
     const response = await fetch(request.url);
     if (!response.ok) throw new Error('Could not read the selected ZIP.');
     const reply = await uploadDictionary({
       blob: await response.blob(), fileName: 'dictionary.zip', replace: false,
-      send: async (type, fields) => {
-        if (type === 'hd_import_begin' || type === 'hd_import_commit') await checkDestination();
-        return send('hachidori-linked-import', type, fields);
-      },
+      send,
     });
     if (!reply?.report?.success) throw new Error(reply?.report?.error || 'Hachidori could not import this ZIP.');
   })()`;

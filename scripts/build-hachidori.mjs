@@ -32,6 +32,15 @@ for (const file of [
 fs.rmSync(output, { recursive: true, force: true });
 fs.mkdirSync(output, { recursive: true });
 fs.cpSync(extension, output, { recursive: true });
+// Load the setup bridge in the worker that owns local and linked routing.
+fs.copyFileSync(
+  new URL('./hachidori-dictionary-setup.js', import.meta.url),
+  path.join(output, 'subminer-dictionary-setup.js'),
+);
+fs.appendFileSync(
+  path.join(output, manifest.background.service_worker),
+  "\nimport './subminer-dictionary-setup.js';\n",
+);
 // Host configuration belongs in the staged copy, leaving the fork usable in Chrome.
 const hostConfiguration = {
   'overlay-mode.js': [

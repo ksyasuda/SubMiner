@@ -1,6 +1,7 @@
 import {
   dictionarySources,
   findInstalled,
+  INCOMPLETE_IMPORT_GUIDANCE,
   type LookupStatus,
 } from '../../core/services/tokenizer/dictionary-library';
 import type { DictionaryBackend } from '../../types/config';
@@ -52,11 +53,13 @@ export function renderDictionaryOptions(
     return `<div>
       <label><input type="checkbox" name="id" value="${source.id}" ${installed ? 'disabled' : checked ? 'checked' : ''}>
       ${escapeHtml(source.label)}${status}</label>
+      ${installed?.importSuccess === false ? `<div class="meta">${INCOMPLETE_IMPORT_GUIDANCE}</div>` : ''}
       ${failure && !installed ? `<div class="meta">${escapeHtml(failure)} <button type="button" onclick="window.location.href='subminer://first-run-setup?action=install-dictionaries&amp;id=${source.id}'">Retry ${escapeHtml(source.label.split(' · ')[0]!)}</button></div>` : ''}
     </div>`;
   });
   const disabled = view.items.filter((item) => !item.enabled && item.importSuccess !== false);
-  const expanded = !ready || view.failures.size > 0;
+  const expanded =
+    !ready || view.failures.size > 0 || view.items.some((item) => item.importSuccess === false);
   return `<details class="card block dictionary-options"${expanded ? ' open' : ''}>
     <summary><strong>Recommended dictionaries</strong><span class="meta">${linked ? 'Shared host · Confirmation required' : 'Local to SubMiner'}</span></summary>
     <form onchange="this.querySelector('button[type=submit]').disabled = !this.querySelector('input:checked')" onsubmit="event.preventDefault(); const params = new URLSearchParams(new FormData(this)); params.set('action','install-dictionaries'); window.location.href='subminer://first-run-setup?'+params">

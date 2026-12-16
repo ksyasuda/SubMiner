@@ -1,5 +1,5 @@
 import type { DictionaryBackend } from '../../../types/config';
-import { invokeYomitanBackendAction, type getYomitanSettingsFull } from './yomitan-parser-runtime';
+import { invokeYomitanBackendAction, getYomitanSettingsFull } from './yomitan-parser-runtime';
 
 export interface DictionarySource {
   id: string;
@@ -70,6 +70,9 @@ export interface LibraryItem {
   downloadUrl?: string;
   importSuccess?: boolean;
 }
+
+export const INCOMPLETE_IMPORT_GUIDANCE =
+  'Remove the incomplete entry in dictionary settings, then refresh status and retry.';
 
 export function findInstalled(source: DictionarySource, items: LibraryItem[]) {
   return items.find(
@@ -153,7 +156,7 @@ export async function checkDictionaryLookup(
   if (!enabled.length && items.some((item) => item.importSuccess === false)) {
     return {
       status: 'unavailable',
-      message: 'An import is incomplete. Check dictionary settings before retrying.',
+      message: INCOMPLETE_IMPORT_GUIDANCE,
     };
   }
   if (!enabled.length)
@@ -235,5 +238,14 @@ export async function verifyDictionaryLibrary(deps: ParserDeps, logger: ParserLo
       logger,
     ),
   );
+  // Hachidori exposes one fixed profile. Yomitan can switch profiles while
+  // the sample requests are in flight, invalidating both the rows and result.
+  if (deps.getYomitanExt()?.name !== 'Hachidori') {
+    const current = await getYomitanSettingsFull(deps, logger);
+    if (current?.profileCurrent !== index)
+      throw new Error(
+        'Could not confirm the active Yomitan profile. Refresh status to check again.',
+      );
+  }
   return { items, lookup };
 }
