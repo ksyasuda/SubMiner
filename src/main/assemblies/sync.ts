@@ -18,7 +18,7 @@ import type { AppState } from '../state';
  * after this assembly in `main.ts` are reached through getters or callbacks.
  */
 export interface SyncAssemblyDeps {
-  appState: Pick<AppState, 'syncUiWindow' | 'initialArgs'>;
+  appState: Pick<AppState, 'syncUiWindow' | 'initialArgs' | 'immersionTracker'>;
   configService: Pick<ConfigService, 'getConfig'>;
   logger: Pick<Logger, 'info' | 'error'>;
   userDataPath: string;
@@ -81,7 +81,11 @@ export function createSyncAssembly(deps: SyncAssemblyDeps) {
         execPath: process.execPath,
         appPath: deps.isPackaged() ? null : deps.getAppPath(),
       }),
-    runLauncher: runSyncLauncher,
+    runLauncher: (options) => {
+      const run = runSyncLauncher(options);
+      appState.immersionTracker?.deferCompactionUntilSyncFinishes(run.done);
+      return run;
+    },
     getWindow: () => appState.syncUiWindow,
     pickSnapshotFile: deps.pickSnapshotFile,
     revealPath: deps.revealPath,

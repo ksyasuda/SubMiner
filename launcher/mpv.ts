@@ -1478,6 +1478,17 @@ function resolveAppSpawnTarget(appPath: string, appArgs: string[]): SpawnTarget 
   return resolveCommandInvocation(appPath, appArgs);
 }
 
+export function runStatsMigrationCommand(appPath: string): void {
+  const target = resolveAppSpawnTarget(appPath, ['--sync-cli', 'migrate-stats']);
+  const result = spawnSync(target.command, target.args, {
+    stdio: 'inherit',
+    env: buildAppEnv(process.env, target.env),
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0)
+    throw new Error('Stats migration interrupted. Retry playback to resume.');
+}
+
 export function runAppCommandWithInherit(appPath: string, appArgs: string[]): void {
   runAppCommand(appPath, appArgs, ['ignore', 'pipe', 'pipe'], true);
 }

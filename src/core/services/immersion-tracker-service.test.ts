@@ -1061,6 +1061,7 @@ test('recordYomitanLookup persists a dedicated lookup counter without changing a
     assert.equal(summaries[0]?.lookupCount, 1);
     assert.equal(summaries[0]?.lookupHits, 1);
     assert.equal(summaries[0]?.yomitanLookupCount, 1);
+    assert.deepEqual(await tracker.getSessionEvents(summaries[0]!.sessionId, 10, [3]), []);
 
     tracker.destroy();
 
@@ -3551,7 +3552,6 @@ test('zero retention days disables prune checks while preserving rollups', async
       dailyRollupRetentionMs: number;
       monthlyRollupRetentionMs: number;
       vacuumIntervalMs: number;
-      lastVacuumMs: number;
     };
 
     assert.equal(privateApi.eventsRetentionMs, Number.POSITIVE_INFINITY);
@@ -3560,7 +3560,11 @@ test('zero retention days disables prune checks while preserving rollups', async
     assert.equal(privateApi.dailyRollupRetentionMs, Number.POSITIVE_INFINITY);
     assert.equal(privateApi.monthlyRollupRetentionMs, Number.POSITIVE_INFINITY);
     assert.equal(privateApi.vacuumIntervalMs, Number.POSITIVE_INFINITY);
-    assert.equal(privateApi.lastVacuumMs, 0);
+    assert.ok(
+      !privateApi.db
+        .prepare("SELECT 1 FROM imm_rollup_state WHERE state_key='last_vacuum_ms'")
+        .get(),
+    );
 
     const nowMs = trackerNowMs();
     const oldMs = nowMs - 40 * 86_400_000;

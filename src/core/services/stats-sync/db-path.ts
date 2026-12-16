@@ -13,6 +13,17 @@ import { getDefaultConfigDir } from '../../../shared/setup-state';
  * bun launcher can import it.
  */
 export function resolveImmersionDbPath(): string {
+  return readTrackingConfig().dbPath;
+}
+
+export function resolvePlaybackDbPath(): string | null {
+  if (process.env.SUBMINER_DISABLE_IMMERSION_TRACKING === '1') return null;
+  const { enabled, dbPath } = readTrackingConfig();
+  return enabled ? dbPath : null;
+}
+
+function readTrackingConfig() {
+  let enabled = true;
   const configPath = resolveConfigFilePath({
     appDataDir: process.env.APPDATA,
     xdgConfigHome: process.env.XDG_CONFIG_HOME,
@@ -27,14 +38,16 @@ export function resolveImmersionDbPath(): string {
         ? (parsed as Record<string, unknown>).immersionTracking
         : null;
     if (tracking && typeof tracking === 'object' && !Array.isArray(tracking)) {
+      enabled = (tracking as Record<string, unknown>).enabled !== false;
       const dbPath = (tracking as Record<string, unknown>).dbPath;
       if (typeof dbPath === 'string') configured = dbPath.trim();
     }
   } catch {
-    // no config or unreadable config → default location
+    // History can fall back to the default path. Avoid migrating an unknown profile.
+    if (fs.existsSync(configPath)) enabled = false;
   }
-  if (configured) {
-    return configured.startsWith('~') ? path.join(os.homedir(), configured.slice(1)) : configured;
-  }
-  return path.join(getDefaultConfigDir(), 'immersion.sqlite');
+  const dbPath = configured.startsWith('~')
+    ? path.join(os.homedir(), configured.slice(1))
+    : configured;
+  return { enabled, dbPath: dbPath || path.join(getDefaultConfigDir(), 'immersion.sqlite') };
 }

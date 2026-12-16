@@ -23,6 +23,7 @@ import {
   runOptimizeMaintenance,
   runRollupMaintenance,
 } from './immersion-tracker/maintenance';
+import { IdleCompaction } from './immersion-tracker/idle-compaction';
 import { Database, type DatabaseSync } from './immersion-tracker/sqlite';
 import { finalizeSessionRecord, startSessionRecord } from './immersion-tracker/session';
 import {
@@ -176,7 +177,6 @@ import {
   DEFAULT_MAX_PAYLOAD_BYTES,
   DEFAULT_QUEUE_CAP,
   EVENT_CARD_MINED,
-  EVENT_LOOKUP,
   EVENT_MEDIA_BUFFER,
   EVENT_PAUSE_END,
   EVENT_PAUSE_START,
@@ -458,7 +458,7 @@ export class ImmersionTrackerService {
   private flushScheduled = false;
   private droppedWriteCount = 0;
   private preserveWriteQueueUntilDrained = false;
-  private lastVacuumMs = 0;
+  private readonly compaction: IdleCompaction;
   private isDestroyed = false;
   private sessionState: SessionState | null = null;
   private currentVideoKey = '';
@@ -618,6 +618,13 @@ export class ImmersionTrackerService {
         );
       }
     }
+    this.compaction = new IdleCompaction({
+      db: this.db,
+      dbPath: this.dbPath,
+      intervalMs: this.vacuumIntervalMs,
+      idle: () => !this.sessionState && !this.writeLock.locked && this.queue.length === 0,
+      warn: (error) => this.logger.warn('Stats compaction deferred', error),
+    });
     this.preparedStatements = createTrackerPreparedStatements(this.db);
     this.scheduleMaintenance();
     if (!areLexicalDailyRollupsReady(this.db)) this.startLexicalRollupBackfill();
@@ -637,11 +644,16 @@ export class ImmersionTrackerService {
     this.finalizeActiveSession();
     this.isDestroyed = true;
     this.franchiseRelations?.stop();
+    this.compaction.destroy();
     this.deleteMaintenanceScheduler.destroy();
     this.destroyDeleteMaintenanceRunner();
     this.destroyVocabularySummaryRunner();
     this.destroyLexicalRollupBackfillRunner();
     this.db.close();
+  }
+
+  deferCompactionUntilSyncFinishes(done: Promise<unknown>): void {
+    this.compaction.deferUntil(done);
   }
 
   async getSessionSummaries(
@@ -1050,9 +1062,11 @@ export class ImmersionTrackerService {
     reason: 'flush' | 'delete-maintenance' | 'lexical-rollup-backfill',
     active: boolean,
   ): void {
+    if (active && reason !== 'flush') this.compaction.pause();
     if (active) this.writeLock.reasons.add(reason);
     else this.writeLock.reasons.delete(reason);
     this.writeLock.locked = this.writeLock.reasons.size > 0;
+    if (!active && reason !== 'flush' && !this.sessionState) this.compaction.schedule();
   }
 
   private startLexicalRollupBackfill(): void {
@@ -1799,10 +1813,12 @@ export class ImmersionTrackerService {
       }
       return;
     }
+    this.compaction.pause();
     this.finalizeActiveSession();
     this.currentMediaPathOrUrl = normalizedPath;
     this.currentVideoKey = normalizedTitle;
     if (!normalizedPath) {
+      this.compaction.schedule();
       this.logger.info('Media path cleared; immersion session tracking paused');
       return;
     }
@@ -2107,20 +2123,8 @@ export class ImmersionTrackerService {
       this.sessionState.lookupHits += 1;
     }
     this.sessionState.pendingTelemetry = true;
-    this.recordWrite({
-      kind: 'event',
-      sessionId: this.sessionState.sessionId,
-      sampleMs: nowMs(),
-      eventType: EVENT_LOOKUP,
-      cardsDelta: 0,
-      tokensDelta: 0,
-      payloadJson: sanitizePayload(
-        {
-          hit,
-        },
-        this.maxPayloadBytes,
-      ),
-    });
+    // Coalesce tokenizer probes into telemetry, including lookup-only batches.
+    this.scheduleFlush();
   }
 
   recordYomitanLookup(): void {
@@ -2230,14 +2234,9 @@ export class ImmersionTrackerService {
 
   private flushNow(): void {
     if (this.writeLock.locked || this.isDestroyed) return;
-    if (this.queue.length === 0) {
-      this.preserveWriteQueueUntilDrained = false;
-      this.flushScheduled = false;
-      return;
-    }
-
     this.flushTelemetry();
     if (this.queue.length === 0) {
+      this.preserveWriteQueueUntilDrained = false;
       this.flushScheduled = false;
       return;
     }
@@ -2324,14 +2323,7 @@ export class ImmersionTrackerService {
         });
       }
 
-      if (
-        this.vacuumIntervalMs > 0 &&
-        maintenanceNowMs - this.lastVacuumMs >= this.vacuumIntervalMs &&
-        !this.writeLock.locked
-      ) {
-        this.db.exec('VACUUM');
-        this.lastVacuumMs = maintenanceNowMs;
-      }
+      if (!this.sessionState) this.compaction.schedule();
       runOptimizeMaintenance(this.db);
     } catch (error) {
       this.logger.warn(

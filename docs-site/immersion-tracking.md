@@ -145,6 +145,14 @@ Leave out `--lookback-days` to scan all history. Word and kanji counts are corre
 
 `subminer stats rebuild` and `subminer stats backfill` run the same lifetime repair as `cleanup -l`.
 
+## Database maintenance
+
+Schema 29 removes the individual hit or miss events for automatic known-word checks. Stats still records the totals and keeps Yomitan lookups and mined cards. The session events API loses the individual automatic checks. [Back up your database](/backup) before upgrading if you need that detail. Update and open SubMiner on both machines before syncing.
+
+When you launch a video from the CLI with SubMiner closed, the terminal shows migration progress before playback. In the desktop app and Stats daemon, background cleanup waits for five minutes without playback. It can pause between batches and resume later. After removing old checks, SubMiner compacts the database once, even when scheduled compaction is disabled.
+
+Set `immersionTracking.retention.vacuumIntervalDays` to the minimum days between scheduled compactions. The default `0` disables them. SubMiner checks at most daily during idle time and runs `VACUUM` when estimated unused space reaches both 50 MiB and 15% of the database. SQLite can briefly delay writes while finishing compaction.
+
 ## Retention
 
 The default `balanced` preset keeps everything. With `immersionTracking.retentionMode` set to `preset`, change `immersionTracking.retentionPreset` to `minimal` for 14 days of sessions or `deep-history` for 60. Explicit `immersionTracking.retention.*Days` values override the preset, including `0` (keep all). Remove explicit overrides to use the preset durations. [Back up your history](/backup) before shortening retention.

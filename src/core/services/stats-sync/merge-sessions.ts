@@ -1,3 +1,4 @@
+import { EVENT_LOOKUP } from '../immersion-tracker/types';
 import type { LexiconResolver } from './merge-catalog';
 import { selectAll, selectOne, type SqlRow, type SyncDb } from './libsql-driver';
 import { insertRow, nowDbTimestamp, type SyncMergeSummary } from './shared';
@@ -175,8 +176,8 @@ function copyEvents(
   const rows = selectAll(
     remote,
     `SELECT event_id, ${EVENT_COPY_COLUMNS.join(', ')} FROM imm_session_events
-     WHERE session_id = ? ORDER BY event_id ASC`,
-    [remoteSessionId],
+     WHERE session_id = ? AND event_type <> ? ORDER BY event_id ASC`,
+    [remoteSessionId, EVENT_LOOKUP],
   );
   for (const row of rows) {
     const localEventId = insertRow(

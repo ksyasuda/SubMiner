@@ -39,6 +39,21 @@ together. The [trends guide](./stats-trends-data-flow.md) explains chart aggrega
   `repairLifetimeSummariesFromMedia` over the per-video ledger. Reserve a full
   reconstruction from retained sessions for empty-table bootstrap.
 
+## Stats compaction
+
+Schema 29 keeps automatic known-word totals in session and telemetry rows. Sync skips
+type 3 events, including snapshots from peers still cleaning up. The indexed rows and
+a pending flag in `imm_rollup_state` let [compaction](../../src/core/services/immersion-tracker/compaction.ts)
+resume after any batch or before the final vacuum. The same table stores successful
+vacuum and space check times across restarts.
+
+The [launcher probe](../../launcher/stats-migration.ts) invokes the headless app
+through `--sync-cli migrate-stats` for cold playback. Desktop and daemon trackers
+use an [idle worker](../../src/core/services/immersion-tracker/idle-compaction.ts)
+after five minutes without a session. Playback interrupts the worker between batches.
+An empty `.maintenance` sidecar coordinates the launcher, desktop and daemon across
+batch commits. SQLite holds the main database writer lock during the final vacuum.
+
 ## Library identity
 
 `imm_videos`, `imm_media_art` and `imm_youtube_videos` hold media metadata.
