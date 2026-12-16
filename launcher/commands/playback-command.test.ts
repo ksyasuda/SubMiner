@@ -7,7 +7,7 @@ import path from 'node:path';
 import type { Args } from '../types.js';
 import type { LauncherCommandContext } from './context.js';
 import { registerCleanup, runPlaybackCommandWithDeps } from './playback-command.js';
-import { state, type startMpv } from '../mpv.js';
+import { state, StatsMigrationCancelled, type startMpv } from '../mpv.js';
 import { makeLauncherArgs } from '../test-support/args.js';
 import { withEnv } from '../test-support/env.js';
 
@@ -144,7 +144,7 @@ test('playback cleanup signal handlers are registered once across repeated sessi
   assert.deepEqual(registeredSignals, ['SIGINT', 'SIGTERM']);
 });
 
-test('cold playback waits for Stats migration and stops on failure', async () => {
+test('cold playback waits for Stats migration and respects cancellation', async () => {
   const cold = makeHarness();
   await cold.run();
   assertRanInOrder(cold.events, 'migrate', 'startMpv', 'startOverlay');
@@ -154,11 +154,11 @@ test('cold playback waits for Stats migration and stops on failure', async () =>
   const failed = makeHarness({
     deps: {
       migrateBeforePlayback: () => {
-        throw new Error('busy');
+        throw new StatsMigrationCancelled('cancelled');
       },
     },
   });
-  await assert.rejects(failed.run(), /busy/);
+  await assert.rejects(failed.run(), /cancelled/);
   assert.ok(!failed.events.includes('startMpv'));
 });
 

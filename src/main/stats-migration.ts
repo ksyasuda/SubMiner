@@ -9,7 +9,7 @@ export function migratePlaybackStats(report: (message: string) => void): void {
   const dbPath = resolvePlaybackDbPath();
   if (!dbPath || !fs.existsSync(dbPath)) return;
   report(`Preparing Stats database (schema ${SCHEMA_VERSION})...`);
-  withCompactionLock(dbPath, 'launcher', (db) => {
+  const finished = withCompactionLock(dbPath, 'launcher', (db) => {
     const current = db
       .prepare('SELECT max(schema_version) AS version FROM imm_schema_version')
       .get() as { version: number };
@@ -18,5 +18,9 @@ export function migratePlaybackStats(report: (message: string) => void): void {
     ensureSchema(db);
     return compactStats(db, { intervalMs: 0, report });
   });
-  report('Stats migration complete. Starting playback.');
+  report(
+    finished
+      ? 'Stats migration complete. Starting playback.'
+      : 'Stats cleanup deferred while a session is active. Starting playback.',
+  );
 }

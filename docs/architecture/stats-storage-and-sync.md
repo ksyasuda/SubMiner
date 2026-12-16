@@ -48,11 +48,18 @@ resume after any batch or before the final vacuum. The same table stores success
 vacuum and space check times across restarts.
 
 The [launcher probe](../../launcher/stats-migration.ts) invokes the headless app
-through `--sync-cli migrate-stats` for cold playback. Desktop and daemon trackers
-use an [idle worker](../../src/core/services/immersion-tracker/idle-compaction.ts)
-after five minutes without a session. Playback interrupts the worker between batches.
-An empty `.maintenance` sidecar coordinates the launcher, desktop and daemon across
-batch commits. SQLite holds the main database writer lock during the final vacuum.
+through `--sync-cli migrate-stats` for cold playback. Failure warns and allows playback.
+Explicit cancellation stops the launch. Desktop and daemon trackers start an
+[idle child process](../../src/core/services/immersion-tracker/idle-compaction.ts)
+after five minutes without a session. Disconnect ends playback immediately. Brief
+path clears during playlist changes have a 500 ms grace period. Raw retention waits
+until legacy lookup rows are gone so it cannot bypass batched deletion on startup.
+
+Playback, local sync and shutdown can terminate the child during a vacuum. Session
+startup retries a busy writer asynchronously and commits the video and session
+together. The `.maintenance` SQLite sidecar serializes cleanup, snapshots and merges
+across processes. Idle work retries contention with backoff up to one hour. A space
+check suppresses further checks for a day only when compaction was unnecessary.
 
 ## Library identity
 

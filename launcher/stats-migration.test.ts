@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Database } from 'bun:sqlite';
-import { needsStatsMigration } from './stats-migration.js';
+import { migrateBeforePlayback, needsStatsMigration } from './stats-migration.js';
 import { createImmersionDbFixture } from './test-support/immersion-db-fixture.js';
 import { withEnv } from './test-support/env.js';
 import { migratePlaybackStats } from '../src/main/stats-migration.js';
@@ -45,3 +45,49 @@ test('cold CLI upgrades a custom database and retries pending compaction before 
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
+
+test(
+  'cold CLI tolerates a broken Stats probe and older apps but respects cancellation',
+  { skip: process.platform === 'win32' },
+  async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-cli-fallback-'));
+    try {
+      const dir = path.join(home, 'SubMiner');
+      fs.mkdirSync(dir);
+      const file = path.join(dir, 'immersion.sqlite');
+      fs.writeFileSync(
+        path.join(dir, 'config.jsonc'),
+        JSON.stringify({ immersionTracking: { dbPath: file } }),
+      );
+      const app = path.join(home, 'app');
+      await withEnv(
+        {
+          HOME: home,
+          XDG_CONFIG_HOME: home,
+          APPDATA: home,
+          SUBMINER_DISABLE_IMMERSION_TRACKING: undefined,
+        },
+        () => {
+          createImmersionDbFixture(file);
+          const db = new Database(file);
+          db.run('UPDATE imm_schema_version SET schema_version=28');
+          db.close();
+          fs.writeFileSync(app, '#!/bin/sh\nexit 2\n', { mode: 0o755 });
+          assert.doesNotThrow(() => migrateBeforePlayback(app));
+          assert.equal(needsStatsMigration(file), true);
+          fs.writeFileSync(app, '#!/bin/sh\nexit 130\n');
+          assert.throws(() => migrateBeforePlayback(app), /cancelled/);
+          const malformed = new Database(file);
+          malformed.run(
+            'ALTER TABLE imm_schema_version RENAME COLUMN schema_version TO invalid_version',
+          );
+          malformed.close();
+          assert.throws(() => needsStatsMigration(file));
+          assert.doesNotThrow(() => migrateBeforePlayback(app));
+        },
+      );
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  },
+);

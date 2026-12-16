@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { parseMediaInfo, parseMediaTitleInfo } from '../../../jimaku/utils';
 import { normalizeTitleIdentity } from '../../utils/title-normalization';
-import type { DatabaseSync } from './sqlite';
+import { TRACKER_BUSY_TIMEOUT, type DatabaseSync } from './sqlite';
 import { nowMs } from './time';
 import { ensureLexicalDailyRollupTables, markLexicalDailyRollupsReady } from './lexical-rollups';
 import { isVocabularyStatsRowVisible, type VocabularyVisibilityRow } from './vocabulary-visibility';
@@ -322,7 +322,7 @@ function migrateSessionEventTimestampsToText(db: DatabaseSync): void {
 export function applyPragmas(db: DatabaseSync): void {
   // Install the wait policy before WAL negotiation, which can briefly contend with
   // another connection closing or checkpointing the same database.
-  db.exec('PRAGMA busy_timeout = 2500');
+  db.exec(TRACKER_BUSY_TIMEOUT);
   db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA synchronous = NORMAL');
   db.exec('PRAGMA foreign_keys = ON');

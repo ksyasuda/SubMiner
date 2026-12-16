@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { withMaintenanceLock } from '../immersion-tracker/compaction-file';
 import os from 'node:os';
 import path from 'node:path';
 import { SCHEMA_VERSION } from '../immersion-tracker/types';
@@ -82,11 +83,16 @@ export function createDbSnapshot(dbPath: string, outPath: string): void {
   if (!fs.existsSync(dbPath)) {
     throw new Error(`Stats database not found: ${dbPath}`);
   }
+  withMaintenanceLock(dbPath, 'sync', (file) => writeSnapshot(file, outPath));
+}
+
+function writeSnapshot(dbPath: string, outPath: string): void {
   fs.rmSync(outPath, { force: true });
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   withReadonlyWalRetry(dbPath, (options) => {
     const db = openLibsqlSyncDb(dbPath, options);
     try {
+      db.exec('PRAGMA busy_timeout = 5000');
       assertMergeableSchema(db, 'Local');
       db.query('VACUUM INTO ?').run(outPath);
     } finally {

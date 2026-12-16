@@ -5443,3 +5443,92 @@ for (const provider of ['anilist', 'tmdb'] as const) {
     }
   });
 }
+
+test('a busy writer defers session startup without blocking and only the latest path resumes', async () => {
+  const dbPath = makeDbPath();
+  const Tracker = await loadTrackerCtor();
+  const tracker = new Tracker({ dbPath });
+  const writer = new Database(dbPath);
+  try {
+    writer.exec('BEGIN IMMEDIATE');
+    const before = performance.now();
+    tracker.handleMediaChange('/first.mkv', 'First');
+    tracker.handleMediaChange('/second.mkv', 'Second');
+    assert.ok(performance.now() - before < 500, 'main thread waited for the busy timeout');
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.equal(writer.prepare('SELECT 1 FROM imm_sessions').get(), undefined);
+    writer.exec('ROLLBACK');
+    await waitForCondition(() => !!writer.prepare('SELECT 1 FROM imm_sessions').get());
+    tracker.handleMediaChange('/second.mkv', 'Second');
+    assert.deepEqual(
+      writer
+        .prepare(
+          'SELECT source_path FROM imm_videos JOIN imm_sessions USING(video_id) WHERE status=1',
+        )
+        .all(),
+      [{ source_path: '/second.mkv' }],
+    );
+    tracker.handleMediaChange(null, null);
+    assert.ok(
+      writer
+        .prepare('SELECT 1 FROM imm_sessions WHERE status<>1 AND ended_at_ms IS NOT NULL')
+        .get(),
+    );
+    writer.exec('BEGIN IMMEDIATE');
+    tracker.handleMediaChange('/cancelled.mkv', 'Cancelled');
+    tracker.handleMediaChange(null, null);
+    writer.exec('ROLLBACK');
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.equal(writer.prepare('SELECT 1 FROM imm_sessions WHERE status=1').get(), undefined);
+  } finally {
+    writer.close();
+    tracker.destroy();
+    cleanupDbPath(dbPath);
+  }
+});
+
+test('lookup-only telemetry flushes when delete maintenance releases the write lock', async () => {
+  const dbPath = makeDbPath();
+  const Tracker = await loadTrackerCtor();
+  const tracker = new Tracker(
+    { dbPath, policy: { flushIntervalMs: 50 } },
+    {
+      runDeleteMaintenanceTask: async () => {
+        tracker.recordLookup(true);
+      },
+    },
+  );
+  const reader = new Database(dbPath);
+  try {
+    tracker.handleMediaChange('/old.mkv', 'Old');
+    tracker.handleMediaChange('/active.mkv', 'Active');
+    const row = reader.prepare('SELECT session_id FROM imm_sessions WHERE status<>1').get() as {
+      session_id: number;
+    };
+    await waitForCondition(
+      () =>
+        !!reader
+          .prepare(
+            'SELECT 1 FROM imm_session_telemetry t JOIN imm_sessions s USING(session_id) WHERE s.status=1',
+          )
+          .get(),
+    );
+    await tracker.deleteSession(row.session_id);
+    await waitForCondition(
+      () =>
+        !!reader
+          .prepare(
+            'SELECT 1 FROM imm_session_telemetry t JOIN imm_sessions s USING(session_id) WHERE s.status=1 AND t.lookup_count=1 AND t.lookup_hits=1',
+          )
+          .get(),
+    );
+    tracker.handleMediaChange(null, null);
+    assert.ok(
+      reader.prepare('SELECT 1 FROM imm_sessions WHERE lookup_count=1 AND lookup_hits=1').get(),
+    );
+  } finally {
+    reader.close();
+    tracker.destroy();
+    cleanupDbPath(dbPath);
+  }
+});

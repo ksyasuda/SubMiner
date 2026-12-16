@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { withMaintenanceLock } from '../immersion-tracker/compaction-file';
 import {
   LexiconResolver,
   mergeAnime,
@@ -34,6 +35,10 @@ export function mergeSnapshotIntoDb(localDbPath: string, snapshotPath: string): 
     throw new Error(`Snapshot database not found: ${snapshotPath}`);
   }
 
+  return withMaintenanceLock(localDbPath, 'sync', (file) => mergeSnapshot(file, snapshotPath));
+}
+
+function mergeSnapshot(localDbPath: string, snapshotPath: string): SyncMergeSummary {
   const remote = openLibsqlSyncDb(snapshotPath, { readonly: true });
   let local: SyncDb;
   try {

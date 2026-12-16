@@ -4,7 +4,7 @@ import { cleanupPending } from '../src/core/services/immersion-tracker/compactio
 import { SCHEMA_VERSION } from '../src/core/services/immersion-tracker/types.js';
 import { resolvePlaybackDbPath } from '../src/core/services/stats-sync/db-path.js';
 import { withReadonlyWalRetry } from '../src/core/services/stats-sync/wal-retry.js';
-import { runStatsMigrationCommand } from './mpv.js';
+import { runStatsMigrationCommand, StatsMigrationCancelled } from './mpv.js';
 
 // Keep the normal path to a read-only probe. Only the app owns schema upgrades.
 export function needsStatsMigration(dbPath: string): boolean {
@@ -12,6 +12,7 @@ export function needsStatsMigration(dbPath: string): boolean {
   return withReadonlyWalRetry(dbPath, (options) => {
     const db = new Database(dbPath, options);
     try {
+      db.run('PRAGMA busy_timeout=2500');
       if (!db.query("SELECT 1 FROM sqlite_master WHERE name='imm_schema_version'").get())
         return false;
       const version = db
@@ -26,6 +27,14 @@ export function needsStatsMigration(dbPath: string): boolean {
 }
 
 export function migrateBeforePlayback(appPath: string): void {
-  const dbPath = resolvePlaybackDbPath();
-  if (dbPath && needsStatsMigration(dbPath)) runStatsMigrationCommand(appPath);
+  try {
+    const dbPath = resolvePlaybackDbPath();
+    if (dbPath && needsStatsMigration(dbPath)) runStatsMigrationCommand(appPath);
+  } catch (error) {
+    if (error instanceof StatsMigrationCancelled) throw error;
+    const reason = error instanceof Error ? error.message : String(error);
+    console.warn(
+      `Stats maintenance deferred (${reason}). Continuing playback. Stats tracking may be unavailable.`,
+    );
+  }
 }

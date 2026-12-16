@@ -127,12 +127,14 @@ test('main mpv event binder clears media path on disconnect', () => {
     resetSubtitleSidebarEmbeddedLayout: () => calls.push('reset-sidebar-layout'),
     updateCurrentMediaPath: (path) => calls.push(`media-path:${path}`),
     reportJellyfinRemoteStopped: () => calls.push('remote-stopped'),
+    syncImmersionMediaState: () => calls.push('immersion-sync'),
     refreshDiscordPresence: () => calls.push('presence-refresh'),
   });
 
   emit('connection-change', { connected: false });
 
   assert.ok(calls.includes('media-path:'));
+  assert.ok(calls.indexOf('immersion-sync') > calls.indexOf('media-path:'));
   assert.ok(calls.includes('remote-stopped'));
   assert.ok(calls.includes('presence-refresh'));
   assert.equal(calls.includes('reset-sidebar-layout'), false);

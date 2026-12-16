@@ -1478,15 +1478,25 @@ function resolveAppSpawnTarget(appPath: string, appArgs: string[]): SpawnTarget 
   return resolveCommandInvocation(appPath, appArgs);
 }
 
+export class StatsMigrationCancelled extends Error {}
+
 export function runStatsMigrationCommand(appPath: string): void {
   const target = resolveAppSpawnTarget(appPath, ['--sync-cli', 'migrate-stats']);
   const result = spawnSync(target.command, target.args, {
     stdio: 'inherit',
     env: buildAppEnv(process.env, target.env),
   });
+  if (
+    result.signal === 'SIGINT' ||
+    result.signal === 'SIGTERM' ||
+    result.status === 130 ||
+    result.status === 143
+  ) {
+    throw new StatsMigrationCancelled('Playback cancelled during Stats migration.');
+  }
   if (result.error) throw result.error;
   if (result.status !== 0)
-    throw new Error('Stats migration interrupted. Retry playback to resume.');
+    throw new Error(`Stats migration exited with ${result.signal ?? result.status}`);
 }
 
 export function runAppCommandWithInherit(appPath: string, appArgs: string[]): void {

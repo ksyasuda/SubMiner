@@ -110,6 +110,7 @@ export function createBindMpvMainEventHandlersHandler(deps: {
         deps.resetSubtitleSidebarEmbeddedLayout();
       } else {
         deps.updateCurrentMediaPath('');
+        deps.syncImmersionMediaState();
       }
       handleMpvConnectionChange({ connected });
     };

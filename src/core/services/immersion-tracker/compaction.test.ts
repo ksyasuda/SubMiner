@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { cleanupPending, compactStats, vacuumDue } from './compaction';
 import { withCompactionLock } from './compaction-file';
-import { runCompactionWorker } from './idle-compaction';
+import { IdleCompaction, runCompactionWorker } from './idle-compaction';
 import { Database } from './sqlite';
 import { applyPragmas, ensureSchema } from './storage';
 
@@ -27,14 +27,11 @@ test('idle cleanup resumes after interruption, preserves counters and persists t
       WITH RECURSIVE samples(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM samples WHERE i<12000)
         INSERT INTO imm_session_events(session_id,ts_ms,event_type) SELECT 1,i,3 FROM samples;
     `);
-    const interrupt = new Int32Array(new SharedArrayBuffer(4));
-    assert.equal(await runCompactionWorker(file, 0, interrupt), false);
+    const { signal } = new AbortController();
+    assert.equal(await runCompactionWorker(file, 0, signal), false);
     db.exec('UPDATE imm_sessions SET status=2,ended_at_ms=15000');
     withCompactionLock(file, 'launcher', () => {
-      assert.equal(
-        withCompactionLock(file, 'idle', () => true),
-        false,
-      );
+      assert.throws(() => withCompactionLock(file, 'idle', () => true), /locked|busy/i);
       return true;
     });
     let paused = false;
@@ -57,7 +54,7 @@ test('idle cleanup resumes after interruption, preserves counters and persists t
     assert.ok(count() > 0 && count() < 12000);
     assert.equal(cleanupPending(db), true);
     db.close();
-    assert.equal(await runCompactionWorker(file, 0, interrupt), true);
+    assert.equal(await runCompactionWorker(file, 0, signal), true);
     db = new Database(file);
     assert.equal(cleanupPending(db), false);
     assert.equal(count(), 0);
@@ -87,5 +84,69 @@ test('routine maintenance checks a small database only once per day and skips VA
     assert.equal(vacuumDue(db, day, Date.now() + day), true);
   } finally {
     db.close();
+  }
+});
+
+test('interrupted scheduled vacuum remains due on the next idle opportunity', () => {
+  const db = new Database(':memory:');
+  try {
+    ensureSchema(db);
+    db.exec(
+      'CREATE TABLE scratch(data BLOB); INSERT INTO scratch VALUES(zeroblob(52428800)); DROP TABLE scratch',
+    );
+    let checks = 0;
+    assert.equal(compactStats(db, { intervalMs: day, interrupted: () => ++checks === 3 }), false);
+    assert.equal(vacuumDue(db, day, Date.now() + 300000), true);
+    assert.equal(compactStats(db, { intervalMs: day }), true);
+    assert.equal(vacuumDue(db, day, Date.now()), false);
+  } finally {
+    db.close();
+  }
+});
+
+test('idle cleanup waits for sync and retries after another process releases maintenance', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-idle-'));
+  const dbPath = path.join(dir, 'stats.sqlite');
+  const db = new Database(dbPath);
+  const lock = new Database(dbPath + '.maintenance');
+  const warnings: unknown[] = [];
+  let idleChecks = 0;
+  const idle = new IdleCompaction({
+    db,
+    dbPath,
+    intervalMs: 0,
+    idleMs: 10,
+    idle: () => {
+      idleChecks++;
+      return true;
+    },
+    warn: (error) => warnings.push(error),
+  });
+  const waitUntil = async (ready: () => boolean) => {
+    const deadline = Date.now() + 5000;
+    while (!ready() && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.ok(ready(), String(warnings));
+  };
+  try {
+    applyPragmas(db);
+    ensureSchema(db);
+    db.exec("INSERT INTO imm_rollup_state VALUES('v29_lookup_cleanup_pending','1')");
+    lock.exec('BEGIN IMMEDIATE');
+    idle.schedule();
+    const resume = idle.pauseForSync();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(idleChecks, 0);
+    resume();
+    await waitUntil(() => idleChecks >= 2);
+    assert.equal(cleanupPending(db), true);
+    lock.exec('ROLLBACK');
+    await waitUntil(() => !cleanupPending(db));
+    assert.deepEqual(warnings, []);
+  } finally {
+    idle.destroy();
+    lock.close();
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

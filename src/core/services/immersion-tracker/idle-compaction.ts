@@ -1,58 +1,78 @@
 import path from 'node:path';
-import { Worker } from 'node:worker_threads';
+import { spawn } from 'node:child_process';
 import { cleanupPending, vacuumDue } from './compaction';
-import type { DatabaseSync } from './sqlite';
+import { isDatabaseBusy, type DatabaseSync } from './sqlite';
 
 const IDLE_MS = 5 * 60_000;
 
+// A synchronous SQLite VACUUM cannot observe a worker message or an abort flag.
+// Use a separate process so cancellation releases its writer lock even mid-call.
 export function runCompactionWorker(
   dbPath: string,
   intervalMs: number,
-  interrupt: Int32Array,
+  signal: AbortSignal,
 ): Promise<boolean> {
   return new Promise((resolve, reject) => {
-    const extension = path.extname(__filename);
-    const worker = new Worker(path.join(__dirname, 'compaction-worker-thread' + extension), {
-      workerData: { dbPath, intervalMs, interrupt },
+    const script = path.join(__dirname, 'compaction-child' + path.extname(__filename));
+    const child = spawn(process.execPath, [script, dbPath, String(intervalMs)], {
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      stdio: ['ignore', 'ignore', 'pipe'],
+      windowsHide: true,
     });
-    worker.once('message', resolve);
-    worker.once('error', reject);
-    worker.once('exit', (code) =>
-      reject(new Error(`Compaction worker exited without a result (${code})`)),
-    );
+    let errorText = '';
+    child.stderr.on('data', (chunk) => {
+      errorText += chunk;
+    });
+    const stop = () => {
+      child.kill('SIGKILL');
+    };
+    process.once('exit', stop);
+    signal.addEventListener('abort', stop, { once: true });
+    if (signal.aborted) stop();
+    child.once('error', reject);
+    child.once('close', (code) => {
+      process.off('exit', stop);
+      signal.removeEventListener('abort', stop);
+      if (signal.aborted || code === 75) resolve(false);
+      else if (code === 0) resolve(true);
+      else reject(new Error(errorText.trim() || `Stats compaction exited with code ${code}`));
+    });
   });
 }
 
 export class IdleCompaction {
   private timer?: ReturnType<typeof setTimeout>;
-  private interrupt?: Int32Array;
+  private controller?: AbortController;
   private stopped = false;
   private syncs = 0;
+  private retryMs: number;
 
   constructor(
     private readonly options: {
       db: DatabaseSync;
       dbPath: string;
       intervalMs: number;
+      idleMs?: number;
       idle: () => boolean;
       warn: (error: unknown) => void;
     },
-  ) {}
+  ) {
+    this.retryMs = options.idleMs ?? IDLE_MS;
+  }
 
   pause(): void {
     clearTimeout(this.timer);
     this.timer = undefined;
-    if (this.interrupt) Atomics.store(this.interrupt, 0, 1);
+    this.controller?.abort();
   }
 
-  deferUntil(done: Promise<unknown>): void {
+  pauseForSync(): () => void {
     this.pause();
     this.syncs++;
-    const resume = () => {
+    return () => {
       this.syncs--;
       this.schedule();
     };
-    void done.then(resume, resume);
   }
 
   destroy(): void {
@@ -60,38 +80,44 @@ export class IdleCompaction {
     this.pause();
   }
 
-  schedule(): void {
+  schedule(delayMs = this.options.idleMs ?? IDLE_MS): void {
     if (
       this.stopped ||
       this.syncs ||
       this.timer ||
-      this.interrupt ||
+      this.controller ||
       this.options.dbPath === ':memory:'
     )
       return;
     this.timer = setTimeout(() => {
       this.timer = undefined;
       void this.run();
-    }, IDLE_MS);
+    }, delayMs);
     this.timer.unref();
   }
 
   private async run(): Promise<void> {
     const { db, dbPath, intervalMs, idle, warn } = this.options;
+    if (!idle()) {
+      this.schedule();
+      return;
+    }
+    const controller = new AbortController();
+    this.controller = controller;
     let retry = false;
     try {
-      if (!idle()) {
-        this.schedule();
-        return;
-      }
       if (!cleanupPending(db) && !vacuumDue(db, intervalMs, Date.now())) return;
-      this.interrupt = new Int32Array(new SharedArrayBuffer(4));
-      retry = !(await runCompactionWorker(dbPath, intervalMs, this.interrupt));
+      retry = !(await runCompactionWorker(dbPath, intervalMs, controller.signal));
     } catch (error) {
+      retry = isDatabaseBusy(error);
       warn(error);
     } finally {
-      this.interrupt = undefined;
-      if (retry) this.schedule();
+      this.controller = undefined;
+      if (controller.signal.aborted || !retry) this.retryMs = this.options.idleMs ?? IDLE_MS;
+      if (retry && !this.stopped && idle()) {
+        this.schedule(this.retryMs);
+        if (!controller.signal.aborted) this.retryMs = Math.min(this.retryMs * 2, 60 * 60_000);
+      }
     }
   }
 }

@@ -8,7 +8,7 @@ const LAST_VACUUM = 'last_vacuum_ms';
 const LAST_CHECK = 'last_space_check_ms';
 const CLEANUP_PENDING = 'v29_lookup_cleanup_pending';
 
-function readState(db: DatabaseSync, key: string): number {
+function readState(db: Pick<DatabaseSync, 'prepare'>, key: string): number {
   const row = db
     .prepare('SELECT state_value FROM imm_rollup_state WHERE state_key = ?')
     .get(key) as { state_value: string } | undefined;
@@ -22,15 +22,14 @@ function writeState(db: DatabaseSync, key: string, value: number): void {
   ).run(key, String(value));
 }
 
-export function cleanupPending(db: Pick<DatabaseSync, 'prepare'>): boolean {
+export function hasLegacyLookupEvents(db: Pick<DatabaseSync, 'prepare'>): boolean {
   return Boolean(
-    db
-      .prepare(
-        `SELECT 1 FROM imm_rollup_state WHERE state_key=? AND state_value='1'
-    UNION ALL SELECT 1 FROM imm_session_events WHERE event_type=? LIMIT 1`,
-      )
-      .get(CLEANUP_PENDING, EVENT_LOOKUP),
+    db.prepare('SELECT 1 FROM imm_session_events WHERE event_type=? LIMIT 1').get(EVENT_LOOKUP),
   );
+}
+
+export function cleanupPending(db: Pick<DatabaseSync, 'prepare'>): boolean {
+  return readState(db, CLEANUP_PENDING) === 1 || hasLegacyLookupEvents(db);
 }
 
 export function vacuumDue(db: DatabaseSync, intervalMs: number, now: number): boolean {
@@ -69,8 +68,8 @@ interface CompactionOptions {
 // cursor. Keep the flag through VACUUM, including a crash after the last batch.
 export function compactStats(db: DatabaseSync, options: CompactionOptions): boolean {
   const { report, interrupted } = options;
-  const active = interrupted && db.prepare('SELECT 1 FROM imm_sessions WHERE status=? LIMIT 1');
-  const busy = () => interrupted?.() || Boolean(active?.get(SESSION_STATUS_ACTIVE));
+  const active = db.prepare('SELECT 1 FROM imm_sessions WHERE status=? LIMIT 1');
+  const busy = () => interrupted?.() || Boolean(active.get(SESSION_STATUS_ACTIVE));
   if (busy()) return false;
   const migrate = cleanupPending(db);
   if (migrate) {
@@ -104,8 +103,10 @@ export function compactStats(db: DatabaseSync, options: CompactionOptions): bool
     if (!vacuumDue(db, options.intervalMs, Date.now())) return true;
     const compact = worthCompacting(db);
     if (busy()) return false;
-    writeState(db, LAST_CHECK, Date.now());
-    if (!compact) return true;
+    if (!compact) {
+      writeState(db, LAST_CHECK, Date.now());
+      return true;
+    }
   }
 
   if (busy()) return false;

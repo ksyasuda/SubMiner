@@ -23,8 +23,9 @@ import {
   runOptimizeMaintenance,
   runRollupMaintenance,
 } from './immersion-tracker/maintenance';
+import { hasLegacyLookupEvents } from './immersion-tracker/compaction';
 import { IdleCompaction } from './immersion-tracker/idle-compaction';
-import { Database, type DatabaseSync } from './immersion-tracker/sqlite';
+import { Database, trySessionWrite, type DatabaseSync } from './immersion-tracker/sqlite';
 import { finalizeSessionRecord, startSessionRecord } from './immersion-tracker/session';
 import {
   applyPragmas,
@@ -463,6 +464,7 @@ export class ImmersionTrackerService {
   private sessionState: SessionState | null = null;
   private currentVideoKey = '';
   private currentMediaPathOrUrl = '';
+  private sessionRetry?: ReturnType<typeof setTimeout>;
   private readonly mediaGenerator = new MediaGenerator();
   private readonly preparedStatements: TrackerPreparedStatements;
   private coverArtFetcher: CoverArtFetcher | null = null;
@@ -508,7 +510,6 @@ export class ImmersionTrackerService {
       },
       onIdle: () => {
         this.setWriteLock('delete-maintenance', false);
-        if (!this.isDestroyed && this.queue.length > 0) this.scheduleFlush(0);
       },
     });
     if (dependencies.runVocabularySummaryTask) {
@@ -622,7 +623,11 @@ export class ImmersionTrackerService {
       db: this.db,
       dbPath: this.dbPath,
       intervalMs: this.vacuumIntervalMs,
-      idle: () => !this.sessionState && !this.writeLock.locked && this.queue.length === 0,
+      idle: () =>
+        !this.sessionRetry &&
+        !this.sessionState &&
+        !this.writeLock.locked &&
+        this.queue.length === 0,
       warn: (error) => this.logger.warn('Stats compaction deferred', error),
     });
     this.preparedStatements = createTrackerPreparedStatements(this.db);
@@ -641,10 +646,11 @@ export class ImmersionTrackerService {
       clearInterval(this.maintenanceTimer);
       this.maintenanceTimer = null;
     }
+    clearTimeout(this.sessionRetry);
+    this.compaction.destroy();
     this.finalizeActiveSession();
     this.isDestroyed = true;
     this.franchiseRelations?.stop();
-    this.compaction.destroy();
     this.deleteMaintenanceScheduler.destroy();
     this.destroyDeleteMaintenanceRunner();
     this.destroyVocabularySummaryRunner();
@@ -652,8 +658,8 @@ export class ImmersionTrackerService {
     this.db.close();
   }
 
-  deferCompactionUntilSyncFinishes(done: Promise<unknown>): void {
-    this.compaction.deferUntil(done);
+  pauseCompactionForSync(): () => void {
+    return this.compaction.pauseForSync();
   }
 
   async getSessionSummaries(
@@ -1066,7 +1072,10 @@ export class ImmersionTrackerService {
     if (active) this.writeLock.reasons.add(reason);
     else this.writeLock.reasons.delete(reason);
     this.writeLock.locked = this.writeLock.reasons.size > 0;
-    if (!active && reason !== 'flush' && !this.sessionState) this.compaction.schedule();
+    if (!this.isDestroyed && !this.writeLock.locked && reason !== 'flush') {
+      if (this.queue.length || this.sessionState?.pendingTelemetry) this.scheduleFlush(0);
+      if (!this.sessionState) this.compaction.schedule();
+    }
   }
 
   private startLexicalRollupBackfill(): void {
@@ -1083,7 +1092,6 @@ export class ImmersionTrackerService {
       .finally(() => {
         this.setWriteLock('lexical-rollup-backfill', false);
         if (this.queue.length === 0) this.preserveWriteQueueUntilDrained = false;
-        else if (!this.isDestroyed) this.scheduleFlush(0);
       });
   }
 
@@ -1793,6 +1801,10 @@ export class ImmersionTrackerService {
   }
 
   handleMediaChange(mediaPath: string | null, mediaTitle: string | null): void {
+    if (this.isDestroyed) return;
+    const wasWaiting = !!this.sessionRetry;
+    clearTimeout(this.sessionRetry);
+    this.sessionRetry = undefined;
     const rawPath = normalizeMediaPath(mediaPath);
     const normalizedPath =
       buildJellyfinMediaPathAliasCandidates(rawPath)
@@ -1802,7 +1814,7 @@ export class ImmersionTrackerService {
     this.logger.info(
       `handleMediaChange called with path=${normalizedPath || '<empty>'} title=${normalizedTitle || '<empty>'}`,
     );
-    if (normalizedPath === this.currentMediaPathOrUrl) {
+    if (!wasWaiting && normalizedPath === this.currentMediaPathOrUrl) {
       if (normalizedTitle && normalizedTitle !== this.currentVideoKey) {
         this.currentVideoKey = normalizedTitle;
         this.updateVideoTitleForActiveSession(normalizedTitle);
@@ -1815,51 +1827,73 @@ export class ImmersionTrackerService {
     }
     this.compaction.pause();
     this.finalizeActiveSession();
-    this.currentMediaPathOrUrl = normalizedPath;
-    this.currentVideoKey = normalizedTitle;
+    this.currentMediaPathOrUrl = '';
+    this.currentVideoKey = '';
     if (!normalizedPath) {
       this.compaction.schedule();
       this.logger.info('Media path cleared; immersion session tracking paused');
       return;
     }
 
+    this.startMediaSession(normalizedPath, normalizedTitle, nowMs());
+  }
+
+  private startMediaSession(
+    normalizedPath: string,
+    normalizedTitle: string,
+    startedAtMs: number,
+  ): void {
+    if (!trySessionWrite(this.db)) {
+      this.sessionRetry = setTimeout(() => {
+        this.sessionRetry = undefined;
+        try {
+          this.startMediaSession(normalizedPath, normalizedTitle, startedAtMs);
+        } catch (error) {
+          this.logger.warn('Unable to start deferred immersion session', error);
+        }
+      }, 100);
+      this.sessionRetry.unref();
+      return;
+    }
+
     const sourceType = isRemoteSource(normalizedPath) ? SOURCE_TYPE_REMOTE : SOURCE_TYPE_LOCAL;
-    const videoKey = buildVideoKey(normalizedPath, sourceType);
-    // Jellyfin's title is authoritative: mpv's media-title can still name the previous playlist
-    // entry when the path switches, and getOrCreateVideoRecord rewrites an existing row's title.
-    const canonicalTitle =
-      this.getJellyfinCanonicalTitle(videoKey) ||
-      normalizedTitle ||
-      deriveCanonicalTitle(normalizedPath);
-    const sourcePath = sourceType === SOURCE_TYPE_LOCAL ? normalizedPath : null;
-    const sourceUrl = sourceType === SOURCE_TYPE_REMOTE ? normalizedPath : null;
-
-    const sessionInfo = {
-      videoId: getOrCreateVideoRecord(this.db, videoKey, {
+    let state: SessionState;
+    try {
+      const videoKey = buildVideoKey(normalizedPath, sourceType);
+      // mpv can still report the previous playlist title when a Jellyfin path changes.
+      const canonicalTitle =
+        this.getJellyfinCanonicalTitle(videoKey) ||
+        normalizedTitle ||
+        deriveCanonicalTitle(normalizedPath);
+      const videoId = getOrCreateVideoRecord(this.db, videoKey, {
         canonicalTitle,
-        sourcePath,
-        sourceUrl,
+        sourcePath: sourceType === SOURCE_TYPE_LOCAL ? normalizedPath : null,
+        sourceUrl: sourceType === SOURCE_TYPE_REMOTE ? normalizedPath : null,
         sourceType,
-      }),
-      startedAtMs: nowMs(),
-    };
-
-    this.logger.info(
-      `Starting immersion session for path=${normalizedPath} videoId=${sessionInfo.videoId}`,
-    );
-    this.startSession(sessionInfo.videoId, sessionInfo.startedAtMs);
+      });
+      state = startSessionRecord(this.db, videoId, startedAtMs).state;
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    this.currentMediaPathOrUrl = normalizedPath;
+    this.currentVideoKey = normalizedTitle;
+    this.activateSession(state);
+    const { videoId } = state;
+    this.logger.info(`Started immersion session for path=${normalizedPath} videoId=${videoId}`);
     const youtubeVideoId =
       sourceType === SOURCE_TYPE_REMOTE ? extractYouTubeVideoId(normalizedPath) : null;
     if (youtubeVideoId) {
-      void this.ensureYouTubeCoverArt(sessionInfo.videoId, normalizedPath, youtubeVideoId);
-      this.captureYoutubeMetadataAsync(sessionInfo.videoId, normalizedPath);
-    } else if (!this.hasJellyfinMetadata(sessionInfo.videoId)) {
-      this.captureAnimeMetadataAsync(sessionInfo.videoId, normalizedPath, normalizedTitle || null);
+      void this.ensureYouTubeCoverArt(videoId, normalizedPath, youtubeVideoId);
+      this.captureYoutubeMetadataAsync(videoId, normalizedPath);
+    } else if (!this.hasJellyfinMetadata(videoId)) {
+      this.captureAnimeMetadataAsync(videoId, normalizedPath, normalizedTitle || null);
     }
     if (!youtubeVideoId) {
-      this.prefetchCoverArtAsync(sessionInfo.videoId);
+      this.prefetchCoverArtAsync(videoId);
     }
-    this.captureVideoMetadataAsync(sessionInfo.videoId, sourceType, normalizedPath);
+    this.captureVideoMetadataAsync(videoId, sourceType, normalizedPath);
   }
 
   handleMediaTitleUpdate(mediaTitle: string | null): void {
@@ -2300,9 +2334,12 @@ export class ImmersionTrackerService {
       const maintenanceNowMs = nowMs();
       this.runRollupMaintenance(false);
       if (
-        Number.isFinite(this.eventsRetentionMs) ||
-        Number.isFinite(this.telemetryRetentionMs) ||
-        Number.isFinite(this.sessionsRetentionMs)
+        (Number.isFinite(this.eventsRetentionMs) ||
+          Number.isFinite(this.telemetryRetentionMs) ||
+          Number.isFinite(this.sessionsRetentionMs)) &&
+        // Let the idle migration batch old checks before retention can delete them
+        // in a single startup transaction (including via session cascades).
+        !hasLegacyLookupEvents(this.db)
       ) {
         pruneRawRetention(this.db, maintenanceNowMs, {
           eventsRetentionMs: this.eventsRetentionMs,
@@ -2337,8 +2374,8 @@ export class ImmersionTrackerService {
     runRollupMaintenance(this.db, forceRebuild);
   }
 
-  private startSession(videoId: number, startedAtMs?: number): void {
-    const { sessionId, state } = startSessionRecord(this.db, videoId, startedAtMs);
+  private activateSession(state: SessionState): void {
+    const { sessionId } = state;
     this.sessionState = state;
     this.recordedSubtitleKeys.clear();
     this.recordWrite({

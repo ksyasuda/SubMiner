@@ -1,5 +1,5 @@
 type: fixed
 area: stats
 
-- Stats keeps automatic known-word totals and removes individual checks in schema 29. Cold CLI playback shows migration progress before starting the video. Desktop cleanup resumes when idle.
-- Scheduled database compaction now respects the configured interval across restarts and runs in the background when enough space can be reclaimed.
+- Stats keeps automatic known-word totals and removes individual checks in schema 29. The CLI shows migration progress and continues playback with a warning if maintenance fails. Desktop cleanup resumes after playback ends.
+- Scheduled database compaction now respects the configured interval across restarts and runs in the background when enough space can be reclaimed. Playback and shutdown can interrupt cleanup, and sync waits for maintenance to finish.

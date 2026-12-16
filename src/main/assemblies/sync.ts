@@ -82,9 +82,15 @@ export function createSyncAssembly(deps: SyncAssemblyDeps) {
         appPath: deps.isPackaged() ? null : deps.getAppPath(),
       }),
     runLauncher: (options) => {
-      const run = runSyncLauncher(options);
-      appState.immersionTracker?.deferCompactionUntilSyncFinishes(run.done);
-      return run;
+      const resume = appState.immersionTracker?.pauseCompactionForSync();
+      try {
+        const run = runSyncLauncher(options);
+        if (resume) void run.done.then(resume, resume);
+        return run;
+      } catch (error) {
+        resume?.();
+        throw error;
+      }
     },
     getWindow: () => appState.syncUiWindow,
     pickSnapshotFile: deps.pickSnapshotFile,
