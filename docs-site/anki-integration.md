@@ -15,13 +15,15 @@ New to mining? [Create your first card](/first-card). For the day-to-day flow, s
 2. Install AnkiConnect (add-on code `2055492159`).
 3. Install FFmpeg and make sure it is on your `PATH`, or download it from first-run setup. SubMiner uses it for audio and images.
 4. Keep Anki running while you mine.
-5. Use the [Anki Setup Assistant](#anki-setup-assistant) or [configure the dictionary manually](/first-card#_3-connect-yomitan-to-your-deck).
+5. Use the [Anki Setup Assistant](#anki-setup-assistant) or [configure Yomitan manually](/first-card#manual-yomitan-setup).
 
 If you changed AnkiConnect's port, check both `ankiConnect.url` and the proxy's `ankiConnect.proxy.upstreamUrl`.
 
 ## Anki Setup Assistant
 
 On first run, choose **Optional setup → Set up Anki**. To return later, open **SubMiner Settings → Mining & Anki → Set up Anki**. Save pending edits to the connection, deck, fields or note type options first. Other unsaved settings stay in your draft.
+
+For your first **Lapis** card, select your deck and **Lapis**, review the automatic field mappings, then click **Test setup** and **Apply**. Choose **Finish setup** if first-run setup is still open. If the proxy check was deferred, repeat **Test setup** with a video open. You're ready to [add a word](/first-card#_4-add-a-word).
 
 1. Pick an installed deck and note type. **Lapis** is recommended for new users. **Kiku** adds [duplicate grouping](#field-grouping-kiku-senren). You can also keep Senren or choose **Custom** for a different layout. If a note type is missing, open its guide in the assistant, download the example deck, use **File → Import** in Anki, then **Refresh**. The assistant never imports decks.
 2. Check the summary of what your dictionary and SubMiner will add. For standard Lapis cards you can go straight to **Test setup**. To change [word card mode](#word-card-type-kiku-lapis) or identify a renamed note type, open **Advanced options**.

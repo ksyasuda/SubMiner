@@ -22,17 +22,11 @@ Turn one Japanese subtitle into an Anki card with a definition, sentence, audio 
 
 ## 3. Connect Yomitan to your deck
 
-In first-run setup, choose **Optional setup → Set up Anki**. If you already finished setup, open SubMiner and choose **Settings → Mining & Anki → Set up Anki** from the tray.
-
-1. Select the deck you created and **Lapis**. If it is missing, use the Lapis link, import the example deck in Anki, then click **Refresh**.
-2. Check the summary. The dictionary supplies the word and pronunciation. SubMiner adds the subtitle, sentence audio and picture. Standard Lapis fields are mapped for you.
-3. Click **Test setup**. This checks the connection and fields without creating a card. Click **Apply** to save. If first-run setup is still open, return there and choose **Finish setup**. If the proxy check was deferred, run **Test setup** again with a video open.
-
-Already using another note type? The [assistant](/anki-integration#anki-setup-assistant) also supports Kiku, Senren and custom fields.
+Check the [Anki setup options for your version](/anki-integration#prerequisites). If you already connected your deck and mapped the Lapis fields, [add a word](#_4-add-a-word). Otherwise, follow the manual steps below.
 
 ### Manual Yomitan setup
 
-Skip this section if you used **Apply**. Open SubMiner's dictionary settings with `Alt+Shift+Y`. Under **Anki**, turn on **Enable Anki integration**. SubMiner sets the server address for you.
+Open SubMiner's dictionary settings with `Alt+Shift+Y`. Under **Anki**, turn on **Enable Anki integration**. SubMiner sets the server address for you.
 
 Open **Configure Anki flashcards…**. On the **Expression** tab, select your **Deck** and set **Model** to **Lapis**. The screenshot shows the initial field values for a test deck named E2E. Choose your own deck, then adjust the fields as described below.
 
@@ -52,7 +46,7 @@ Clear any automatic `{sentence-furigana}` value in **SentenceFurigana** so a lat
 
 ### Using Hachidori
 
-If you [selected Hachidori](/dictionaries#hachidori-setup), skip the Yomitan steps. Import a term dictionary in Hachidori or link a dictionary host. Use **Mining & Anki → Set up Anki** to select your deck and note type. The assistant updates Hachidori’s first Anki template for you. Keep the [SubMiner proxy](/anki-integration#hachidori-settings-from-subminer) enabled for media.
+If you [selected Hachidori](/dictionaries#hachidori-setup), skip the Yomitan steps. Import a term dictionary in Hachidori or link a dictionary host. Set your deck in SubMiner's **Mining & Anki** settings. With Anki running, open Hachidori settings and check the first Anki template. Choose your note type if several match. Keep the [SubMiner proxy](/anki-integration#hachidori-settings-from-subminer) enabled for media.
 
 ## 4. Add a word
 

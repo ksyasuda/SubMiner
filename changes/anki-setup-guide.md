@@ -1,4 +1,4 @@
 type: docs
 area: documentation
 
-- Updated the first-card and Anki integration guides with the first-run Lapis walkthrough, automatic field mappings, Kiku duplicate options and live settings.
+- Kept manual Yomitan and Hachidori setup in the first-card guide and documented the Lapis walkthrough, automatic field mappings and Kiku duplicate options in the Anki guide for versions with the Setup Assistant.
