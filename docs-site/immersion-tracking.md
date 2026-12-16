@@ -153,7 +153,9 @@ When you launch a video from the CLI with SubMiner closed, the terminal shows mi
 
 The desktop app and Stats daemon start cleanup after five minutes without playback. Closing mpv ends the session even if SubMiner stays in the tray. Starting playback or quitting stops local background cleanup. Completed batches stay saved, and unfinished work resumes when idle. After removing old checks, SubMiner compacts the database once, even when scheduled compaction is disabled.
 
-Set `immersionTracking.retention.vacuumIntervalDays` to the minimum days between scheduled compactions. The default `0` disables them. SubMiner checks at most daily during idle time and runs `VACUUM` when estimated unused space reaches both 50 MiB and 15% of the database. If another process is writing to the database, SubMiner retries session startup in the background.
+Set `immersionTracking.retention.vacuumIntervalDays` to the minimum days between scheduled compactions. The default `0` disables them. SubMiner checks at most daily during idle time and runs `VACUUM` when estimated unused space reaches both 50 MiB and 15% of the database.
+
+If another process is writing to the database, SubMiner retries tracker startup in the background and picks up the current video when the database becomes available. Once tracking starts, SubMiner buffers playback activity across episode changes while writes are blocked. If you quit during that time, SubMiner saves the outstanding activity in a private folder beside the database (for example, `immersion.sqlite.pending/`) and imports it on the next startup. Keep that folder with the database if you move it before recovery.
 
 ## Retention
 

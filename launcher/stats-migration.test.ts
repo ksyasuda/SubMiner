@@ -5,7 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { Database } from 'bun:sqlite';
 import { migrateBeforePlayback, needsStatsMigration } from './stats-migration.js';
-import { createImmersionDbFixture } from './test-support/immersion-db-fixture.js';
+import {
+  createImmersionDbFixture,
+  insertFixtureSession,
+} from './test-support/immersion-db-fixture.js';
 import { withEnv } from './test-support/env.js';
 import { migratePlaybackStats } from '../src/main/stats-migration.js';
 
@@ -30,7 +33,16 @@ test('cold CLI upgrades a custom database and retries pending compaction before 
         assert.equal(needsStatsMigration(file), false);
         createImmersionDbFixture(file);
         assert.equal(needsStatsMigration(file), false);
+        insertFixtureSession(file, {
+          uuid: 'interrupted',
+          videoKey: 'local:old',
+          startedAtMs: Date.now() - 3000,
+          endedAtMs: null,
+        });
         const db = new Database(file);
+        db.run(
+          "UPDATE imm_sessions SET status=1,ended_at_ms=NULL WHERE session_uuid='interrupted'",
+        );
         db.run('UPDATE imm_schema_version SET schema_version=28');
         db.run("INSERT INTO imm_rollup_state VALUES('v29_lookup_cleanup_pending','1')");
         db.close();
@@ -38,6 +50,15 @@ test('cold CLI upgrades a custom database and retries pending compaction before 
         const progress: string[] = [];
         migratePlaybackStats((message) => progress.push(message));
         assert.match(progress.join(' '), /schema 29.*Compacting.*complete/);
+        const reopened = new Database(file);
+        assert.ok(
+          reopened
+            .query(
+              "SELECT 1 FROM imm_sessions WHERE session_uuid='interrupted' AND status<>1 AND ended_at_ms IS NOT NULL",
+            )
+            .get(),
+        );
+        reopened.close();
         assert.equal(needsStatsMigration(file), false);
       },
     );

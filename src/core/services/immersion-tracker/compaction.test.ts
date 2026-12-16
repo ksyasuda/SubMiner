@@ -27,6 +27,7 @@ test('idle cleanup resumes after interruption, preserves counters and persists t
       WITH RECURSIVE samples(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM samples WHERE i<12000)
         INSERT INTO imm_session_events(session_id,ts_ms,event_type) SELECT 1,i,3 FROM samples;
     `);
+    db.prepare("INSERT INTO imm_rollup_state VALUES('active_owner:1',?)").run(String(process.pid));
     const { signal } = new AbortController();
     assert.equal(await runCompactionWorker(file, 0, signal), false);
     db.exec('UPDATE imm_sessions SET status=2,ended_at_ms=15000');
@@ -137,6 +138,7 @@ test('idle cleanup waits for sync and retries after another process releases mai
     const resume = idle.pauseForSync();
     await new Promise((resolve) => setTimeout(resolve, 30));
     assert.equal(idleChecks, 0);
+    resume();
     resume();
     await waitUntil(() => idleChecks >= 2);
     assert.equal(cleanupPending(db), true);

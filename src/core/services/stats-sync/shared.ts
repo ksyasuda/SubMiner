@@ -83,7 +83,7 @@ export function createDbSnapshot(dbPath: string, outPath: string): void {
   if (!fs.existsSync(dbPath)) {
     throw new Error(`Stats database not found: ${dbPath}`);
   }
-  withMaintenanceLock(dbPath, 'sync', (file) => writeSnapshot(file, outPath));
+  withMaintenanceLock(dbPath, 'snapshot', (file) => writeSnapshot(file, outPath));
 }
 
 function writeSnapshot(dbPath: string, outPath: string): void {

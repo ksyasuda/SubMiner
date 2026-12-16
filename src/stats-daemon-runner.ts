@@ -4,6 +4,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { ConfigService } from './config/service';
 import { createLogger, setLogLevel } from './logger';
+import { isDatabaseBusy } from './core/services/immersion-tracker/sqlite';
 import { ImmersionTrackerService } from './core/services/immersion-tracker-service';
 import { createCoverArtFetcher } from './core/services/anilist/cover-art-fetcher';
 import { createAnilistRelationFetcher } from './core/services/anilist/franchise-relation-fetcher';
@@ -189,7 +190,7 @@ async function main(): Promise<void> {
     }
 
     const configuredDbPath = config.immersionTracking?.dbPath?.trim() || '';
-    tracker = new ImmersionTrackerService({
+    const options = {
       dbPath: configuredDbPath || path.join(daemonUserDataPath, 'immersion.sqlite'),
       policy: {
         batchSize: config.immersionTracking.batchSize,
@@ -206,7 +207,17 @@ async function main(): Promise<void> {
           vacuumIntervalDays: config.immersionTracking.retention.vacuumIntervalDays,
         },
       },
-    });
+    };
+    const deadline = Date.now() + 5000;
+    for (;;) {
+      try {
+        tracker = new ImmersionTrackerService(options);
+        break;
+      } catch (error) {
+        if (!isDatabaseBusy(error) || Date.now() >= deadline) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
     const tmdbClient = createTmdbClient({
       resolveApiKey: createTmdbApiKeyResolver(
         () => configService.reloadConfig().tmdb,

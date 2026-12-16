@@ -55,10 +55,17 @@ after five minutes without a session. Disconnect ends playback immediately. Brie
 path clears during playlist changes have a 500 ms grace period. Raw retention waits
 until legacy lookup rows are gone so it cannot bypass batched deletion on startup.
 
-Playback, local sync and shutdown can terminate the child during a vacuum. Session
-startup retries a busy writer asynchronously and commits the video and session
-together. The `.maintenance` SQLite sidecar serializes cleanup, snapshots and merges
-across processes. Idle work retries contention with backoff up to one hour. A space
+Playback, dashboard edits, local sync and shutdown can terminate the child during a
+vacuum. The [playback writer](../../src/core/services/immersion-tracker/playback-writer.ts)
+buffers each session until its transaction succeeds. Final events, counters and
+lifetime summaries commit together. If shutdown cannot flush, the next startup or
+maintenance run replays private files in `<db>.pending/` by session UUID before
+reconciling interrupted sessions. Owner PIDs in `imm_rollup_state` protect live
+sessions when another process opens the same profile.
+
+The `.maintenance` SQLite sidecar serializes cleanup, snapshots and merges across
+processes. Cold playback waits up to three seconds for this lock. Snapshots from
+read-only directories can use SQLite's read transaction alone. Idle work retries contention with backoff up to one hour. A space
 check suppresses further checks for a day only when compaction was unnecessary.
 
 ## Library identity

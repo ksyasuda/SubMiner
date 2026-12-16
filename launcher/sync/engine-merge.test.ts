@@ -675,3 +675,27 @@ test('adopted word frequency excludes active-session counts that merge later', (
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test(
+  'snapshots can read a backup directory that cannot host a maintenance lock',
+  { skip: process.platform === 'win32' || process.getuid?.() === 0 },
+  () => {
+    const dir = makeTmpDir();
+    const backup = path.join(dir, 'backup');
+    fs.mkdirSync(backup);
+    try {
+      const file = path.join(backup, 'stats.sqlite');
+      const source = path.join(dir, 'source.sqlite');
+      createImmersionDbFixture(source);
+      createDbSnapshot(source, file);
+      fs.chmodSync(backup, 0o555);
+      const snapshot = path.join(dir, 'copy.sqlite');
+      createDbSnapshot(file, snapshot);
+      assert.ok(fs.existsSync(snapshot));
+      assert.equal(fs.existsSync(file + '.maintenance'), false);
+    } finally {
+      fs.chmodSync(backup, 0o755);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);

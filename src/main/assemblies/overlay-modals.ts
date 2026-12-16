@@ -121,8 +121,7 @@ export function createOverlayModalsAssembly(deps: OverlayModalsAssemblyDeps) {
     );
   }
 
-  // currentMediaPath follows every mpv path change and is cleared on disconnect; the
-  // client's currentVideoPath outlives the connection, so a reconnect could reuse it.
+  // currentMediaPath clears on disconnect. In-flight mining can still use the client's cached path.
   function isMediaPlaybackActive(): boolean {
     return appState.mpvClient?.connected === true && Boolean(appState.currentMediaPath?.trim());
   }

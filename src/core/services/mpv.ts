@@ -188,6 +188,8 @@ export class MpvIpcClient implements MpvClient {
       socketFactory: deps.socketFactory,
       connectTimeoutMs: deps.connectTimeoutMs,
       onConnect: () => {
+        // Preserve the previous path for in-flight mining until a fresh connection.
+        this.currentVideoPath = '';
         this.enforceSecondarySubVisibilityHidden = true;
         this.connected = true;
         this.connecting = false;
@@ -243,7 +245,6 @@ export class MpvIpcClient implements MpvClient {
         this.connecting = false;
         this.socket = null;
         this.playbackPaused = null;
-        this.currentVideoPath = '';
         this.emit('connection-change', { connected: false });
         this.failPendingRequests();
         if (shouldQuitOnMpvShutdown) {
@@ -324,7 +325,6 @@ export class MpvIpcClient implements MpvClient {
     this.connecting = false;
     this.socket = null;
     this.playbackPaused = null;
-    this.currentVideoPath = '';
     if (wasConnected) {
       this.emit('connection-change', { connected: false });
     }

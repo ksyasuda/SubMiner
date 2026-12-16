@@ -356,12 +356,25 @@ function toRebuildSessionState(row: RetainedSessionRow): SessionState {
   };
 }
 
+// The desktop and daemon can open the same profile. A live owner must
+// finish its own session, even if playback has been paused for hours.
+function hasLiveOwner(pid: number): boolean {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
+  }
+}
+
 function getRetainedStaleActiveSessions(db: DatabaseSync): RetainedSessionRow[] {
   const rows = db
     .prepare(
       `
       SELECT
         s.session_id AS sessionId,
+        owner.state_value AS ownerPid,
         s.video_id AS videoId,
         s.started_at_ms AS startedAtMs,
         COALESCE(t.sample_ms, s.LAST_UPDATE_DATE, s.started_at_ms) AS endedAtMs,
@@ -380,6 +393,7 @@ function getRetainedStaleActiveSessions(db: DatabaseSync): RetainedSessionRow[] 
         COALESCE(t.seek_backward_count, s.seek_backward_count, 0) AS seekBackwardCount,
         COALESCE(t.media_buffer_events, s.media_buffer_events, 0) AS mediaBufferEvents
       FROM imm_sessions s
+      LEFT JOIN imm_rollup_state owner ON owner.state_key = 'active_owner:' || s.session_id
       LEFT JOIN imm_session_telemetry t
         ON t.telemetry_id = (
           SELECT telemetry_id
@@ -394,17 +408,20 @@ function getRetainedStaleActiveSessions(db: DatabaseSync): RetainedSessionRow[] 
     )
     .all() as Array<
     Omit<RetainedSessionRow, 'startedAtMs' | 'endedAtMs' | 'lastMediaMs'> & {
+      ownerPid: string | null;
       startedAtMs: number | string;
       endedAtMs: number | string;
       lastMediaMs: number | string | null;
     }
   >;
-  return rows.map((row) => ({
-    ...row,
-    startedAtMs: row.startedAtMs,
-    endedAtMs: row.endedAtMs,
-    lastMediaMs: row.lastMediaMs === null ? null : Number(row.lastMediaMs),
-  })) as RetainedSessionRow[];
+  return rows
+    .filter((row) => !hasLiveOwner(Number(row.ownerPid)))
+    .map((row) => ({
+      ...row,
+      startedAtMs: row.startedAtMs,
+      endedAtMs: row.endedAtMs,
+      lastMediaMs: row.lastMediaMs === null ? null : Number(row.lastMediaMs),
+    })) as RetainedSessionRow[];
 }
 
 function upsertLifetimeMedia(
@@ -1207,25 +1224,23 @@ export function repairLifetimeSummariesFromMedia(db: DatabaseSync): LifetimeRepa
 }
 
 export function reconcileStaleActiveSessions(db: DatabaseSync): number {
-  const sessions = getRetainedStaleActiveSessions(db);
-  if (sessions.length === 0) {
-    return 0;
-  }
-
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
+    const sessions = getRetainedStaleActiveSessions(db);
     for (const session of sessions) {
       const state = toRebuildSessionState(session);
       finalizeSessionRecord(db, state, session.endedAtMs);
       applySessionLifetimeSummary(db, state, session.endedAtMs);
+      db.prepare('DELETE FROM imm_rollup_state WHERE state_key=?').run(
+        'active_owner:' + state.sessionId,
+      );
     }
     db.exec('COMMIT');
+    return sessions.length;
   } catch (error) {
     db.exec('ROLLBACK');
     throw error;
   }
-
-  return sessions.length;
 }
 
 export function shouldBackfillLifetimeSummaries(db: DatabaseSync): boolean {

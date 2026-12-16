@@ -5444,7 +5444,7 @@ for (const provider of ['anilist', 'tmdb'] as const) {
   });
 }
 
-test('a busy writer defers session startup without blocking and only the latest path resumes', async () => {
+test('a busy writer preserves each episode and its events through title and playlist changes', async () => {
   const dbPath = makeDbPath();
   const Tracker = await loadTrackerCtor();
   const tracker = new Tracker({ dbPath });
@@ -5453,6 +5453,12 @@ test('a busy writer defers session startup without blocking and only the latest 
     writer.exec('BEGIN IMMEDIATE');
     const before = performance.now();
     tracker.handleMediaChange('/first.mkv', 'First');
+    tracker.recordLookup(true);
+    tracker.recordSubtitleLine('first line', 0, 1);
+    tracker.recordYomitanLookup();
+    tracker.recordPauseState(true);
+    tracker.recordCardsMined(2);
+    tracker.handleMediaChange('/first.mkv', 'New title');
     tracker.handleMediaChange('/second.mkv', 'Second');
     assert.ok(performance.now() - before < 500, 'main thread waited for the busy timeout');
     await new Promise((resolve) => setTimeout(resolve, 150));
@@ -5460,6 +5466,25 @@ test('a busy writer defers session startup without blocking and only the latest 
     writer.exec('ROLLBACK');
     await waitForCondition(() => !!writer.prepare('SELECT 1 FROM imm_sessions').get());
     tracker.handleMediaChange('/second.mkv', 'Second');
+    assert.deepEqual(
+      writer
+        .prepare(
+          `SELECT canonical_title, lines_seen,cards_mined,lookup_hits,yomitan_lookup_count,pause_count
+        FROM imm_sessions JOIN imm_videos USING(video_id) WHERE status<>1`,
+        )
+        .all(),
+      [
+        {
+          canonical_title: 'New title',
+          lines_seen: 1,
+          cards_mined: 2,
+          lookup_hits: 1,
+          yomitan_lookup_count: 1,
+          pause_count: 1,
+        },
+      ],
+    );
+    assert.ok(writer.prepare('SELECT 1 FROM imm_subtitle_lines WHERE video_id=1').get());
     assert.deepEqual(
       writer
         .prepare(
@@ -5528,6 +5553,98 @@ test('lookup-only telemetry flushes when delete maintenance releases the write l
     );
   } finally {
     reader.close();
+    tracker.destroy();
+    cleanupDbPath(dbPath);
+  }
+});
+
+test('ending a session and editing the library during a write lock neither blocks nor drops writes', async () => {
+  const dbPath = makeDbPath();
+  const Tracker = await loadTrackerCtor();
+  const tracker = new Tracker({ dbPath });
+  const writer = new Database(dbPath);
+  try {
+    tracker.handleMediaChange('/episode.mkv', 'Episode');
+    const peer = new Tracker({ dbPath });
+    peer.destroy();
+    assert.ok(
+      writer.prepare('SELECT 1 FROM imm_sessions WHERE status=1').get(),
+      'a second tracker finalized live playback',
+    );
+    writer.exec('BEGIN IMMEDIATE');
+    const before = performance.now();
+    const edit = tracker.setVideoWatched(1, true);
+    tracker.recordCardsMined(3);
+    tracker.recordSubtitleLine('save this line', 1, 2);
+    tracker.handleMediaChange(null, null);
+    assert.ok(performance.now() - before < 500);
+    assert.throws(() => new Tracker({ dbPath }), /busy|locked/i);
+    assert.ok(performance.now() - before < 500);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.ok(writer.prepare('SELECT 1 FROM imm_sessions WHERE status=1').get());
+    writer.exec('ROLLBACK');
+    await edit;
+    await waitForCondition(
+      () => !!writer.prepare('SELECT 1 FROM imm_sessions WHERE status<>1').get(),
+    );
+    assert.ok(writer.prepare('SELECT 1 FROM imm_videos WHERE watched=1').get());
+    assert.ok(
+      writer.prepare('SELECT 1 FROM imm_sessions WHERE cards_mined=3 AND lines_seen=1').get(),
+    );
+    assert.ok(writer.prepare('SELECT 1 FROM imm_subtitle_lines WHERE video_id=1').get());
+    assert.ok(writer.prepare('SELECT 1 FROM imm_lifetime_global WHERE total_sessions=1').get());
+    tracker.handleMediaChange('/next.mkv', 'Next');
+    assert.ok(writer.prepare('SELECT 1 FROM imm_sessions WHERE status=1').get());
+  } finally {
+    writer.close();
+    tracker.destroy();
+    cleanupDbPath(dbPath);
+  }
+});
+
+test('locked shutdown recovers active and provisional sessions exactly once, including a replay after commit', async () => {
+  const dbPath = makeDbPath();
+  const Tracker = await loadTrackerCtor();
+  let tracker = new Tracker({ dbPath });
+  const writer = new Database(dbPath);
+  try {
+    tracker.handleMediaChange('/started.mkv', 'Started');
+    writer.exec('BEGIN IMMEDIATE');
+    tracker.recordCardsMined(2);
+    tracker.handleMediaChange('/waiting.mkv', 'Waiting');
+    tracker.recordSubtitleLine('waiting', 1, 2);
+    tracker.recordLookup(true);
+    tracker.destroy();
+    const dir = dbPath + '.pending';
+    const file = path.join(dir, fs.readdirSync(dir)[0]!);
+    const saved = fs.readFileSync(file);
+    writer.exec('ROLLBACK');
+    tracker = new Tracker({ dbPath });
+    assert.equal(fs.existsSync(file), false);
+    tracker.destroy();
+    fs.writeFileSync(file, saved);
+    tracker = new Tracker({ dbPath });
+    assert.deepEqual(
+      writer
+        .prepare(
+          'SELECT cards_mined,lines_seen,lookup_hits FROM imm_sessions WHERE status<>1 ORDER BY session_id',
+        )
+        .all(),
+      [
+        { cards_mined: 2, lines_seen: 0, lookup_hits: 0 },
+        { cards_mined: 0, lines_seen: 1, lookup_hits: 1 },
+      ],
+    );
+    assert.deepEqual(writer.prepare('SELECT count(*) AS n FROM imm_subtitle_lines').all(), [
+      { n: 1 },
+    ]);
+    assert.ok(writer.prepare('SELECT 1 FROM imm_lifetime_global WHERE total_sessions=2').get());
+    assert.equal(
+      writer.prepare("SELECT 1 FROM imm_rollup_state WHERE state_key LIKE 'active_owner:%'").get(),
+      undefined,
+    );
+  } finally {
+    writer.close();
     tracker.destroy();
     cleanupDbPath(dbPath);
   }

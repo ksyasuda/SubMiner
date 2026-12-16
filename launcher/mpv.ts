@@ -1490,6 +1490,8 @@ export function runStatsMigrationCommand(appPath: string): void {
     result.signal === 'SIGINT' ||
     result.signal === 'SIGTERM' ||
     result.status === 130 ||
+    // Windows STATUS_CONTROL_C_EXIT can be reported signed or unsigned.
+    (result.status !== null && result.status >>> 0 === 0xc000013a) ||
     result.status === 143
   ) {
     throw new StatsMigrationCancelled('Playback cancelled during Stats migration.');

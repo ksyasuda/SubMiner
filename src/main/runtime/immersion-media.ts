@@ -46,12 +46,11 @@ async function readMpvPropertyAsString(
   mpvClient: MpvClientLike | null | undefined,
   propertyName: string,
 ): Promise<string | null> {
-  const requestProperty = mpvClient?.requestProperty;
-  if (!requestProperty) {
+  if (!mpvClient?.requestProperty) {
     return null;
   }
   try {
-    const value = await requestProperty(propertyName);
+    const value = await mpvClient.requestProperty(propertyName);
     return typeof value === 'string' ? trimToNull(value) : null;
   } catch {
     return null;
@@ -74,8 +73,14 @@ export function createImmersionMediaRuntime(deps: ImmersionMediaRuntimeDeps): {
     clearTimeout(clearTimer);
     clearTimer = undefined;
     const tracker = activeTracker;
-    activeTracker = undefined;
-    if (tracker && tracker === deps.getTracker()) tracker.handleMediaChange(null, null);
+    try {
+      if (tracker && tracker === deps.getTracker()) tracker.handleMediaChange(null, null);
+      activeTracker = undefined;
+    } catch (error) {
+      deps.logInfo(`Could not end playback. Retrying in one second. ${String(error)}`);
+      clearTimer = setTimeout(endPlayback, 1000);
+      clearTimer.unref();
+    }
   };
 
   const startPlayback = (tracker: ImmersionTrackerLike, path: string, title: string | null) => {

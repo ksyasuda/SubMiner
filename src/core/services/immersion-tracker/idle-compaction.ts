@@ -29,10 +29,16 @@ export function runCompactionWorker(
     process.once('exit', stop);
     signal.addEventListener('abort', stop, { once: true });
     if (signal.aborted) stop();
-    child.once('error', reject);
-    child.once('close', (code) => {
+    const cleanup = () => {
       process.off('exit', stop);
       signal.removeEventListener('abort', stop);
+    };
+    child.once('error', (error) => {
+      cleanup();
+      reject(error);
+    });
+    child.once('close', (code) => {
+      cleanup();
       if (signal.aborted || code === 75) resolve(false);
       else if (code === 0) resolve(true);
       else reject(new Error(errorText.trim() || `Stats compaction exited with code ${code}`));
@@ -69,7 +75,10 @@ export class IdleCompaction {
   pauseForSync(): () => void {
     this.pause();
     this.syncs++;
+    let resumed = false;
     return () => {
+      if (resumed) return;
+      resumed = true;
       this.syncs--;
       this.schedule();
     };

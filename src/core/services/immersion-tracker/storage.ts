@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { parseMediaInfo, parseMediaTitleInfo } from '../../../jimaku/utils';
 import { normalizeTitleIdentity } from '../../utils/title-normalization';
-import { TRACKER_BUSY_TIMEOUT, type DatabaseSync } from './sqlite';
+import type { DatabaseSync } from './sqlite';
 import { nowMs } from './time';
 import { ensureLexicalDailyRollupTables, markLexicalDailyRollupsReady } from './lexical-rollups';
 import { isVocabularyStatsRowVisible, type VocabularyVisibilityRow } from './vocabulary-visibility';
@@ -319,10 +319,10 @@ function migrateSessionEventTimestampsToText(db: DatabaseSync): void {
   db.exec('PRAGMA foreign_keys = ON');
 }
 
-export function applyPragmas(db: DatabaseSync): void {
+export function applyPragmas(db: DatabaseSync, timeoutMs = 2500): void {
   // Install the wait policy before WAL negotiation, which can briefly contend with
   // another connection closing or checkpointing the same database.
-  db.exec(TRACKER_BUSY_TIMEOUT);
+  db.exec(`PRAGMA busy_timeout = ${timeoutMs}`);
   db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA synchronous = NORMAL');
   db.exec('PRAGMA foreign_keys = ON');
@@ -919,8 +919,10 @@ function migrateAnimeTableConstraints(db: DatabaseSync): void {
       .prepare("SELECT seq FROM sqlite_sequence WHERE name = 'imm_anime'")
       .get() as { seq: number } | null;
     db.exec('PRAGMA foreign_keys = OFF');
+    let transactionStarted = false;
     try {
       db.exec('BEGIN IMMEDIATE');
+      transactionStarted = true;
       db.exec(
         schema.sql
           .replace(
@@ -940,7 +942,7 @@ function migrateAnimeTableConstraints(db: DatabaseSync): void {
       }
       db.exec('COMMIT');
     } catch (error) {
-      db.exec('ROLLBACK');
+      if (transactionStarted) db.exec('ROLLBACK');
       throw error;
     } finally {
       db.exec(`PRAGMA foreign_keys = ${foreignKeys.foreign_keys}`);

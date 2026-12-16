@@ -26,19 +26,26 @@ export function isDatabaseBusy(error: unknown): boolean {
   );
 }
 
-export const TRACKER_BUSY_TIMEOUT = 'PRAGMA busy_timeout = 2500';
-
-// Playback must never wait synchronously for a VACUUM or another writer.
-// Once BEGIN IMMEDIATE succeeds, the video and session share the writer lock.
-export function trySessionWrite(db: DatabaseSync): boolean {
-  db.exec('PRAGMA busy_timeout = 0');
+// Use exec for the probe. A failed prepared write can leave libsql with
+// unfinished statements until the statement is garbage collected.
+export function tryImmediateWrite(db: DatabaseSync, write?: () => void): boolean {
   try {
     db.exec('BEGIN IMMEDIATE');
-    return true;
   } catch (error) {
     if (isDatabaseBusy(error)) return false;
     throw error;
-  } finally {
-    db.exec(TRACKER_BUSY_TIMEOUT);
+  }
+  try {
+    write?.();
+    db.exec(write ? 'COMMIT' : 'ROLLBACK');
+    return true;
+  } catch (error) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // Some SQLite errors roll back the transaction automatically.
+    }
+    if (isDatabaseBusy(error)) return false;
+    throw error;
   }
 }

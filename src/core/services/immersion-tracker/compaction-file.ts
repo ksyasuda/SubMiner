@@ -1,4 +1,5 @@
-import { realpathSync } from 'node:fs';
+import { accessSync, constants, existsSync, realpathSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { Database, isDatabaseBusy, type DatabaseSync } from './sqlite';
 import { applyPragmas } from './storage';
 
@@ -7,13 +8,26 @@ import { applyPragmas } from './storage';
 // SQLite releases it even on process exit. Never unlink it under another waiter.
 export function withMaintenanceLock<T>(
   dbPath: string,
-  mode: 'idle' | 'launcher' | 'sync',
+  mode: 'idle' | 'launcher' | 'sync' | 'snapshot',
   run: (file: string) => T,
 ): T {
   const file = realpathSync(dbPath);
-  const lock = new Database(file + '.maintenance');
+  const sidecar = file + '.maintenance';
+  if (mode === 'snapshot') {
+    // Backups on read-only media cannot create a sidecar. SQLite still
+    // takes its normal consistent read snapshot for VACUUM INTO.
+    try {
+      accessSync(existsSync(sidecar) ? sidecar : dirname(file), constants.W_OK);
+    } catch (error) {
+      if (['EACCES', 'EPERM', 'EROFS'].includes((error as NodeJS.ErrnoException).code ?? ''))
+        return run(file);
+      throw error;
+    }
+  }
+  const lock = new Database(sidecar);
   try {
-    lock.exec(mode === 'idle' ? 'PRAGMA busy_timeout=0' : 'PRAGMA busy_timeout=120000');
+    const timeout = mode === 'idle' ? 0 : mode === 'launcher' ? 3000 : 120000;
+    lock.exec(`PRAGMA busy_timeout=${timeout}`);
     try {
       lock.exec('BEGIN IMMEDIATE');
     } catch (error) {
