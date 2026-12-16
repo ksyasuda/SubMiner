@@ -68,9 +68,14 @@ function finish(exitCode) {
   assert.ok(window, 'Hachidori settings window opens from actual app flag');
   assert.equal(window.webContents.session, session.fromPartition('persist:hachidori'));
   assert.match(window.webContents.getURL(), /settings.html/);
-  const status = await window.webContents.executeJavaScript(
-    `chrome.runtime.sendMessage({target:'hoshidicts-offscreen',type:'hd_status',requestId:'app-settings-smoke'})`,
-  );
+  let status;
+  for (let i = 0; i < 100; i++) {
+    status = await window.webContents.executeJavaScript(
+      `chrome.runtime.sendMessage({target:'hoshidicts-offscreen',type:'hd_status',requestId:'app-settings-smoke'})`,
+    );
+    if (status?.ready) break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
   assert.equal(status.ok, true);
   assert.equal(status.ready, true);
 
@@ -132,6 +137,7 @@ function finish(exitCode) {
     `PASS ${backend} overlay session, independent settings windows, real preload external link bridge`,
   );
 
+  await require('./check-dictionary-onboarding.cjs')(profile, backend, overlay.webContents.session);
   finish(0);
 })().catch((error) => {
   console.error(error);

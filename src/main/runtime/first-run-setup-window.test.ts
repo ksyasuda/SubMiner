@@ -548,7 +548,7 @@ const freshWindowsSetup: FirstRunSetupHtmlModel = {
 
 test('fresh Windows setup puts dictionary actions and the blocker before optional tools', () => {
   const html = buildFirstRunSetupHtml(freshWindowsSetup);
-  const blocker = html.indexOf('Install at least one Yomitan dictionary');
+  const blocker = html.indexOf('Install a Yomitan term dictionary');
   for (const action of ['Open Yomitan Settings', 'Refresh status', 'Finish setup']) {
     const index = html.indexOf(action);
     assert.ok(index > 0 && index < blocker, action);
@@ -636,6 +636,89 @@ test('returning from dictionary settings updates only setup status once without 
   assert.deepEqual(calls, ['check']);
   assert.match(status.innerHTML, /1 installed/);
   assert.match(status.innerHTML, /<button class="primary" +onclick=[^>]+>Finish setup/);
+});
+
+test('dictionary completion updates a reopened window and restores controls when refresh fails', async () => {
+  const errors: string[] = [];
+  const windows = [0, 1].map(() => {
+    const events = new EventEmitter();
+    const status = { innerHTML: '' };
+    let destroyed = false;
+    return {
+      events,
+      status,
+      webContents: {
+        on: events.on.bind(events),
+        executeJavaScript: async (code: string) => {
+          runInNewContext(code, { document: { getElementById: () => status } });
+        },
+      },
+      loadURL: async () => {},
+      on: events.on.bind(events),
+      isDestroyed: () => destroyed,
+      close: () => {
+        destroyed = true;
+        events.emit('closed');
+      },
+      focus: () => {},
+    };
+  });
+  const first = windows[0]!;
+  const second = windows[1]!;
+  let fail = false;
+  const setup = createOpenFirstRunSetupWindowHandler({
+    maybeFocusExistingSetupWindow: () => false,
+    createSetupWindow: () => windows.shift()!,
+    getSetupSnapshot: async () => freshWindowsSetup,
+    buildSetupHtml: buildFirstRunSetupHtml,
+    parseSubmissionUrl: parseFirstRunSetupSubmissionUrl,
+    handleAction: async () => {
+      return {
+        dictionaryResult: {
+          message: 'Imported.',
+          refresh: async () => {
+            if (fail) throw new Error('offline');
+            return {
+              ...freshWindowsSetup,
+              dictionaryBackend: 'yomitan',
+              dictionaryCount: 1,
+              canFinish: true,
+            };
+          },
+        },
+      };
+    },
+    markSetupInProgress: async () => undefined,
+    markSetupCancelled: async () => undefined,
+    isSetupCompleted: () => false,
+    shouldQuitWhenClosedIncomplete: () => false,
+    quitApp: () => {},
+    clearSetupWindow: () => {},
+    setSetupWindow: () => {},
+    encodeURIComponent,
+    logError: (message) => errors.push(message),
+  });
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const url = 'subminer://first-run-setup?action=import-dictionary';
+  setup();
+  await settle();
+  first.events.emit('will-navigate', {}, url);
+  first.close();
+  setup();
+  await settle();
+  assert.equal(first.status.innerHTML, '');
+  assert.match(second.status.innerHTML, /Imported\./);
+  assert.match(second.status.innerHTML, /1 installed/);
+  assert.deepEqual(errors, []);
+
+  fail = true;
+  second.status.innerHTML = '<button disabled>Refresh status</button>';
+  second.events.emit('will-navigate', {}, url);
+  await settle();
+  assert.match(second.status.innerHTML, /1 installed/);
+  assert.match(second.status.innerHTML, /Imported\. Could not check dictionaries/);
+  assert.match(second.status.innerHTML, /<button class="ghost" onclick=[^>]+>Refresh status/);
+  assert.deepEqual(errors, ['Failed refreshing setup dictionary status']);
 });
 
 test('closing incomplete first-run setup quits app outside background mode', async () => {
@@ -755,7 +838,7 @@ test('closing completed first-run setup quits app when completion policy allows 
     buildSetupHtml: () => '<html></html>',
     parseSubmissionUrl: () => null,
     handleAction: async () => undefined,
-    markSetupInProgress: async () => undefined,
+    markSetupInProgress: async () => calls.push('start'),
     markSetupCancelled: async () => {
       calls.push('cancelled');
     },
@@ -782,7 +865,13 @@ test('closing completed first-run setup quits app when completion policy allows 
   closedHandler();
   await new Promise((resolve) => setTimeout(resolve, 0));
 
-  assert.deepEqual(calls, ['set', 'clear', 'quit']);
+  assert.deepEqual(calls, ['set', 'start', 'clear', 'quit']);
+
+  calls.length = 0;
+  handler({ fromSettings: true });
+  closedHandler();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(calls, ['set', 'clear']);
 });
 
 test('Hachidori setup names the active dictionary backend', () => {
@@ -810,7 +899,7 @@ test('Hachidori setup names the active dictionary backend', () => {
   });
   assert.match(html, /Hachidori dictionaries/);
   assert.match(html, /Open Hachidori Settings/);
-  assert.match(html, /Install at least one Hachidori dictionary/);
+  assert.match(html, /Install a Hachidori term dictionary/);
   assert.doesNotMatch(html, /Open Yomitan Settings/);
   assert.match(html, /Link host/);
   assert.match(html, /<details class="external-host">/);

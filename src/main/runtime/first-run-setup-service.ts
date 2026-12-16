@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import type { DictionaryView } from './dictionary-onboarding';
 import type { HachidoriHostStatus } from '../../shared/hachidori-sharing';
 import {
   createDefaultSetupState,
@@ -32,6 +33,7 @@ export interface SetupWindowsMpvShortcutSnapshot {
 }
 
 export interface SetupDictionaryStatus {
+  dictionaryView?: DictionaryView;
   dictionaryBackend: DictionaryBackend;
   hachidoriHost?: HachidoriHostStatus;
   configReady: boolean;
@@ -63,7 +65,7 @@ export interface FirstRunSetupService {
   getSetupStatus: () => Promise<SetupStatusSnapshot>;
   refreshStatus: (message?: string | null) => Promise<SetupStatusSnapshot>;
   markSetupInProgress: () => Promise<SetupStatusSnapshot>;
-  markSetupCancelled: () => Promise<SetupStatusSnapshot>;
+  markSetupCancelled: () => Promise<SetupState>;
   markSetupCompleted: () => Promise<SetupStatusSnapshot>;
   removeLegacyMpvPlugin: () => Promise<SetupStatusSnapshot>;
   configureWindowsMpvShortcuts: (preferences: {
@@ -182,17 +184,6 @@ function getEffectiveWindowsMpvShortcutPreferences(
   };
 }
 
-function isYomitanSetupSatisfied(options: {
-  configReady: boolean;
-  dictionaryCount: number;
-  externalYomitanConfigured: boolean;
-}): boolean {
-  if (!options.configReady) {
-    return false;
-  }
-  return options.externalYomitanConfigured || options.dictionaryCount >= 1;
-}
-
 function createUnsupportedCommandLineLauncherSnapshot(): CommandLineLauncherSnapshot {
   return {
     supported: false,
@@ -216,6 +207,7 @@ function createUnsupportedCommandLineLauncherSnapshot(): CommandLineLauncherSnap
 }
 
 export function getFirstRunSetupCompletionMessage(snapshot: {
+  dictionaryView?: DictionaryView;
   dictionaryBackend?: DictionaryBackend;
   hachidoriHost?: HachidoriHostStatus;
   configReady: boolean;
@@ -232,11 +224,17 @@ export function getFirstRunSetupCompletionMessage(snapshot: {
     return snapshot.hachidoriHost.message;
   }
   if (snapshot.hachidoriHost?.kind === 'connected' && snapshot.dictionaryCount < 1) {
-    return 'Install at least one dictionary on the linked Hachidori host, then refresh status.';
+    return 'Enable a term dictionary on the linked Hachidori host, then refresh status.';
   }
   if (!snapshot.externalYomitanConfigured && snapshot.dictionaryCount < 1) {
     const name = snapshot.dictionaryBackend === 'hachidori' ? 'Hachidori' : 'Yomitan';
-    return `Install at least one ${name} dictionary before finishing setup.`;
+    return snapshot.dictionaryView?.lookup.status === 'missing'
+      ? snapshot.dictionaryView.lookup.message
+      : `Install a ${name} term dictionary before finishing setup.`;
+  }
+  const lookup = snapshot.dictionaryView?.lookup;
+  if (lookup && lookup.status !== 'verified' && lookup.status !== 'unverified') {
+    return lookup.message;
   }
   return null;
 }
@@ -295,6 +293,7 @@ async function resolveYomitanSetupStatus(deps: {
 
 export function createFirstRunSetupService(deps: {
   platform?: NodeJS.Platform;
+  getDictionaryView?: (host?: HachidoriHostStatus) => Promise<DictionaryView | undefined>;
   configDir: string;
   getYomitanDictionaryCount: () => Promise<number>;
   getDictionaryBackend?: () => DictionaryBackend;
@@ -378,7 +377,7 @@ export function createFirstRunSetupService(deps: {
     return state;
   };
 
-  const getDictionaryStatus = async (): Promise<SetupDictionaryStatus> => {
+  const getDictionaryStatus = async (inspect = true): Promise<SetupDictionaryStatus> => {
     const status = await resolveYomitanSetupStatus({
       configFilePaths,
       getYomitanDictionaryCount: deps.getYomitanDictionaryCount,
@@ -386,15 +385,20 @@ export function createFirstRunSetupService(deps: {
       getHachidoriHostStatus: deps.getHachidoriHostStatus,
       isExternalYomitanConfigured: deps.isExternalYomitanConfigured,
     });
-    return {
-      ...status,
-      dictionaryBackend: getDictionaryBackend(),
-      canFinish: isYomitanSetupSatisfied(status),
-    };
+    const dictionaryView =
+      inspect && !status.externalYomitanConfigured
+        ? await deps.getDictionaryView?.(status.hachidoriHost)
+        : undefined;
+    const library = { ...status, dictionaryBackend: getDictionaryBackend(), dictionaryView };
+    return { ...library, canFinish: getFirstRunSetupCompletionMessage(library) === null };
   };
 
-  const buildSnapshot = async (state: SetupState, message: string | null = null) => {
-    const dictionaryStatus = await getDictionaryStatus();
+  const buildSnapshot = async (
+    state: SetupState,
+    message: string | null = null,
+    checked?: SetupDictionaryStatus,
+  ) => {
+    const dictionaryStatus = checked ?? (await getDictionaryStatus());
     const pluginInstalled = await deps.detectPluginInstalled();
     const legacyMpvPluginCandidates = (await deps.detectLegacyMpvPluginCandidates?.()) ?? [];
     const detectedWindowsMpvShortcuts = isWindows
@@ -430,8 +434,12 @@ export function createFirstRunSetupService(deps: {
     } satisfies SetupStatusSnapshot;
   };
 
-  const refreshWithState = async (state: SetupState, message: string | null = null) => {
-    const snapshot = await buildSnapshot(state, message);
+  const refreshWithState = async (
+    state: SetupState,
+    message: string | null = null,
+    checked?: SetupDictionaryStatus,
+  ) => {
+    const snapshot = await buildSnapshot(state, message, checked);
     if (snapshot.state.lastSeenYomitanDictionaryCount !== snapshot.dictionaryCount) {
       snapshot.state = writeState({
         ...snapshot.state,
@@ -451,15 +459,18 @@ export function createFirstRunSetupService(deps: {
         getSetupStateDictionaryBackend(stored) === getDictionaryBackend()
           ? stored
           : writeState(projectState(stored));
+      // Check definitions for new setups, including partially installed libraries on restart.
+      // Do not add sample lookups to playback startup for users who already finished.
+      const status = await getDictionaryStatus(!isSetupCompleted(state));
       const { configReady, dictionaryCount, externalYomitanConfigured, hachidoriHost, canFinish } =
-        await getDictionaryStatus();
+        status;
       // A linked host is usually still connecting at startup, so an unreachable host
       // says nothing about its dictionaries; only a reachable empty host reopens setup.
       const hostUnreachable =
         hachidoriHost?.kind === 'disconnected' || hachidoriHost?.kind === 'unavailable';
       if (isSetupCompleted(state) && (canFinish || (configReady && hostUnreachable))) {
         completed = true;
-        return refreshWithState(state);
+        return refreshWithState(state, null, status);
       }
 
       if (canFinish) {
@@ -471,7 +482,7 @@ export function createFirstRunSetupService(deps: {
           yomitanSetupMode: externalYomitanConfigured ? 'external' : 'internal',
           lastSeenYomitanDictionaryCount: dictionaryCount,
         });
-        return buildSnapshot(completedState);
+        return buildSnapshot(completedState, null, status);
       }
 
       return refreshWithState(
@@ -483,6 +494,8 @@ export function createFirstRunSetupService(deps: {
           yomitanSetupMode: null,
           lastSeenYomitanDictionaryCount: dictionaryCount,
         }),
+        null,
+        status,
       );
     },
     getSetupStatus: async () => refreshWithState(readState()),
@@ -511,9 +524,10 @@ export function createFirstRunSetupService(deps: {
       const state = readState();
       if (state.status === 'completed') {
         completed = true;
-        return refreshWithState(state);
+        return state;
       }
-      return refreshWithState(writeState({ ...state, status: 'cancelled' }));
+      // The setup window is closing. Probing dictionaries here can reopen the parser during shutdown.
+      return writeState({ ...state, status: 'cancelled' });
     },
     markSetupCompleted: async () => {
       const state = readState();
@@ -521,16 +535,15 @@ export function createFirstRunSetupService(deps: {
       if (!snapshot.canFinish) {
         return snapshot;
       }
-      return refreshWithState(
-        writeState({
-          ...state,
-          status: 'completed',
-          completedAt: new Date().toISOString(),
-          completionSource: 'user',
-          yomitanSetupMode: snapshot.externalYomitanConfigured ? 'external' : 'internal',
-          lastSeenYomitanDictionaryCount: snapshot.dictionaryCount,
-        }),
-      );
+      snapshot.state = writeState({
+        ...state,
+        status: 'completed',
+        completedAt: new Date().toISOString(),
+        completionSource: 'user',
+        yomitanSetupMode: snapshot.externalYomitanConfigured ? 'external' : 'internal',
+        lastSeenYomitanDictionaryCount: snapshot.dictionaryCount,
+      });
+      return snapshot;
     },
     removeLegacyMpvPlugin: async () => {
       const candidates = (await deps.detectLegacyMpvPluginCandidates?.()) ?? [];

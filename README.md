@@ -125,7 +125,7 @@ See the [build-from-source guide](https://docs.subminer.moe/installation#from-so
 
 ### Launch and set up
 
-Open SubMiner from your applications menu, or run `~/.local/bin/SubMiner.AppImage --setup` on Linux (`subminer app --setup` for AUR). In first-run setup, import a Japanese dictionary such as [Jitendex](https://jitendex.org/). Install the optional `subminer` command for the examples below. Setup can also download FFmpeg for card audio and screenshots.
+Open SubMiner from your applications menu, or run `~/.local/bin/SubMiner.AppImage --setup` on Linux (`subminer app --setup` for AUR). In first-run setup, choose **Jitendex**, **JMdict**, or both for English definitions. Keep **Jiten** for frequency ranks and click **Install selected**, or [import a dictionary ZIP](https://docs.subminer.moe/dictionaries). Install the optional `subminer` command for the examples below. Setup can also download FFmpeg for card audio and screenshots.
 
 ### Mine your first word
 

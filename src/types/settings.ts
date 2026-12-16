@@ -88,6 +88,7 @@ export interface ConfigSettingsSaveResult {
 }
 
 export interface ConfigSettingsAPI {
+  openDictionarySetup(): Promise<boolean>;
   getSnapshot(): Promise<ConfigSettingsSnapshot>;
   savePatch(patch: ConfigSettingsPatch): Promise<ConfigSettingsSaveResult>;
   openSettingsFile(): Promise<boolean>;

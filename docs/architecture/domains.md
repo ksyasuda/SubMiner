@@ -25,6 +25,7 @@ Start there for wiring. Follow the service or guide for behavior.
 | Boot and warmup | `startup.ts` | `src/main/boot/`, app-ready, headless known-word refresh, overlay prerequisites |
 | Config and reload | `settings.ts` | `src/config/`, including [Anki resolution](../../src/config/resolve/anki-connect.ts) and its focused resolvers |
 | Setup | `first-run-setup.ts` | `src/main/runtime/first-run-setup-*.ts`, [backend state](./dictionary-backends.md) |
+| Dictionary setup | `first-run-setup.ts` | [Consent and retries](../../src/main/runtime/dictionary-onboarding.ts), [imports and verification](./dictionary-backends.md#startup-and-setup) |
 | Anki Setup Assistant | `first-run-setup.ts`, `settings.ts` | [Setup and save](../../src/main/runtime/anki-setup.ts), [field mappings](../../src/shared/anki-setup.ts), [dictionary profiles](../../src/core/services/tokenizer/anki-setup-backend.ts) |
 | Windows, visibility and pointer input | `overlay.ts`, `overlay-modals.ts` | `src/window-trackers/`, `src/core/services/overlay-*`, [overlay priming](./subtitle-overlay-priming.md) |
 | Player and subtitles | `playback.ts` | `src/core/services/mpv*.ts`, AniSkip, startup gate, track selection, prefetch, sidebar and [cue delivery](./subtitle-pipeline.md) |

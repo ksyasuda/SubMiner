@@ -12,9 +12,9 @@ SubMiner runs Yomitan in an overlay that follows your mpv window. You can hover 
 ## Set up the dictionary
 
 1. [Install mpv and SubMiner](/installation) and open SubMiner. Keep **Yomitan** as the dictionary backend. Install the optional `subminer` command if you plan to use the terminal.
-2. Choose **Open Yomitan Settings**. If you have already finished setup, press `Alt+Shift+Y` while SubMiner is running.
-3. Under **Dictionaries → Get recommended dictionaries**, install Jitendex for Japanese-to-English definitions. If you already have a dictionary ZIP, use **Configure installed and enabled dictionaries** to import it.
-4. Return to first-run setup. The dictionary count updates automatically. If it still shows zero after the import finishes, click **Refresh status**. Then choose **Finish setup**.
+2. In first-run setup, select **Jitendex**, **JMdict**, or both for Japanese-to-English definitions. If you already finished setup, reopen it from **SubMiner Settings → Integrations → Dictionary Lookup → Open dictionary setup**.
+3. Click **Install selected**, or choose **Import ZIP** if you already have a dictionary archive.
+4. Look for **Verified**, then choose **Finish setup**. If a lookup fails, [check your dictionaries](/dictionaries#install-and-check-dictionaries).
 
 **Already use Yomitan in a browser?** SubMiner keeps its own copy. Import your term dictionary here too. You can add [frequency, pitch accent, and character dictionaries](/dictionaries) later.
 
