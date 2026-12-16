@@ -846,3 +846,201 @@ code {
     width: 100%;
   }
 }
+
+.setup-entry,
+.setup-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+}
+
+.setup-entry {
+  padding: 14px 16px;
+  border-left: 3px solid var(--ctp-teal);
+}
+
+.anki-setup {
+  width: min(790px, 94vw);
+  max-height: 92vh;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  color: var(--text);
+  background: var(--bg);
+  font-size: 13px;
+}
+
+.anki-setup[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.anki-setup::backdrop {
+  background: rgba(12, 14, 26, 0.76);
+}
+
+.anki-setup > .setup-row {
+  padding: 14px 20px;
+  background: var(--ctp-mantle);
+}
+
+.anki-setup h2,
+.anki-setup p {
+  margin: 0;
+}
+
+.anki-setup h3 {
+  margin: 0 0 6px;
+  color: var(--ctp-teal);
+}
+
+.setup-body {
+  padding: 18px 20px;
+  overflow: auto;
+  line-height: 1.6;
+}
+
+.setup-body p {
+  color: var(--muted);
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}
+
+.setup-body details {
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.setup-body summary {
+  padding: 9px 0 3px;
+  cursor: pointer;
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+
+.setup-body .setup-help {
+  border: 0;
+  margin: 0;
+}
+
+.setup-body .setup-help summary {
+  padding-top: 0;
+  font-weight: 500;
+}
+
+.setup-sources {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 5px 18px;
+  padding: 12px 14px;
+  border-left: 3px solid var(--ctp-teal);
+  border-radius: 0 8px 8px 0;
+  background: var(--ctp-mantle);
+}
+
+.setup-sources dt {
+  font-weight: 700;
+  color: var(--ctp-teal);
+}
+
+.setup-sources dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.setup-link {
+  padding: 4px 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.setup-body .setup-row {
+  justify-content: start;
+  flex-wrap: wrap;
+}
+
+.setup-body label {
+  display: block;
+  flex: 1 1 160px;
+  min-width: 0;
+  margin-top: 10px;
+}
+
+.setup-body select.config-input {
+  appearance: auto;
+  background-image: none;
+  padding-right: 8px;
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+}
+
+.setup-body .setup-row:has(> span) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 7em;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.setup-body .setup-row:has(> span) label {
+  display: grid;
+  grid-template-columns: 2fr minmax(0, 3fr);
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+}
+
+.setup-mappings output {
+  padding: 6px 10px;
+  color: var(--muted);
+}
+
+.setup-mappings output[data-active] {
+  color: var(--ctp-teal);
+  font-weight: 700;
+}
+
+.setup-body .setup-warning,
+.setup-delete {
+  color: var(--warn);
+}
+
+.anki-setup [role='status'] {
+  flex: 1;
+  color: var(--ok);
+  overflow-wrap: anywhere;
+  max-height: 18vh;
+  overflow: auto;
+}
+
+.anki-setup .secondary-button:disabled,
+.anki-setup .setup-body[inert] select {
+  opacity: 0.6;
+  cursor: default;
+}
+
+@media (max-width: 630px) {
+  .anki-setup > .setup-row:last-child {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .anki-setup [role='status'] {
+    flex-basis: 100%;
+  }
+
+  .setup-body .setup-row:has(> span) {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+}
+
+.anki-setup .error[role='status'] {
+  color: var(--danger);
+}

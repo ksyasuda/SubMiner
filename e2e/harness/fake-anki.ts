@@ -6,6 +6,7 @@ export type AnkiRequest = { action: string; params: Record<string, unknown> };
 
 export type FakeAnki = {
   url: string;
+  models: string[];
   /** Every AnkiConnect action received so far, with `multi` batches flattened. */
   requests: AnkiRequest[];
   stop: () => Promise<void>;
@@ -41,6 +42,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 // Added notes (with later `updateNoteFields` writes) are echoed back by `notesInfo`
 // so the app can resolve their fields; scenarios still assert on `requests`.
 export async function startFakeAnki(): Promise<FakeAnki> {
+  const models = [FAKE_ANKI_MODEL];
   const requests: AnkiRequest[] = [];
   const addedNotes = new Map<number, Record<string, unknown>>();
   let nextNoteId = 1000;
@@ -58,7 +60,7 @@ export async function startFakeAnki(): Promise<FakeAnki> {
       case 'deckNames':
         return [FAKE_ANKI_DECK];
       case 'modelNames':
-        return [FAKE_ANKI_MODEL];
+        return models;
       case 'modelFieldNames':
         return MODEL_FIELDS;
       case 'addNote': {
@@ -117,7 +119,10 @@ export async function startFakeAnki(): Promise<FakeAnki> {
       } catch {
         // Malformed bodies get the same null result AnkiConnect gives unknown actions.
       }
-      response.end(JSON.stringify({ result: handle(body), error: null }));
+      const result = handle(body);
+      response.end(
+        JSON.stringify(isRecord(body) && body.version === 2 ? result : { result, error: null }),
+      );
     });
   });
   server.listen(0, '127.0.0.1');
@@ -126,6 +131,7 @@ export async function startFakeAnki(): Promise<FakeAnki> {
 
   return {
     url: `http://127.0.0.1:${port}`,
+    models,
     requests,
     stop: async () => {
       server.closeAllConnections();

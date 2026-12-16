@@ -76,7 +76,7 @@ export interface FirstRunSetupAssemblyDeps {
   createBrowserWindow: (options: BrowserWindowConstructorOptions) => BrowserWindow;
   getWorkAreaSize: () => Electron.Size;
   openDictionarySettings: () => boolean;
-  openConfigSettingsWindow: () => boolean;
+  openConfigSettingsWindow: (target?: 'anki') => boolean;
   /** Called when setup state changes, so the tray menu can refresh its setup entry. */
   onSetupStateChanged: () => void;
   requestAppQuit: () => void;
@@ -347,8 +347,10 @@ export function createFirstRunSetupAssembly(deps: FirstRunSetupAssemblyDeps) {
           'Yomitan settings are unavailable while external read-only profile mode is enabled.';
         return;
       }
-      if (submission.action === 'open-config-settings') {
-        const opened = deps.openConfigSettingsWindow();
+      if (submission.action === 'open-config-settings' || submission.action === 'open-anki-setup') {
+        const opened = deps.openConfigSettingsWindow(
+          submission.action === 'open-anki-setup' ? 'anki' : undefined,
+        );
         firstRunSetupMessage = opened
           ? 'Opened SubMiner settings.'
           : 'SubMiner settings are unavailable.';

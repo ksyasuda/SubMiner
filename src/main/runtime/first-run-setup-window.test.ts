@@ -206,6 +206,10 @@ test('parseFirstRunSetupSubmissionUrl parses supported custom actions', () => {
     },
   );
   assert.deepEqual(
+    parseFirstRunSetupSubmissionUrl('subminer://first-run-setup?action=open-anki-setup'),
+    { action: 'open-anki-setup' },
+  );
+  assert.deepEqual(
     parseFirstRunSetupSubmissionUrl('subminer://first-run-setup?action=open-config-settings'),
     {
       action: 'open-config-settings',

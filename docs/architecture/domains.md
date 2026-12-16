@@ -59,6 +59,12 @@ Read when: you need to find the owner module for a behavior or test surface
 - Anki workflow: `src/anki-integration/`, `src/core/services/anki-jimaku*.ts`
   Card mining handlers, the pending lookup context, field grouping, and media timing review wiring:
   `src/main/assemblies/mining.ts`
+- First-run **Set up Anki** sends `config-settings:open-anki-setup` to the Settings window.
+  The renderer waits for its draft before opening the assistant, preserving unrelated edits.
+  The Settings-only `config-settings:anki-setup` handler in `src/main/runtime/anki-setup.ts`
+  checks the draft against AnkiConnect and coordinates backend writes with the JSONC save.
+  `src/core/services/tokenizer/anki-setup-backend.ts` holds native profile revisions and
+  rollback state in the hidden dictionary page. Mapping rules live in `src/shared/anki-setup.ts`.
 - Media timing review: `src/main/runtime/media-timing-review.ts` owns the review and hidden `MediaTimingPreviewSession`. The session waits for mpv readiness and acknowledges playback commands; its `time-pos` observations reach the modal through `media-timing-review:preview-position`. The renderer places the cursor from those timestamps and uses an inactivity timeout instead of timing the clip itself.
 - Immersion tracking: `src/core/services/immersion-tracker/`; tracker startup, the stats server,
   the stats overlay window options, and the `--stats` command are assembled by `src/main/assemblies/stats.ts`

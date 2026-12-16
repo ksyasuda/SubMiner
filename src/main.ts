@@ -699,7 +699,8 @@ const firstRunSetup = createFirstRunSetupAssembly({
   createBrowserWindow: (options) => new BrowserWindow(options),
   getWorkAreaSize: () => screen.getPrimaryDisplay().workAreaSize,
   openDictionarySettings: () => yomitan.openDictionarySettings(),
-  openConfigSettingsWindow: () => settings.window.openWindow(),
+  openConfigSettingsWindow: (target) =>
+    target === 'anki' ? settings.openAnkiSetup() : settings.window.openWindow(),
   onSetupStateChanged: () => tray.refreshMenu(),
   requestAppQuit: () => requestAppQuit(),
 });
@@ -940,6 +941,8 @@ const settings = createSettingsAssembly({
     },
   },
   getYomitanAnkiDeckName: () => yomitan.getCurrentAnkiDeckName(),
+  inspectAnkiSetup: yomitan.inspectAnkiSetup,
+  openExternal: (url) => shell.openExternal(url),
   showErrorBox: (title, content) => dialog.showErrorBox(title, content),
   createBrowserWindow: (options) => new BrowserWindow(options),
   mainDirname: __dirname,
