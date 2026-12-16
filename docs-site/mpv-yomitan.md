@@ -11,12 +11,10 @@ SubMiner runs Yomitan in an overlay that follows your mpv window. You can hover 
 
 ## Set up the dictionary
 
-1. [Install mpv and SubMiner](/installation) and open SubMiner. Keep **Yomitan** as the dictionary backend. Install the optional `subminer` command if you plan to use the terminal.
-2. In first-run setup, select **Jitendex**, **JMdict**, or both for Japanese-to-English definitions. If you already finished setup, reopen it from **SubMiner Settings → Integrations → Dictionary Lookup → Open dictionary setup**.
-3. Click **Install selected**, or choose **Import ZIP** if you already have a dictionary archive.
-4. Look for **Verified**, then choose **Finish setup**. If a lookup fails, [check your dictionaries](/dictionaries#install-and-check-dictionaries).
+Finish [Installation](/installation#_3-launch-and-first-run-setup) with **Yomitan** as your dictionary backend and a term dictionary (**Jitendex**, **JMdict**, or both) showing **Verified** in setup. If a lookup fails, [check your dictionaries](/dictionaries#install-and-check-dictionaries).
 
-**Already use Yomitan in a browser?** SubMiner keeps its own copy. Import your term dictionary here too. You can add [frequency, pitch accent, and character dictionaries](/dictionaries) later.
+- **Already finished setup?** Reopen dictionary setup from **SubMiner Settings → Integrations → Dictionary Lookup → Open dictionary setup**, or press `Alt+Shift+Y` while SubMiner is running to open Yomitan settings directly.
+- **Already use Yomitan in a browser?** SubMiner keeps its own copy, so import your term dictionary here too. You can add [frequency, pitch accent, and character dictionaries](/dictionaries) later.
 
 ## Try a lookup with your own subtitles
 
@@ -28,7 +26,7 @@ subminer "episode.mkv"
 
 On Windows, you can also drop the video onto the **SubMiner mpv** shortcut.
 
-Press `J` until the Japanese track is selected. Move the pointer over a word in the overlay and hold `Shift` if your scanning settings require it. For example, hovering over 食べた should bring up the dictionary form 食べる.
+Press `J` until the Japanese track is selected. Hold `Shift` and hover over a word in the overlay (or just hover if you turned off Yomitan's scan modifier). For example, hovering over 食べた should bring up the dictionary form 食べる.
 
 ### Look up a word with the keyboard
 

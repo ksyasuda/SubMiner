@@ -185,7 +185,6 @@ const nav: DefaultTheme.NavItem[] = [
     ? { text: 'First Card', link: '/first-card' }
     : { text: 'Mining', link: '/mining-workflow' },
   { text: 'Configuration', link: '/configuration' },
-  { text: 'Changelog', link: '/changelog' },
   { text: 'Troubleshooting', link: '/troubleshooting' },
   { text: docsVersion ?? 'main', items: versionItems },
 ];
@@ -196,7 +195,6 @@ const sidebar: DefaultTheme.SidebarItem[] = [
     items: [
       { text: 'Overview', link: '/' },
       { text: 'Installation', link: '/installation' },
-      { text: 'Yomitan in mpv', link: '/mpv-yomitan' },
       { text: 'Your First Card', link: '/first-card' },
       { text: 'Everyday Usage', link: '/usage' },
     ],
@@ -205,6 +203,7 @@ const sidebar: DefaultTheme.SidebarItem[] = [
     text: 'Mining & Learning',
     items: [
       { text: 'Dictionary Setup', link: '/dictionaries' },
+      { text: 'Yomitan in mpv', link: '/mpv-yomitan' },
       { text: 'Mining Workflow', link: '/mining-workflow' },
       { text: 'Anki Integration', link: '/anki-integration' },
       { text: 'Subtitle Annotations', link: '/subtitle-annotations' },
@@ -246,8 +245,8 @@ const sidebar: DefaultTheme.SidebarItem[] = [
   {
     text: 'Reference',
     items: [
-      { text: 'Configuration', link: '/configuration' },
       { text: 'Common Settings', link: '/common-settings' },
+      { text: 'Configuration', link: '/configuration' },
       { text: 'Launcher Commands', link: '/launcher-script' },
       { text: 'Troubleshooting', link: '/troubleshooting' },
       { text: 'Changelog', link: '/changelog' },
@@ -255,6 +254,7 @@ const sidebar: DefaultTheme.SidebarItem[] = [
   },
   {
     text: 'Development',
+    collapsed: true,
     items: [
       { text: 'Building & Testing', link: '/development' },
       { text: 'Architecture', link: '/architecture' },

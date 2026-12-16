@@ -32,7 +32,19 @@ Hold `Shift` and click **Sync** to open the picker directly. Set `subsync.mode` 
 
 - **Wrong reference?** Choose a different dialogue track or use **Browse…** to pick a file.
 - **Signs, songs, or different cuts?** Check **Ignore signs & songs** and **Allow scene cuts & ad-break splits**. For a constant difference, try **Manual offset**.
-- **Prefer another engine?** Choose [external alass or ffsubsync](/installation#optional-external-subtitle-sync-engines) if installed. Automatic sync uses the built-in aligner.
+- **Prefer another engine?** Choose [external alass or ffsubsync](#optional-external-engines) if installed. Automatic sync uses the built-in aligner.
+
+## Optional external engines {#optional-external-engines}
+
+Skip this section for automatic sync. If you want to try an external engine, install it for your platform:
+
+| Platform               | alass                     | ffsubsync                           |
+| ---------------------- | ------------------------- | ----------------------------------- |
+| Arch Linux             | `paru -S --needed alass`  | `paru -S --needed python-ffsubsync` |
+| Ubuntu, Debian, Fedora | `cargo install alass-cli` | `pip install ffsubsync`             |
+| macOS                  | `brew install alass`      | `pip install ffsubsync`             |
+
+Hold `Shift` and click **Sync** in the subtitle sidebar to choose the engine. If SubMiner cannot find it on `PATH`, set its [executable path](/configuration#subtitle-sync).
 
 ## Undo a sync
 

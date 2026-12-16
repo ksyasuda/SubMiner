@@ -10,7 +10,7 @@ description: Create word and sentence cards in Anki, combine several subtitle li
 ## Look up a word
 
 1. Hover the subtitle line on the overlay. Each word is its own hover target.
-2. Hold your scan modifier if your dictionary profile requires it (try `Shift`).
+2. Hold `Shift` while hovering (or just hover if you turned off Yomitan's scan modifier).
 3. Pick the definition you want in the Yomitan or Hachidori popup.
 
 Playback pauses while you hover the subtitle and while the dictionary popup is open. Turn this off with `subtitleStyle.autoPauseVideoOnHover` and `subtitleStyle.autoPauseVideoOnYomitanPopup`.

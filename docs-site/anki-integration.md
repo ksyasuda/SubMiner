@@ -85,21 +85,24 @@ Sentence audio, image timing, translation, metadata, and field grouping stay und
 
 If cards are not getting filled:
 
-1. Check that the proxy is listening while SubMiner runs:
+1. Check that the proxy is listening and forwarding requests to Anki while SubMiner runs:
 
    ```bash
-   ss -ltnp | grep 8766
-   ```
-
-2. Check that requests pass through to Anki:
-
-   ```bash
+   # Linux / macOS
    curl -sS http://127.0.0.1:8766 \
      -H 'content-type: application/json' \
      -d '{"action":"version","version":2}'
    ```
 
-3. Read the app log (`app-YYYY-MM-DD.log`) in the logs folder. See [Troubleshooting](/troubleshooting) for where logs live.
+   ```powershell
+   # Windows (PowerShell)
+   Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8766 `
+     -ContentType 'application/json' -Body '{"action":"version","version":2}'
+   ```
+
+   A working proxy returns a JSON response with `"result": 6`.
+
+2. Read the app log (`app-YYYY-MM-DD.log`) in the logs folder. See [Troubleshooting](/troubleshooting) for where logs live.
 
 ## Field mapping
 

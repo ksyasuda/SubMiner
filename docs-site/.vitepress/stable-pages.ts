@@ -7,4 +7,9 @@ export const currentGuides = new Set([
   'dictionaries.md',
   'subtitles.md',
   'subtitle-sync.md',
+  'common-settings.md',
+  'controller.md',
+  'sync.md',
+  'backup.md',
+  'privacy.md',
 ]);

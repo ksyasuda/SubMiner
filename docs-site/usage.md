@@ -17,19 +17,7 @@ On Windows, double-click the **SubMiner mpv** shortcut or drag a video onto it.
 
 SubMiner starts mpv, connects to it, and opens the overlay. Subtitle lines appear as hoverable words. Hover a word to look it up, then mine it into Anki. [Mining workflow](/mining-workflow) covers lookup and card creation in detail.
 
-Run `subminer` with no file to pick one from the current directory instead. See [Picking files](#picking-files).
-
-### Yomitan setup
-
-[Set up Yomitan in mpv](/mpv-yomitan), then [connect Yomitan to Anki](/first-card) if you want to mine cards.
-
-### Hachidori setup
-
-[Switch to Hachidori](/dictionaries#hachidori-setup) to use its local dictionaries and Anki templates.
-
-#### External dictionary host
-
-[Link Hachidori to a host](/dictionaries#external-dictionary-host) to share dictionaries across devices.
+Run `subminer` with no file to pick one from the current directory instead. See [Picking files](#picking-files). For dictionary backend options (Yomitan, Hachidori, or an external dictionary host), see [Dictionary setup](/dictionaries).
 
 ## Picking files
 

@@ -30,9 +30,9 @@ The example shows `"socketPath": "/tmp/subminer-socket"`. On Windows the default
 To write a fresh default config:
 
 ```bash
-SubMiner.AppImage --generate-config
-SubMiner.AppImage --generate-config --config-path /tmp/subminer.jsonc
-SubMiner.AppImage --generate-config --backup-overwrite
+subminer app --generate-config
+subminer app --generate-config --config-path /tmp/subminer.jsonc
+subminer app --generate-config --backup-overwrite
 ```
 
 If the target file exists, SubMiner asks before backing it up and overwriting it. In non-interactive shells, pass `--backup-overwrite`.

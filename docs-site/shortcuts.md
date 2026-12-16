@@ -5,7 +5,7 @@ description: Move between Japanese words without a mouse, open the dictionary, m
 
 # Keyboard shortcuts
 
-These are the default bindings. `Ctrl/Cmd` means `Ctrl` on Windows and Linux and `Cmd` on macOS (`CommandOrControl` in config).
+These are the default bindings. `Ctrl/Cmd` means `Ctrl` on Windows and Linux and `Cmd` on macOS (`CommandOrControl` in config). Plain `Ctrl` means the Control key on all platforms, including macOS.
 
 Shortcuts work when the overlay has focus. With the [mpv plugin](/mpv-plugin), `shortcuts.*` and `keybindings` entries also work while mpv has focus. If a key does nothing, click the video once. Set a configurable `shortcuts.*` binding to `null` to disable it. Changes to `shortcuts`, `keybindings`, and `subtitleSidebar` apply without a restart.
 
