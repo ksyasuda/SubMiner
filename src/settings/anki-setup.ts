@@ -469,7 +469,7 @@ export function openAnkiSetup(
       const source = flag
         ? 'SubMiner · ' + (name === wordFlags[choice.kind] ? 'set' : 'clear')
         : role === 'sentence'
-          ? target.backend + ' + SubMiner'
+          ? 'SubMiner'
           : marker
             ? target.backend + ' ' + marker
             : role !== 'blank' && role !== 'keep'

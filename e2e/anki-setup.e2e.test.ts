@@ -82,6 +82,10 @@ test(
       await page.evaluate(`${setupButton('Refresh')}.click()`);
       await waitForCheck();
       await page.evaluate(`${mappingDetails}.open = true`);
+      const sentenceSource = await page.evaluate<string>(
+        `[...${mappingDetails}.querySelectorAll('.setup-row')].find(row => row.querySelector('label > span').textContent === 'Sentence').querySelector(':scope > span').textContent`,
+      );
+      assert.equal(sentenceSource, 'SubMiner');
       const glossary = `[...${mappingDetails}.querySelectorAll('select')].find(select => select.labels[0].firstChild.textContent === 'Glossary')`;
       const markers = await page.evaluate<string[]>(
         `[...${glossary}.querySelector('optgroup[label="Yomitan markers"]').children].map(option => option.value)`,
@@ -125,6 +129,7 @@ test(
       assert.equal(target.enabled, true);
       assert.equal(target.model, 'Lapis');
       assert.equal(target.fields.ExpressionAudio?.value, '{audio}');
+      assert.equal(target.fields.Sentence?.value, '{sentence}');
       assert.equal(target.fields.SentenceAudio?.value, '');
       assert.equal(target.fields.Glossary?.value, '{glossary-brief}');
       session.anki.models.push('Kiku', 'Custom note');
