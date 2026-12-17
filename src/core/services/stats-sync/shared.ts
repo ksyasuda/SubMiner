@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { catalogDescription } from '../immersion-tracker/library-schema';
 import { SCHEMA_VERSION } from '../immersion-tracker/types';
 import { getDefaultConfigDir } from '../../../shared/setup-state';
 import { withReadonlyWalRetry } from './wal-retry';
@@ -89,6 +90,30 @@ export function createDbSnapshot(dbPath: string, outPath: string): void {
     try {
       assertMergeableSchema(db, 'Local');
       db.query('VACUUM INTO ?').run(outPath);
+      // A sync snapshot carries watched titles, never the private Home file index.
+      if (tableExists(db, 'library_titles')) {
+        const snapshot = openLibsqlSyncDb(outPath, { readwrite: true });
+        try {
+          snapshot.exec(`BEGIN;
+            UPDATE imm_anime SET description=${catalogDescription}
+              WHERE description IS NULL AND anime_id IN (SELECT anime_id FROM library_bindings);
+            DROP VIEW library_descriptions;
+            DROP TABLE library_bindings;
+            DROP TABLE library_posters;
+            DROP TABLE library_titles;
+            DROP TABLE library_seasons;
+            DROP TABLE IF EXISTS library_episode_titles;
+            DROP TABLE library_revision;
+            DROP TABLE home_files;
+            DROP TABLE home_devices;
+            DROP TABLE home_preferences;
+            DROP TABLE home_folders;
+            DELETE FROM imm_cover_art_blobs WHERE blob_hash NOT IN (SELECT cover_blob_hash FROM imm_media_art WHERE cover_blob_hash IS NOT NULL);
+            COMMIT; VACUUM;`);
+        } finally {
+          snapshot.close();
+        }
+      }
     } finally {
       db.close();
     }

@@ -117,6 +117,11 @@ function main() {
   copyRendererAssets();
   copySettingsAssets();
   copySyncUiAssets();
+  copyAssets(path.join(repoRoot, 'src', 'home'), path.join(repoRoot, 'dist', 'home'), 'home');
+  copyFile(
+    path.join(repoRoot, 'assets', 'SubMiner.png'),
+    path.join(repoRoot, 'dist', 'home', 'icon.png'),
+  );
   MACOS_HELPERS.forEach(buildMacosHelper);
   stageIntegrationKeys();
 }

@@ -7,6 +7,7 @@ import type { DatabaseSync } from './sqlite';
 import { nowMs } from './time';
 import { ensureLexicalDailyRollupTables, markLexicalDailyRollupsReady } from './lexical-rollups';
 import { isVocabularyStatsRowVisible, type VocabularyVisibilityRow } from './vocabulary-visibility';
+import { migrateLibrary } from './library-migration';
 import { SCHEMA_VERSION } from './types';
 import type { QueuedWrite, VideoMetadata, YoutubeVideoMetadata } from './types';
 import { toDbTimestamp } from './query-shared';
@@ -972,13 +973,21 @@ function classifyYoutubeChannels(db: DatabaseSync): void {
   `);
 }
 
-export function ensureSchema(db: DatabaseSync): void {
+export function ensureSchema(db: DatabaseSync, legacyHomePath?: string): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS imm_schema_version (
       schema_version INTEGER PRIMARY KEY,
       applied_at_ms TEXT NOT NULL
     );
   `);
+  const currentVersion = db
+    .prepare('SELECT schema_version FROM imm_schema_version ORDER BY schema_version DESC LIMIT 1')
+    .get() as { schema_version: number } | null;
+  if (currentVersion && currentVersion.schema_version > SCHEMA_VERSION) {
+    throw new Error(
+      `Database schema ${currentVersion.schema_version} requires a newer version of SubMiner.`,
+    );
+  }
   db.exec(`
     CREATE TABLE IF NOT EXISTS imm_rollup_state(
       state_key TEXT PRIMARY KEY,
@@ -990,9 +999,6 @@ export function ensureSchema(db: DatabaseSync): void {
     VALUES ('last_rollup_sample_ms', 0)
     ON CONFLICT(state_key) DO NOTHING
   `);
-  const currentVersion = db
-    .prepare('SELECT schema_version FROM imm_schema_version ORDER BY schema_version DESC LIMIT 1')
-    .get() as { schema_version: number } | null;
   if (currentVersion?.schema_version === SCHEMA_VERSION) {
     classifyYoutubeChannels(db);
     ensureLexicalDailyRollupTables(db);
@@ -1001,6 +1007,9 @@ export function ensureSchema(db: DatabaseSync): void {
     ensureAnimeMergeTables(db);
     ensureAnimeGroupingSchema(db);
     ensureSubtitleLineEventIndex(db);
+    // Restored sync snapshots omit the local catalog. Home can also be imported
+    // after a different process has already upgraded the tracker.
+    migrateLibrary(db, legacyHomePath);
     return;
   }
 
@@ -1274,6 +1283,7 @@ export function ensureSchema(db: DatabaseSync): void {
       FOREIGN KEY(video_id) REFERENCES imm_videos(video_id) ON DELETE CASCADE
     );
   `);
+
   db.exec(`
     CREATE TABLE IF NOT EXISTS imm_cover_art_blobs(
       blob_hash TEXT PRIMARY KEY,
@@ -1527,14 +1537,6 @@ export function ensureSchema(db: DatabaseSync): void {
 
   if (currentVersion?.schema_version && currentVersion.schema_version < 13) {
     addColumnIfMissing(db, 'imm_media_art', 'cover_blob_hash', 'TEXT');
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS imm_cover_art_blobs(
-        blob_hash TEXT PRIMARY KEY,
-        cover_blob BLOB NOT NULL,
-        CREATED_DATE INTEGER,
-        LAST_UPDATE_DATE INTEGER
-      )
-    `);
     deduplicateExistingCoverArtRows(db);
   }
 
@@ -1706,17 +1708,18 @@ export function ensureSchema(db: DatabaseSync): void {
   // Preserve them across unrelated schema upgrades because deleted historical
   // buckets cannot be rebuilt after their source rows have been pruned.
 
-  db.exec(`
-    INSERT INTO imm_schema_version(schema_version, applied_at_ms)
-    VALUES (${SCHEMA_VERSION}, ${toDbTimestamp(nowMs())})
-    ON CONFLICT DO NOTHING
-  `);
-
   // A new database has no history to materialize. Upgrades are populated by the
   // background worker so startup never scans the existing vocabulary table.
   if (!currentVersion) {
     markLexicalDailyRollupsReady(db);
   }
+
+  // Commit the v28 catalog, backfill and schema marker together.
+  migrateLibrary(db, legacyHomePath, () => {
+    db.prepare(
+      'INSERT OR IGNORE INTO imm_schema_version(schema_version,applied_at_ms) VALUES(?,?)',
+    ).run(SCHEMA_VERSION, toDbTimestamp(nowMs()));
+  });
 }
 
 export function createTrackerPreparedStatements(db: DatabaseSync): TrackerPreparedStatements {
@@ -2179,7 +2182,7 @@ export function upsertYoutubeVideoMetadata(
     metadata.uploaderId ?? null,
     metadata.uploaderUrl ?? null,
     metadata.description ?? null,
-    metadata.metadataJson ?? null,
+    null,
     currentMs,
     currentMs,
     currentMs,

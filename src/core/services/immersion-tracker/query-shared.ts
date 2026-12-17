@@ -134,6 +134,7 @@ export function cleanupUnusedCoverArtBlobHash(db: DatabaseSync, blobHash: string
     `
       DELETE FROM imm_cover_art_blobs
       WHERE blob_hash = ?
+        AND NOT EXISTS (SELECT 1 FROM library_posters WHERE hash = imm_cover_art_blobs.blob_hash)
         AND NOT EXISTS (
           SELECT 1
           FROM imm_media_art

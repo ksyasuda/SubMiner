@@ -59,6 +59,30 @@ function findButtonByText(container: Element, text: string): HTMLElement {
   return match as unknown as HTMLElement;
 }
 
+test('EpisodeList shows new titles and episodes after a catalog refresh', async () => {
+  const uninstallDom = installDom();
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  const first = episode(1, 'Show - 01');
+  try {
+    await act(async () => {
+      root.render(<EpisodeList episodes={[first]} />);
+    });
+    await act(async () => {
+      root.render(
+        <EpisodeList
+          episodes={[{ ...first, episodeTitle: 'Pilot' }, episode(2, 'Second episode')]}
+        />,
+      );
+    });
+    assert.match(container.textContent ?? '', /Pilot/);
+    assert.match(container.textContent ?? '', /Second episode/);
+  } finally {
+    await act(async () => root.unmount());
+    uninstallDom();
+  }
+});
+
 test('EpisodeList moves an episode to the library entry picked in the dialog', async () => {
   const uninstallDom = installDom();
   const original = {
@@ -121,6 +145,33 @@ test('EpisodeList moves an episode to the library entry picked in the dialog', a
     });
   } finally {
     Object.assign(apiClient, original);
+    uninstallDom();
+  }
+});
+
+test('EpisodeList separates specials and films and reveals alternate credits on demand', async () => {
+  const uninstallDom = installDom();
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <EpisodeList
+          episodes={[
+            episode(1, 'Show_ED2b.mkv'),
+            episode(2, 'Show Movie.mkv'),
+            episode(3, 'Show S00E03.mkv'),
+          ]}
+        />,
+      ),
+    );
+    assert.match(container.textContent ?? '', /Movies/);
+    assert.match(container.textContent ?? '', /Specials/);
+    assert.doesNotMatch(container.textContent ?? '', /Show_ED2b/);
+    await act(async () => findButtonByText(container, 'Show credits').click());
+    assert.match(container.textContent ?? '', /Show_ED2b/);
+  } finally {
+    await act(async () => root.unmount());
     uninstallDom();
   }
 });

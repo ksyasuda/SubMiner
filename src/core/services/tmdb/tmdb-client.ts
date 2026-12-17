@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import * as childProcess from 'node:child_process';
 import type { TmdbMediaType } from '../../../shared/media-kind';
 import type { TmdbConfig } from '../../../types/integrations';
@@ -28,8 +29,20 @@ export interface TmdbTitleDetails {
 }
 
 export interface TmdbClient {
-  search(query: string): Promise<TmdbSearchResult[]>;
-  getDetails(tmdbType: TmdbMediaType, tmdbId: number): Promise<TmdbTitleDetails | null>;
+  search(query: string, signal?: AbortSignal): Promise<TmdbSearchResult[]>;
+  getDetails(
+    tmdbType: TmdbMediaType,
+    tmdbId: number,
+    signal?: AbortSignal,
+  ): Promise<TmdbTitleDetails | null>;
+}
+
+export interface TmdbSeasonClient extends TmdbClient {
+  getSeason(
+    seriesId: number,
+    season: number,
+    signal?: AbortSignal,
+  ): Promise<Map<number, string> | null>;
 }
 
 export class TmdbApiKeyMissingError extends Error {
@@ -260,11 +273,16 @@ export function createTmdbClient(deps: {
   resolveApiKey: () => Promise<string | null>;
   fetch?: typeof fetch;
   baseUrl?: string;
-}): TmdbClient {
-  const fetchImpl = deps.fetch ?? fetch;
+}): TmdbSeasonClient {
   const baseUrl = (deps.baseUrl ?? TMDB_API_BASE_URL).replace(/\/+$/, '');
 
-  async function request<T>(path: string, params: Record<string, string>): Promise<T | null> {
+  let nextRequest = 0;
+
+  async function request<T>(
+    path: string,
+    params: Record<string, string>,
+    signal?: AbortSignal,
+  ): Promise<T | null> {
     const apiKey = await deps.resolveApiKey();
     if (!apiKey) throw new TmdbApiKeyMissingError();
     const url = new URL(`${baseUrl}${path}`);
@@ -275,7 +293,21 @@ export function createTmdbClient(deps: {
     } else {
       url.searchParams.set('api_key', apiKey);
     }
-    const res = await fetchImpl(url, { headers, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    while (Date.now() < nextRequest) {
+      await delay(nextRequest - Date.now(), undefined, { signal });
+    }
+    signal?.throwIfAborted();
+    nextRequest = Date.now() + 500;
+    const res = await (deps.fetch ?? fetch)(url, {
+      headers,
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
+        : AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (res.status === 429) {
+      const seconds = Number(res.headers.get('retry-after'));
+      nextRequest = Date.now() + (seconds > 0 ? seconds : 60) * 1000;
+    }
     if (res.status === 404) return null;
     if (!res.ok) {
       throw new TmdbRequestError(
@@ -287,24 +319,60 @@ export function createTmdbClient(deps: {
   }
 
   return {
-    async search(query) {
+    async search(query, signal) {
       const trimmed = query.trim();
       if (!trimmed) return [];
-      const payload = await request<{ results?: RawSearchItem[] }>('/search/multi', {
-        query: trimmed,
-        include_adult: 'false',
-        language: 'en-US',
-        page: '1',
-      });
+      const payload = await request<{ results?: RawSearchItem[] }>(
+        '/search/multi',
+        {
+          query: trimmed,
+          include_adult: 'false',
+          language: 'en-US',
+          page: '1',
+        },
+        signal,
+      );
       return (payload?.results ?? [])
         .map(normalizeSearchItem)
         .filter((item): item is TmdbSearchResult => item !== null);
     },
-    async getDetails(tmdbType, tmdbId) {
-      const raw = await request<RawDetails>(`/${tmdbType}/${tmdbId}`, {
-        language: 'en-US',
-        append_to_response: 'alternative_titles,translations',
-      });
+    async getSeason(seriesId, season, signal) {
+      type Episode = {
+        episode_number: number;
+        season_number: number;
+        name?: string;
+        show_id?: number;
+      };
+      const data = await request<{ season_number: number; episodes: Episode[] }>(
+        `/tv/${seriesId}/season/${season}`,
+        { language: 'en-US' },
+        signal,
+      );
+      if (data?.season_number !== season || !Array.isArray(data.episodes)) return null;
+      const titles = new Map<number, string>();
+      for (const ep of data.episodes) {
+        const number = ep.episode_number;
+        if (
+          ep.season_number !== season ||
+          (ep.show_id != null && ep.show_id !== seriesId) ||
+          !Number.isSafeInteger(number) ||
+          number < 1 ||
+          titles.has(number)
+        )
+          return null;
+        titles.set(number, nonEmpty(ep.name) ?? '');
+      }
+      return titles;
+    },
+    async getDetails(tmdbType, tmdbId, signal) {
+      const raw = await request<RawDetails>(
+        `/${tmdbType}/${tmdbId}`,
+        {
+          language: 'en-US',
+          append_to_response: 'alternative_titles,translations',
+        },
+        signal,
+      );
       return raw ? normalizeDetails(tmdbType, raw) : null;
     },
   };

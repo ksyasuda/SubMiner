@@ -1,3 +1,4 @@
+import { lookupTitle } from '../../../shared/library-media';
 import { normalizeTitleIdentity } from '../../utils/title-normalization';
 import type { TmdbMediaType } from '../../../shared/media-kind';
 import { TmdbApiKeyMissingError, type TmdbClient, type TmdbTitleDetails } from './tmdb-client';
@@ -12,7 +13,11 @@ const MAX_DETAIL_LOOKUPS = 3;
  * filename would otherwise pin the wrong show to a library entry.
  */
 export interface LiveActionMetadataResolver {
-  resolveByTitle(title: string): Promise<TmdbTitleDetails | null>;
+  resolveByTitle(
+    title: string,
+    format?: 'movie' | 'series',
+    signal?: AbortSignal,
+  ): Promise<TmdbTitleDetails | null>;
   resolveById(tmdbType: TmdbMediaType, tmdbId: number): Promise<TmdbTitleDetails | null>;
 }
 
@@ -36,10 +41,11 @@ export function createLiveActionMetadataResolver(
 ): LiveActionMetadataResolver {
   let warnedMissingKey = false;
 
-  const guard = async <T>(work: () => Promise<T>): Promise<T | null> => {
+  const guard = async <T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T | null> => {
     try {
       return await work();
     } catch (err) {
+      signal?.throwIfAborted();
       if (err instanceof TmdbApiKeyMissingError) {
         if (!warnedMissingKey) {
           warnedMissingKey = true;
@@ -53,20 +59,35 @@ export function createLiveActionMetadataResolver(
   };
 
   return {
-    resolveByTitle(title) {
+    resolveByTitle(title, format, signal) {
       return guard(async () => {
-        const results = await client.search(title);
+        const lookup = lookupTitle(title);
+        const results = await client.search(lookup.title, signal);
         const candidates = results
-          .filter((result) => result.originalLanguage === 'ja' && !result.isAnimation)
+          .filter(
+            (result) =>
+              result.originalLanguage === 'ja' &&
+              !result.isAnimation &&
+              (!lookup.year || !result.year || lookup.year === result.year) &&
+              (!format || result.tmdbType === (format === 'movie' ? 'movie' : 'tv')),
+          )
           .slice(0, MAX_DETAIL_LOOKUPS);
+        let matched: TmdbTitleDetails | null = null;
         for (const candidate of candidates) {
-          const details = await client.getDetails(candidate.tmdbType, candidate.tmdbId);
-          if (details && !details.isAnimation && titlesMatch(title, details.allTitles)) {
-            return details;
+          signal?.throwIfAborted();
+          const details = await client.getDetails(candidate.tmdbType, candidate.tmdbId, signal);
+          if (
+            details &&
+            !details.isAnimation &&
+            titlesMatch(lookup.title, details.allTitles) &&
+            (!lookup.year || !details.year || details.year === lookup.year)
+          ) {
+            if (matched) return null;
+            matched = details;
           }
         }
-        return null;
-      });
+        return matched;
+      }, signal);
     },
     resolveById(tmdbType, tmdbId) {
       return guard(() => client.getDetails(tmdbType, tmdbId));

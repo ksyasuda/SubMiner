@@ -31,13 +31,20 @@ test('every LIVE settings field is classified without a restart warning', () => 
 test('live notifications and subtitle generation changes preserve unrelated restart warnings', () => {
   const next = deepCloneConfig(DEFAULT_CONFIG);
   next.notifications.overlayPosition = 'top';
+  next.jellyfin.enabled = !next.jellyfin.enabled;
+  next.jellyfin.serverUrl = 'https://jellyfin.example';
   next.subtitleGeneration.threads += 1;
   next.websocket.port += 1;
 
   const diff = classifyConfigHotReloadDiff(DEFAULT_CONFIG, next);
   assert.deepEqual(
     new Set(diff.hotReloadFields),
-    new Set(['notifications.overlayPosition', 'subtitleGeneration.threads']),
+    new Set([
+      'notifications.overlayPosition',
+      'subtitleGeneration.threads',
+      'jellyfin.enabled',
+      'jellyfin.serverUrl',
+    ]),
   );
   assert.deepEqual(diff.restartRequiredFields, ['websocket.port']);
 });

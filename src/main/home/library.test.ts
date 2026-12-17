@@ -1,0 +1,525 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, rm, rename } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { Database } from '../../core/services/immersion-tracker/sqlite';
+import { ensureSchema } from '../../core/services/immersion-tracker/storage';
+import { upsertCoverArt } from '../../core/services/immersion-tracker/query-maintenance';
+import { createLibrary } from './library';
+import { embeddedLabel, folderEpisodes, parseVideos } from './parse';
+import type { HomeUpdate, Show } from '../../home/types';
+
+test('numeric series names do not replace episode numbers', async () => {
+  for (const name of [
+    '3-gatsu no Lion',
+    '7 Seeds',
+    '100-man no Inochi',
+    '91 Days',
+    '86 Eighty-Six',
+  ]) {
+    const files = [1, 2, 3].map((n) => name + ' - 0' + n + ' [1080p].mkv');
+    const parsed = await parseVideos(files, name, null);
+    assert.deepEqual(
+      files.map((file) => parsed.get(file)?.episode),
+      [1, 2, 3],
+      name,
+    );
+  }
+  const files = ['86 - 01.mkv', '86 - 02.mkv', '01 - Pilot.mkv'];
+  const parsed = await parseVideos(files, '86', 1);
+  assert.deepEqual(
+    files.map((file) => parsed.get(file)?.episode),
+    [1, 2, 1],
+  );
+});
+
+test('mixed folders, numeric roots and fractional recaps preserve distinct playback identities', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'home-mixed-'));
+  const root = path.join(dir, 'Videos');
+  const shows = new Map<string, Show>();
+  let finish: () => void;
+  const scanned = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const home = createLibrary(path.join(dir, 'catalog.sqlite'), {
+    lookup: async () => null,
+    emit(event) {
+      if (event.type === 'shows' && event.reset) {
+        shows.clear();
+        for (const show of event.shows) shows.set(show.title, show);
+      }
+      if (event.type === 'status' && event.status.total && !event.status.scanning) finish();
+    },
+  });
+  try {
+    for (const name of [
+      'Movies/Your Name (2016)',
+      'Movies/Your Name (2016) - Trailer',
+      'Movies/extras/Production',
+      'Frieren/[SubsPlease] Sousou no Frieren - 01',
+      'Frieren/NCOP01',
+      'Frieren/Special 01',
+      'Monogatari/Bakemonogatari 01',
+      'Monogatari/Bakemonogatari 02',
+      'Monogatari/Nisemonogatari 01',
+      'Flat/Flat S01E01',
+      'Flat/Flat S02E01',
+      'Movies/Perfect Blue 1997 1080p BluRay',
+      'Shows/Apple S01E01',
+      'Shows/Apple S01E02 - Interview',
+      'Shows/86 - 03 - Trailer',
+      'Shows/Orange S01E02',
+      'Overlord/Season 3/Overlord III - Episode 05',
+      'Overlord/Season 3/Overlord III - Episode 06',
+      'Movie Night/Movie Night - 01',
+      'Movie Night/Movie Night - 02',
+      '91 Days/91 Days 05 (BD 1080p)',
+      '3-gatsu no Lion/3-gatsu no Lion 05',
+      '1917/1917 (2019)',
+    ]) {
+      const file = path.join(root, name + '.mkv');
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, '');
+    }
+    for (const [name, id] of [
+      ['Flat/poster', 1],
+      ['Flat/season01-poster', 2],
+      ['Shows/folder', 3],
+    ] as const)
+      await writeFile(path.join(root, name + '.jpg'), Buffer.from([255, 216, 255, id]));
+    const numeric = path.join(dir, '86');
+    await mkdir(numeric);
+    for (const file of ['86 - 01', '86 Ep 02', '[Group] 86 - 05.5 (1080p)'])
+      await writeFile(path.join(numeric, file + '.mkv'), '');
+    home.setOnline(false);
+    home.add([root, numeric]);
+    await scanned;
+    const numbers = (name: string) =>
+      shows
+        .get(name)
+        ?.episodes.map((ep) => ep.episode)
+        .sort();
+    assert.equal(shows.has('Your Name'), false);
+    assert.equal(shows.has('Production'), false);
+    assert.equal(shows.get('Sousou no Frieren')?.episodes.length, 3);
+    assert.deepEqual(numbers('Bakemonogatari'), [1, 2]);
+    assert.deepEqual(numbers('Nisemonogatari'), [1]);
+    assert.equal(home.poster('apple'), null);
+    assert.equal(home.poster('orange'), null);
+    assert.equal(home.poster('flat', 1), 'data:image/jpeg;base64,/9j/Ag==');
+    assert.equal(home.poster('flat', 2), 'data:image/jpeg;base64,/9j/AQ==');
+    assert.deepEqual(numbers('Apple'), [1, 2]);
+    assert.deepEqual(numbers('Orange'), [2]);
+    assert.deepEqual(numbers('Overlord'), [5, 6]);
+    assert.deepEqual(numbers('Movie Night'), [1, 2]);
+    assert.deepEqual(numbers('91 Days'), [5]);
+    assert.deepEqual(numbers('3-gatsu no Lion'), [5]);
+    assert.deepEqual(numbers('86'), [1, 2, 3, null]);
+    assert.equal(
+      shows.get('86')?.episodes.find((ep) => ep.label === 'Episode 5.5')?.category,
+      'special',
+    );
+    const movies = [...shows.values()].filter((show) => show.episodes[0]?.category === 'movie');
+    assert.equal(movies.length, 3);
+    assert.ok(
+      movies.every((show) => show.episodes.length === 1 && show.episodes[0]?.episode === null),
+    );
+  } finally {
+    home.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('overlapping folders share one lookup per show, cache results and respect local-only mode', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'subminer-library-'));
+  const folder = path.join(root, 'Videos');
+  const season = path.join(folder, 'Show', 'Season 2');
+  await mkdir(season, { recursive: true });
+  for (const file of ['02.mkv', '01.mp4', '01.srt']) await writeFile(path.join(season, file), '');
+  const firstSeason = path.join(folder, 'Show', 'Season-01');
+  await mkdir(firstSeason);
+  await writeFile(path.join(firstSeason, 'S01E01-Pilot.mkv'), '');
+  await writeFile(path.join(firstSeason, 'S01E02-A.Different.Title.mkv'), '');
+  let lookups = 0;
+  let parses = 0;
+  let downloads = 0;
+  const shows = new Map<string, Show>();
+  let done: () => void;
+  function idle() {
+    return new Promise<void>((resolve) => {
+      done = resolve;
+    });
+  }
+  const deps = {
+    parse: async (...args: Parameters<typeof parseVideos>) => {
+      parses += args[0].length;
+      return parseVideos(...args);
+    },
+    download: async () => {
+      downloads++;
+      return Buffer.from([0xff, 0xd8, 0xff]);
+    },
+    lookup: async () => {
+      lookups++;
+      return {
+        name: 'Show',
+        kind: 'anime' as const,
+        description: 'Season two',
+        format: 'TV',
+        poster: 'https://s4.anilist.co/show.jpg',
+      };
+    },
+    emit: (event: HomeUpdate) => {
+      if (event.type === 'shows') {
+        if (event.reset) shows.clear();
+        for (const show of event.shows) shows.set(show.key, show);
+      }
+      if (event.type === 'status' && !event.status.scanning && !event.status.pending) done();
+    },
+  };
+  const db = path.join(root, 'library.sqlite');
+  let library = createLibrary(db, deps);
+  try {
+    const first = idle();
+    library.add([folder, season]);
+    await first;
+    assert.equal(shows.size, 1);
+    const show = [...shows.values()][0]!;
+    assert.equal(show.title, 'Show');
+    assert.deepEqual(show.episodes.map((ep) => ep.season).sort(), [1, 1, 2, 2]);
+    assert.deepEqual(show.episodes.map((ep) => ep.episode).sort(), [1, 1, 2, 2]);
+    assert.equal(show.details?.description, 'Season two');
+    library.close();
+    library = createLibrary(db, deps);
+    const second = idle();
+    library.scan();
+    await second;
+    assert.equal([...shows.values()][0]?.details?.description, 'Season two');
+    assert.equal(lookups, 1);
+    assert.equal(parses, 4);
+    const disabled = idle();
+    library.setOnline(false);
+    await disabled;
+    const other = path.join(folder, 'Other');
+    await mkdir(other);
+    await writeFile(path.join(other, '01.mkv'), '');
+    const third = idle();
+    library.scan();
+    await third;
+    assert.equal(lookups, 1);
+    assert.equal(shows.size, 2);
+    const enabled = idle();
+    library.setOnline(true);
+    await enabled;
+    assert.equal(lookups, 2);
+    assert.equal(downloads, 1);
+    for (const item of shows.values())
+      assert.equal(library.poster(item.key), 'data:image/jpeg;base64,/9j/');
+    const removed = idle();
+    library.remove(folder);
+    await removed;
+    const empty = idle();
+    library.remove(season);
+    await empty;
+    assert.equal(shows.size, 0);
+    library.close();
+    // A pre-catalog Stats entry might have a different title for the exact same file.
+    const stats = new Database(db);
+    try {
+      ensureSchema(stats);
+      stats.exec(`INSERT INTO imm_anime(anime_id,normalized_title_key,canonical_title,anilist_id,description)
+        VALUES(1,'original','Original',42,'From Stats')`);
+      stats
+        .prepare(
+          `INSERT INTO imm_videos(video_id,video_key,anime_id,canonical_title,source_type,source_path,duration_ms)
+        VALUES(1,'original',1,'Original',1,?,0)`,
+        )
+        .run(path.join(firstSeason, 'S01E01-Pilot.mkv'));
+      upsertCoverArt(stats, 1, {
+        anilistId: 42,
+        coverUrl: 'https://s4.anilist.co/show.jpg',
+        coverBlob: Buffer.from([0xff, 0xd8, 0xff, 1]),
+        titleEnglish: 'Original',
+        titleRomaji: null,
+        episodesTotal: null,
+      });
+    } finally {
+      stats.close();
+    }
+    library = createLibrary(db, deps);
+    const restored = idle();
+    library.add([folder]);
+    await restored;
+    assert.equal(shows.get(show.key)?.details?.providerId, 42);
+    assert.equal(shows.get(show.key)?.details?.description, 'From Stats');
+    assert.equal(lookups, 3); // Only the other, unwatched show needed another lookup.
+    assert.equal(library.poster(show.key), 'data:image/jpeg;base64,/9j/AQ==');
+    assert.equal(downloads, 1);
+  } finally {
+    library.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('local posters and NFO details survive a missing share, update after reconnection and need no requests', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'subminer-offline-'));
+  const mount = path.join(root, 'library');
+  const folder = path.join(mount, 'Show');
+  const specials = path.join(folder, 'Specials');
+  await mkdir(specials, { recursive: true });
+  await writeFile(
+    path.join(folder, 'tvshow.nfo'),
+    '<tvshow><title>Show &amp; Co</title><plot><![CDATA[Local summary]]></plot><genre>Anime</genre></tvshow>',
+  );
+  await writeFile(path.join(folder, 'folder.jpg'), Buffer.from([255, 216, 255]));
+  await writeFile(path.join(specials, 'Bonus.mkv'), '');
+  await writeFile(
+    path.join(specials, 'Bonus.nfo'),
+    '<episodedetails><title>Bonus feature</title><season>0</season><episode>7</episode></episodedetails>',
+  );
+  const db = path.join(root, 'library.sqlite');
+  let requests = 0;
+  async function scan(expectedPoster: string | null = 'data:image/jpeg;base64,/9j/') {
+    const shows = new Map<string, Show>();
+    let finish: () => void;
+    const done = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const library = createLibrary(db, {
+      lookup: async () => {
+        requests++;
+        return null;
+      },
+      emit: (event) => {
+        if (event.type === 'shows') {
+          if (event.reset) shows.clear();
+          for (const show of event.shows) shows.set(show.key, show);
+        }
+        if (event.type === 'status' && !event.status.scanning && !event.status.pending) finish();
+      },
+    });
+    try {
+      library.add([mount]);
+      await done;
+      assert.equal(shows.size, 1);
+      const show = [...shows.values()][0]!;
+      assert.equal(show.details?.name, 'Show & Co');
+      assert.equal(show.details?.kind, 'anime');
+      assert.equal(show.episodes[0]?.season, 0);
+      assert.equal(show.episodes[0]?.episode, 7);
+      assert.equal(show.episodes[0]?.label, 'Bonus feature');
+      assert.equal(library.poster(show.key), expectedPoster);
+      assert.equal(requests, expectedPoster ? 0 : 1);
+      return show;
+    } finally {
+      library.close();
+    }
+  }
+  try {
+    assert.equal((await scan()).details?.description, 'Local summary');
+    const missing = path.join(root, 'disconnected');
+    await rename(mount, missing);
+    const offline = await scan();
+    assert.ok(offline.episodes[0]?.offline);
+    assert.equal(offline.details?.description, 'Local summary');
+    await rename(missing, mount);
+    await writeFile(
+      path.join(folder, 'tvshow.nfo'),
+      '<tvshow><title>Show &amp; Co</title><plot>Revised</plot><genre>Anime</genre></tvshow>',
+    );
+    const back = await scan();
+    assert.equal(back.details?.description, 'Revised');
+    assert.equal(back.episodes[0]?.offline, false);
+    await writeFile(path.join(folder, 'folder.jpg'), '');
+    await scan(null);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('legacy successful matches remain on disk past their old expiry and a mixed folder keeps distinct shows', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'subminer-match-'));
+  const file = path.join(root, 'home.sqlite');
+  const db = new Database(file);
+  db.exec('CREATE TABLE metadata(key TEXT PRIMARY KEY,data TEXT,expires INTEGER);');
+  db.prepare('INSERT INTO metadata VALUES(?,?,?)').run(
+    JSON.stringify(['alpha', 1]),
+    JSON.stringify({
+      name: 'Alpha',
+      description: 'Saved plot',
+      format: 'TV',
+      kind: 'anime',
+      poster: null,
+    }),
+    1,
+  );
+  db.close();
+  await writeFile(path.join(root, 'Alpha S01E01.mkv'), '');
+  await writeFile(path.join(root, 'Beta S01E01.mkv'), '');
+  const requests: string[] = [];
+  const shows = new Map<string, Show>();
+  let finish: () => void;
+  const done = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const library = createLibrary(file, {
+    lookup: async ({ title }) => {
+      requests.push(title);
+      return null;
+    },
+    emit: (event) => {
+      if (event.type === 'shows') for (const show of event.shows) shows.set(show.title, show);
+      if (event.type === 'status' && !event.status.scanning && !event.status.pending) finish();
+    },
+  });
+  try {
+    library.add([root]);
+    await done;
+    assert.deepEqual(requests, ['Beta']);
+    assert.equal(shows.get('Alpha')?.details?.description, 'Saved plot');
+  } finally {
+    library.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('Home keeps a manual TMDB choice across restarts and restores NFO ID lookup on reset', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'home-match-'));
+  const db = path.join(root, 'home.sqlite');
+  await writeFile(path.join(root, '01.mkv'), '');
+  const sidecar = path.join(root, 'tvshow.nfo');
+  await writeFile(sidecar, '<tvshow><title>Show</title><anilistid>42</anilistid></tvshow>');
+  let show: Show | undefined;
+  const ids: (number | undefined)[] = [];
+  let finish: () => void;
+  async function run(action: () => void) {
+    const done = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    action();
+    await done;
+    return show!;
+  }
+  function open() {
+    return createLibrary(db, {
+      lookup: async ({ anilistId }) => {
+        ids.push(anilistId);
+        return {
+          providerId: anilistId,
+          name: 'Anime',
+          format: 'TV',
+          kind: 'anime',
+          poster: null,
+          description: null,
+        };
+      },
+      emit(event) {
+        if (event.type === 'shows') show = event.shows[0];
+        if (event.type === 'status' && !event.status.scanning && !event.status.pending) finish();
+      },
+    });
+  }
+  let library = open();
+  try {
+    const first = await run(() => library.add([root]));
+    assert.deepEqual(ids, [42]);
+    const assigned = await run(() =>
+      library.assign(first.key, {
+        name: 'Drama',
+        providerId: 25,
+        kind: 'live_action',
+        format: 'TV',
+        description: 'Plot',
+        poster: null,
+      }),
+    );
+    assert.equal(assigned.details?.name, 'Drama');
+    library.close();
+    await writeFile(
+      sidecar,
+      '<tvshow><title>Revised title</title><anilistid>43</anilistid></tvshow>',
+    );
+    library = open();
+    const restored = await run(library.scan);
+    assert.equal(restored.details?.manual, true);
+    assert.equal(restored.details?.providerId, 25);
+    assert.deepEqual(ids, [42]);
+    const reset = await run(() => library.assign(restored.key, null));
+    assert.equal(reset.details?.providerId, 43);
+    assert.deepEqual(ids, [42, 43]);
+  } finally {
+    library.close();
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+test('only unpaired numbers in overlapping releases need an embedded title', () => {
+  const files = ['Show - 01.mkv', 'Show - 02.mkv'];
+  assert.equal(folderEpisodes(files).unpaired.size, 0);
+  assert.deepEqual(
+    [...folderEpisodes([...files, 'S01E01 - Pilot.mkv']).unpaired],
+    ['Show - 02.mkv'],
+  );
+  assert.equal(embeddedLabel(files[1]!, '[Group] Show - Bonus (BD 1080p FLAC)'), 'Bonus');
+  assert.equal(embeddedLabel(files[1]!, '[Group] Show - 02 (BD 1080p FLAC)'), null);
+  assert.equal(embeddedLabel(files[1]!, 'Koimonogatari 04'), 'Koimonogatari 04');
+});
+
+test('a named season separates from a numbered sibling on rescan while explicit seasons stay grouped', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'subminer-named-season-'));
+  const folder = path.join(root, 'Videos');
+  const show = path.join(folder, 'Story');
+  const named = path.join(show, 'Second-Season');
+  const numbered = path.join(show, 'Season 2');
+  const shows = new Map<string, Show>();
+  let done: () => void;
+  const home = createLibrary(path.join(root, 'library.sqlite'), {
+    lookup: async () => null,
+    emit(event) {
+      if (event.type === 'shows' && event.reset) {
+        shows.clear();
+        for (const item of event.shows) shows.set(item.key, item);
+      }
+      if (event.type === 'status' && !event.status.scanning) done();
+    },
+  });
+  async function scan() {
+    const idle = new Promise<void>((resolve) => {
+      done = resolve;
+    });
+    home.add([folder]);
+    await idle;
+  }
+  try {
+    await mkdir(named, { recursive: true });
+    await writeFile(path.join(named, '01.mp4'), '');
+    await scan();
+    assert.equal(shows.get('story')?.episodes[0]?.season, 2);
+    await mkdir(numbered);
+    await writeFile(path.join(numbered, 'S02E01 - Original.mp4'), '');
+    await scan();
+    assert.equal(shows.get('story')?.episodes.length, 1);
+    assert.equal(shows.get('story second season')?.episodes[0]?.season, null);
+    await rename(path.join(named, '01.mp4'), path.join(named, 'S04E01.mp4'));
+    await scan();
+    assert.equal(shows.size, 1);
+    assert.ok(shows.get('story')?.episodes.some((ep) => ep.season === 4));
+    await writeFile(
+      path.join(named, 'season.nfo'),
+      '<season><seasonnumber>3</seasonnumber></season>',
+    );
+    await scan();
+    assert.equal(shows.size, 1);
+    assert.deepEqual(
+      shows
+        .get('story')
+        ?.episodes.map((ep) => ep.season)
+        .sort(),
+      [2, 3],
+    );
+  } finally {
+    home.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

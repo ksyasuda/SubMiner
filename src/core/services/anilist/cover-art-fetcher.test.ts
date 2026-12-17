@@ -12,6 +12,7 @@ import {
   getOrCreateVideoRecord,
   linkVideoToAnimeRecord,
 } from '../immersion-tracker/storage.js';
+import { publishStats } from '../immersion-tracker/library-catalog';
 import { getCoverArt } from '../immersion-tracker/query-library.js';
 import { upsertCoverArt } from '../immersion-tracker/query-maintenance.js';
 import { SOURCE_TYPE_LOCAL } from '../immersion-tracker/types.js';
@@ -154,17 +155,19 @@ async function reuseCachedAnimeCoverArt(): Promise<void> {
   upsertCoverArt(db, firstVideoId, {
     anilistId: 99,
     coverUrl: 'https://images.test/shared-cover.jpg',
-    coverBlob: Buffer.from([9, 8, 7, 6]),
+    coverBlob: null,
     titleRomaji: 'Shared Cover Show',
     titleEnglish: 'Shared Cover Show',
     episodesTotal: 12,
   });
 
+  publishStats(db, animeId);
   let fetchCalls = 0;
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async () => {
+  globalThis.fetch = (async (url) => {
     fetchCalls += 1;
-    throw new Error('unexpected AniList or image request');
+    assert.equal(String(url), 'https://images.test/shared-cover.jpg');
+    return new Response(new Uint8Array([9, 8, 7, 6]));
   }) as typeof fetch;
 
   try {
@@ -176,11 +179,13 @@ async function reuseCachedAnimeCoverArt(): Promise<void> {
       console,
     );
 
+    // The newest episode has no art row yet, and the first download failed.
     const fetched = await fetcher.fetchIfMissing(db, secondVideoId, 'Shared Cover Show');
+    assert.equal(await fetcher.fetchIfMissing(db, firstVideoId, 'Shared Cover Show'), true);
     const stored = getCoverArt(db, secondVideoId);
 
     assert.equal(fetched, true);
-    assert.equal(fetchCalls, 0);
+    assert.equal(fetchCalls, 1);
     assert.equal(stored?.anilistId, 99);
     assert.equal(Buffer.from(stored?.coverBlob ?? []).toString('hex'), '09080706');
   } finally {
@@ -645,7 +650,7 @@ for (const linkedToAnilist of [false, true]) {
       const stored = getCoverArt(db, videoId);
       const anime = db
         .prepare(
-          'SELECT media_kind AS mediaKind, tmdb_id AS tmdbId, description FROM imm_anime WHERE anime_id = ?',
+          'SELECT media_kind AS mediaKind, tmdb_id AS tmdbId, COALESCE(description,(SELECT description FROM library_descriptions WHERE anime_id=imm_anime.anime_id)) AS description FROM imm_anime WHERE anime_id = ?',
         )
         .get(animeId) as { mediaKind: string; tmdbId: number | null; description: string | null };
 
@@ -752,6 +757,92 @@ test('fetchIfMissing skips AniList for an entry already linked to TMDB', async (
     assert.equal(await fetcher.fetchIfMissing(db, videoId, 'Hanzawa Naoki - 02.mkv'), true);
     assert.deepEqual(byIdCalls, [['tv', 61222]]);
     assert.equal(getCoverArt(db, videoId)?.coverBlob?.length, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    db.close();
+    cleanupDbPath(dbPath);
+  }
+});
+
+test('Stats uses the explicit AniList ID in the parent NFO instead of searching a release name', async () => {
+  const dbPath = makeDbPath();
+  const db = new Database(dbPath);
+  const originalFetch = globalThis.fetch;
+  try {
+    applyPragmas(db);
+    ensureSchema(db);
+    const root = path.dirname(dbPath);
+    fs.writeFileSync(
+      path.join(root, 'tvshow.nfo'),
+      '<tvshow><uniqueid type="anilist">123</uniqueid></tvshow>',
+    );
+    const sourcePath = path.join(root, 'Season-01', '01.mkv');
+    const videoId = getOrCreateVideoRecord(db, 'local:' + sourcePath, {
+      canonicalTitle: '01.mkv',
+      sourcePath,
+      sourceUrl: null,
+      sourceType: SOURCE_TYPE_LOCAL,
+    });
+    const variables: unknown[] = [];
+    globalThis.fetch = (async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      variables.push(body.variables);
+      if (body.query.includes('relations'))
+        return Response.json({
+          data: {
+            Media: {
+              relations: {
+                edges: [
+                  {
+                    relationType: 'SEQUEL',
+                    node: {
+                      id: 124,
+                      type: 'ANIME',
+                      format: 'TV',
+                      title: { english: 'Show Season 2' },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        });
+      return Response.json({
+        data: { Media: { id: 123, format: 'TV', title: { english: 'Show' } } },
+      });
+    }) as typeof fetch;
+    const fetcher = createCoverArtFetcher(
+      { acquire: async () => {}, recordResponse: () => {} },
+      console,
+      { runGuessit: async () => '{}' },
+    );
+    await fetcher.fetchIfMissing(db, videoId, '01.mkv');
+    assert.deepEqual(variables, [{ id: 123 }]);
+    assert.equal(getCoverArt(db, videoId)?.anilistId, 123);
+    const second = path.join(root, 'Season-02', '01.mkv');
+    const nextId = getOrCreateVideoRecord(db, 'local:' + second, {
+      canonicalTitle: '01.mkv',
+      sourcePath: second,
+      sourceUrl: null,
+      sourceType: SOURCE_TYPE_LOCAL,
+    });
+    await fetcher.fetchIfMissing(db, nextId, '01.mkv');
+    assert.equal(getCoverArt(db, nextId)?.anilistId, 124);
+
+    const folder = path.join(root, 'Show Season 2');
+    fs.mkdirSync(folder);
+    fs.copyFileSync(path.join(root, 'tvshow.nfo'), path.join(folder, 'tvshow.nfo'));
+    const direct = path.join(folder, 'Show S02E01.mkv');
+    const directId = getOrCreateVideoRecord(db, 'local:' + direct, {
+      canonicalTitle: 'Show S02E01.mkv',
+      sourcePath: direct,
+      sourceUrl: null,
+      sourceType: SOURCE_TYPE_LOCAL,
+    });
+    variables.length = 0;
+    await fetcher.fetchIfMissing(db, directId, 'Show S02E01.mkv');
+    assert.deepEqual(variables, [{ id: 123 }]);
+    assert.equal(getCoverArt(db, directId)?.anilistId, 123);
   } finally {
     globalThis.fetch = originalFetch;
     db.close();

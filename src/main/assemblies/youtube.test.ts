@@ -42,11 +42,11 @@ function makeDeps(overrides: Partial<YoutubeAssemblyDeps> = {}): YoutubeAssembly
     ensurePlaybackRuntimeReady: lazy('ensurePlaybackRuntimeReady'),
     launchWindowsMpv: lazy('launchWindowsMpv'),
     ensureMpvConnectedForPlayback: lazy('ensureMpvConnectedForPlayback'),
+    isDesktopLaunch: () => false,
     requestAppQuit: lazy('requestAppQuit'),
     browserWindow: {
       createBrowserWindow: lazy('createBrowserWindow'),
       preloadPath: '/tmp/preload-youtube-browser.js',
-      ipcMain: { on: lazy('ipcMain.on') },
       showContextMenu: lazy('showContextMenu'),
       openExternal: lazy('openExternal'),
     },

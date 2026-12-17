@@ -9,6 +9,7 @@ interface PersistedSessionPayload {
   plaintextSession?: {
     accessToken?: string;
     userId?: string;
+    serverUrl?: string;
   };
   // Legacy payload fields (token only).
   encryptedToken?: string;
@@ -17,6 +18,7 @@ interface PersistedSessionPayload {
 }
 
 export interface JellyfinStoredSession {
+  serverUrl?: string;
   accessToken: string;
   userId: string;
 }
@@ -61,7 +63,7 @@ export function createJellyfinTokenStore(
             typeof session.accessToken === 'string' ? session.accessToken.trim() : '';
           const userId = typeof session.userId === 'string' ? session.userId.trim() : '';
           if (!accessToken || !userId) return null;
-          return { accessToken, userId };
+          return { accessToken, userId, serverUrl: session.serverUrl };
         }
 
         if (parsed.plaintextSession && typeof parsed.plaintextSession === 'object') {
@@ -74,7 +76,7 @@ export function createJellyfinTokenStore(
               ? parsed.plaintextSession.userId.trim()
               : '';
           if (accessToken && userId) {
-            const session = { accessToken, userId };
+            const session = { accessToken, userId, serverUrl: parsed.plaintextSession.serverUrl };
             this.saveSession(session);
             return session;
           }
@@ -95,6 +97,7 @@ export function createJellyfinTokenStore(
     },
 
     saveSession(session: JellyfinStoredSession): void {
+      const { serverUrl } = session;
       const accessToken = session.accessToken.trim();
       const userId = session.userId.trim();
       if (!accessToken || !userId) {
@@ -108,6 +111,7 @@ export function createJellyfinTokenStore(
           );
           writePayload(filePath, {
             plaintextSession: {
+              serverUrl,
               accessToken,
               userId,
             },
@@ -115,7 +119,9 @@ export function createJellyfinTokenStore(
           });
           return;
         }
-        const encrypted = safeStorage.encryptString(JSON.stringify({ accessToken, userId }));
+        const encrypted = safeStorage.encryptString(
+          JSON.stringify({ serverUrl, accessToken, userId }),
+        );
         writePayload(filePath, {
           encryptedSession: encrypted.toString('base64'),
           updatedAt: Date.now(),

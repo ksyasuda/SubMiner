@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState, useEffect, useRef } from 'react';
+import { BASE_URL } from '../lib/api-client';
 import { getStatsClient } from './useStatsApi';
 import type { AnimeLibraryGroup, StatsAnimeMergeRecommendation } from '../types/stats';
 
@@ -16,6 +17,8 @@ export function useAnimeLibrary() {
   const [recommendations, setRecommendations] = useState<StatsAnimeMergeRecommendation[]>([]);
   const [dismissingRecommendationId, setDismissingRecommendationId] = useState<number | null>(null);
   const [recommendationActionError, setRecommendationActionError] = useState<string | null>(null);
+  // Establish the polling baseline before fetching the first library snapshot.
+  const [ready, setReady] = useState(!BASE_URL.startsWith('http'));
   const [reloadToken, setReloadToken] = useState(0);
   // Once the library has rendered, a failed background poll must not replace
   // it with the error screen (and unmount any open dialog with it).
@@ -31,6 +34,7 @@ export function useAnimeLibrary() {
   }, []);
 
   useEffect(() => {
+    if (!ready) return;
     let cancelled = false;
     const client = getStatsClient();
     client
@@ -71,13 +75,41 @@ export function useAnimeLibrary() {
     return () => {
       cancelled = true;
     };
-  }, [reloadToken]);
+  }, [ready, reloadToken]);
 
   useEffect(() => {
+    let stopped = false;
+    let previous: number | undefined;
+    let first = true;
+    let timer: number;
+    async function check() {
+      try {
+        const response = await fetch(BASE_URL + '/api/stats/library-version', {
+          cache: 'no-store',
+          signal: AbortSignal.timeout(1500),
+        });
+        if (!response.ok) return;
+        const version: unknown = await response.json();
+        if (stopped || typeof version !== 'number') return;
+        if (!first && version !== previous) reload();
+        previous = version;
+      } catch {
+        // The normal background refresh still works with older Stats servers.
+      } finally {
+        if (!stopped) {
+          if (first) setReady(true);
+          first = false;
+          timer = window.setTimeout(check, 1500);
+        }
+      }
+    }
+    if (BASE_URL.startsWith('http')) void check();
     const refreshOnFocus = () => reload();
     const interval = window.setInterval(reload, BACKGROUND_REFRESH_MS);
     window.addEventListener('focus', refreshOnFocus);
     return () => {
+      stopped = true;
+      window.clearTimeout(timer);
       window.clearInterval(interval);
       window.removeEventListener('focus', refreshOnFocus);
     };
@@ -109,6 +141,8 @@ export function useAnimeLibrary() {
 
   return {
     groups,
+    catalogVersion: reloadToken,
+    ready,
     anime,
     loading,
     error,

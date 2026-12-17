@@ -1,8 +1,22 @@
+import {
+  existingLibraryAnime,
+  hasResolvedCover,
+  bindWatched,
+  findLibraryFile,
+  publishStats,
+  readPoster,
+} from './immersion-tracker/library-catalog';
+import { catalogVersion } from './immersion-tracker/library-schema';
 import path from 'node:path';
 import * as fs from 'node:fs';
 import { createLogger } from '../../logger';
 import { sanitizeMediaTitle, toMediaIdentityPath } from '../../shared/media-identity';
 import { MediaGenerator } from '../../media-generator';
+import { compactCover } from './cover-thumbnail';
+import {
+  compactStoredCovers,
+  discardYoutubeProbeCache,
+} from './immersion-tracker/compact-metadata';
 import type { CoverArtFetcher } from './anilist/cover-art-fetcher';
 import type { AnilistRelationFetcher } from './anilist/franchise-relation-fetcher';
 import {
@@ -590,7 +604,7 @@ export class ImmersionTrackerService {
     this.vacuumIntervalMs = daysToRetentionWindow(retention.vacuumIntervalDays, 7, 3650).ms;
     this.db = new Database(this.dbPath);
     applyPragmas(this.db);
-    ensureSchema(this.db);
+    ensureSchema(this.db, options.legacyHomePath);
     const reconciledSessions = reconcileStaleActiveSessions(this.db);
     if (reconciledSessions > 0) {
       this.logger.info(
@@ -620,6 +634,13 @@ export class ImmersionTrackerService {
     }
     this.preparedStatements = createTrackerPreparedStatements(this.db);
     this.scheduleMaintenance();
+    void compactStoredCovers(
+      this.db,
+      () => this.isDestroyed,
+      () => this.writeLock.locked,
+    ).catch((error: unknown) => {
+      this.logger.warn('Could not compact cached covers', error);
+    });
     if (!areLexicalDailyRollupsReady(this.db)) this.startLexicalRollupBackfill();
     this.scheduleFlush();
   }
@@ -838,6 +859,24 @@ export class ImmersionTrackerService {
 
   async getMediaDailyRollups(videoId: number, limit = 90): Promise<ImmersionSessionRollupRow[]> {
     return getMediaDailyRollups(this.db, videoId, limit);
+  }
+
+  getLibraryVersion() {
+    return catalogVersion(this.db);
+  }
+
+  getCachedPoster(url: string): Buffer | null {
+    if (this.isDestroyed || this.writeLock.locked) return null;
+    const row = this.db
+      .prepare(
+        `
+      SELECT b.cover_blob AS image FROM imm_media_art a
+      JOIN imm_cover_art_blobs b ON b.blob_hash = a.cover_blob_hash
+      WHERE a.cover_url = ? ORDER BY a.fetched_at_ms DESC LIMIT 1
+    `,
+      )
+      .get(url) as { image: Buffer } | undefined;
+    return row?.image ?? null;
   }
 
   async getCoverArt(videoId: number): Promise<MediaArtRow | null> {
@@ -1077,6 +1116,7 @@ export class ImmersionTrackerService {
     animeId: number,
     info: {
       anilistId: number;
+      format?: string | null;
       titleRomaji?: string | null;
       titleEnglish?: string | null;
       titleNative?: string | null;
@@ -1154,6 +1194,7 @@ export class ImmersionTrackerService {
       } else {
         clearAnimeCoverArt(this.db, animeId);
       }
+      publishStats(this.db, animeId, true, info.format);
       this.db.exec('COMMIT');
     } catch (error) {
       this.db.exec('ROLLBACK');
@@ -1192,6 +1233,7 @@ export class ImmersionTrackerService {
         // must not keep standing in for it.
         clearAnimeCoverArt(this.db, result.animeId);
       }
+      publishStats(this.db, result.animeId, true);
       this.db.exec('COMMIT');
       return result;
     } catch (error) {
@@ -1202,9 +1244,11 @@ export class ImmersionTrackerService {
 
   private async downloadReplacementCover(url: string | null | undefined): Promise<Buffer | null> {
     if (!url) return null;
+    const cached = readPoster(this.db, url) ?? this.getCachedPoster(url);
+    if (cached) return cached;
     const response = await fetch(url);
     if (!response.ok) throw new Error(`Cover download failed: ${response.status}`);
-    return Buffer.from(await response.arrayBuffer());
+    return compactCover(Buffer.from(await response.arrayBuffer()));
   }
 
   /** Stores the downloaded replacement against every episode of the entry. */
@@ -1301,7 +1345,7 @@ export class ImmersionTrackerService {
 
   async ensureAnimeCoverArt(animeId: number): Promise<boolean> {
     const existing = await this.getAnimeCoverArt(animeId);
-    if (existing?.coverBlob) {
+    if (hasResolvedCover(this.db, existing)) {
       return true;
     }
     const row = this.db
@@ -1317,7 +1361,7 @@ export class ImmersionTrackerService {
 
   async ensureCoverArt(videoId: number): Promise<boolean> {
     const existing = await this.getCoverArt(videoId);
-    if (existing?.coverBlob) {
+    if (hasResolvedCover(this.db, existing)) {
       return true;
     }
 
@@ -1332,7 +1376,7 @@ export class ImmersionTrackerService {
     }
 
     if (!this.coverArtFetcher) {
-      return false;
+      return !!existing?.coverBlob;
     }
     const inFlight = this.pendingCoverFetches.get(videoId);
     if (inFlight) {
@@ -1348,8 +1392,9 @@ export class ImmersionTrackerService {
         return false;
       }
       const fetched = await this.coverArtFetcher!.fetchIfMissing(this.db, videoId, canonicalTitle);
+      if (this.isDestroyed) return false;
       if (!fetched) {
-        return false;
+        return !!existing?.coverBlob;
       }
       // A fresh AniList link may join this entry to a franchise card.
       this.franchiseRelations?.requestRefresh({ force: true });
@@ -1446,6 +1491,8 @@ export class ImmersionTrackerService {
     }
 
     if (coverBlob) {
+      coverBlob = await compactCover(coverBlob);
+      if (this.isDestroyed) return false;
       upsertCoverArt(this.db, videoId, {
         anilistId: existing?.anilistId ?? null,
         coverUrl,
@@ -1602,8 +1649,7 @@ export class ImmersionTrackerService {
             yv.channel_thumbnail_url AS channelThumbnailUrl,
             yv.uploader_id AS uploaderId,
             yv.uploader_url AS uploaderUrl,
-            yv.description AS description,
-            yv.metadata_json AS metadataJson
+            yv.description AS description
           FROM imm_videos v
           JOIN imm_youtube_videos yv ON yv.video_id = v.video_id
           LEFT JOIN imm_anime a ON a.anime_id = v.anime_id
@@ -1642,7 +1688,6 @@ export class ImmersionTrackerService {
       uploaderId: string | null;
       uploaderUrl: string | null;
       description: string | null;
-      metadataJson: string | null;
     }>;
 
     if (candidates.length === 0) {
@@ -1665,7 +1710,6 @@ export class ImmersionTrackerService {
         uploaderId: candidate.uploaderId,
         uploaderUrl: candidate.uploaderUrl,
         description: candidate.description,
-        metadataJson: candidate.metadataJson,
       });
     }
     repairLifetimeSummariesFromMedia(this.db);
@@ -2290,15 +2334,16 @@ export class ImmersionTrackerService {
     this.maintenanceTimer = setInterval(() => {
       this.runMaintenance();
     }, this.maintenanceIntervalMs);
-    this.runMaintenance();
+    this.runMaintenance(true);
   }
 
-  private runMaintenance(): void {
+  private runMaintenance(startup = false): void {
     if (this.isDestroyed || this.writeLock.locked) return;
     try {
       this.flushTelemetry(true);
       this.flushNow();
       const maintenanceNowMs = nowMs();
+      if (startup) discardYoutubeProbeCache(this.db);
       this.runRollupMaintenance(false);
       if (
         Number.isFinite(this.eventsRetentionMs) ||
@@ -2436,8 +2481,22 @@ export class ImmersionTrackerService {
     const updatePromise = (async () => {
       try {
         await previousUpdate;
+        if (this.isDestroyed) return;
         if (options.onlyIfUnlinked && isLinked()) return;
-        const parsed = await guessAnimeVideoMetadata(mediaPath, mediaTitle);
+        const indexed =
+          mediaPath && !isRemoteSource(mediaPath) ? findLibraryFile(this.db, mediaPath) : null;
+        const parsed =
+          indexed && mediaPath
+            ? {
+                parsedTitle: indexed.title,
+                parsedBasename: path.basename(mediaPath),
+                parsedSeason: indexed.season,
+                parsedEpisode: indexed.episode,
+                parserSource: 'fallback' as const,
+                parserConfidence: 1,
+                parseMetadataJson: null,
+              }
+            : await guessAnimeVideoMetadata(mediaPath, mediaTitle);
         if (this.isDestroyed || !parsed?.parsedTitle.trim()) {
           return;
         }
@@ -2455,6 +2514,7 @@ export class ImmersionTrackerService {
                 parsed.parsedSeason,
               )
             : null) ??
+          (indexed ? existingLibraryAnime(this.db, indexed.key, indexed.season) : null) ??
           getOrCreateAnimeRecord(this.db, {
             parsedTitle: parsed.parsedTitle,
             canonicalTitle: parsed.parsedTitle,
@@ -2475,6 +2535,7 @@ export class ImmersionTrackerService {
           parserConfidence: parsed.parserConfidence,
           parseMetadataJson: parsed.parseMetadataJson,
         });
+        bindWatched(this.db, animeId);
         // A session that ended before this late link left its playback out of the
         // anime summary, which the library requires, so rebuild it from the media ledger.
         // That playback can also complete the anime, which the global count tracks.

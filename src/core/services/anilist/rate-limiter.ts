@@ -1,9 +1,11 @@
+import { setTimeout as delay } from 'node:timers/promises';
+
 const DEFAULT_MAX_PER_MINUTE = 20;
 const WINDOW_MS = 60_000;
 const SAFETY_REMAINING_THRESHOLD = 5;
 
 export interface AnilistRateLimiter {
-  acquire(): Promise<void>;
+  acquire(signal?: AbortSignal): Promise<void>;
   recordResponse(headers: Headers): void;
 }
 
@@ -21,26 +23,21 @@ export function createAnilistRateLimiter(
   }
 
   return {
-    async acquire(): Promise<void> {
-      const now = Date.now();
-
-      if (now < pauseUntilMs) {
-        const waitMs = pauseUntilMs - now;
-        await new Promise((resolve) => setTimeout(resolve, waitMs));
-      }
-
-      pruneOld(Date.now());
-
-      if (timestamps.length >= maxPerMinute) {
-        const oldest = timestamps[0]!;
-        const waitMs = oldest + WINDOW_MS - Date.now() + 100;
-        if (waitMs > 0) {
-          await new Promise((resolve) => setTimeout(resolve, waitMs));
+    async acquire(signal?: AbortSignal): Promise<void> {
+      // Other callers may have used a slot or extended a cooldown while we slept.
+      for (;;) {
+        signal?.throwIfAborted();
+        const now = Date.now();
+        pruneOld(now);
+        const nextSlot = timestamps.length >= maxPerMinute ? timestamps[0]! + WINDOW_MS + 100 : 0;
+        const waitMs = Math.max(nextSlot, pauseUntilMs) - now;
+        if (waitMs <= 0) {
+          timestamps.push(now);
+          return;
         }
-        pruneOld(Date.now());
+        if (signal) await delay(waitMs, undefined, { signal });
+        else await new Promise((resolve) => setTimeout(resolve, waitMs));
       }
-
-      timestamps.push(Date.now());
     },
 
     recordResponse(headers: Headers): void {

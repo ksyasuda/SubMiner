@@ -57,6 +57,7 @@ These apply live:
 - `subtitleStyle`, `subtitleSidebar`, `subtitleSelection`, `subtitleFilter`, `keybindings`, `shortcuts`
 - `logging.level`, `logging.rotation`, `logging.files`
 - `secondarySub.defaultMode`, `youtube.primarySubLanguages`, `youtube.subtitleSource`
+- `jellyfin.enabled` and `jellyfin.serverUrl` refresh the Jellyfin tab in Home.
 - `mpv.aniskipEnabled`, `mpv.aniskipButtonKey`, `stats.toggleKey`, `stats.markWatchedKey`
 - `ankiConnect.deck`, `ankiConnect.fields.*`, `ankiConnect.behavior.autoUpdateNewCards`
 - `ankiConnect.media.normalizeAudio`, `media.mirrorMpvVolume`, `media.reviewTiming`
@@ -497,7 +498,7 @@ Subtitle search that needs no account or key. It does need `xz` on your `PATH`. 
 
 ### TMDB
 
-Posters, synopses, and show grouping for live-action titles in the stats [Library](/immersion-tracking). Release builds include a TMDB key, so you only need your own to use your own quota or when running from source. Get one free under **Settings > API** on [themoviedb.org](https://www.themoviedb.org/settings/api). Either the API key or the read access token works.
+Posters, synopses and grouping for live-action titles in the Stats [Library](/immersion-tracking), plus missing episode names for anime and live action in [Home](/usage#build-a-local-library). Release builds include a TMDB key, so you only need your own to use your own quota or when running from source. Get one free under **Settings > API** on [themoviedb.org](https://www.themoviedb.org/settings/api). Either the API key or the read access token works.
 
 | Key                  | Default | What it does                                               |
 | -------------------- | ------- | ---------------------------------------------------------- |

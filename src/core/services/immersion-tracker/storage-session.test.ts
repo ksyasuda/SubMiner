@@ -1298,7 +1298,6 @@ test('youtube videos can be regrouped under a shared channel anime identity', ()
       uploaderId: '@channelname',
       uploaderUrl: 'https://www.youtube.com/@channelname',
       description: null,
-      metadataJson: '{"id":"video-1"}',
     });
     linkYoutubeVideoToAnimeRecord(db, secondVideoId, {
       youtubeVideoId: 'video-2',
@@ -1313,7 +1312,6 @@ test('youtube videos can be regrouped under a shared channel anime identity', ()
       uploaderId: '@channelname',
       uploaderUrl: 'https://www.youtube.com/@channelname',
       description: null,
-      metadataJson: '{"id":"video-2"}',
     });
 
     const animeRows = db.prepare('SELECT anime_id, canonical_title FROM imm_anime').all() as Array<{
@@ -1381,7 +1379,6 @@ test('youtube channel relinking preserves a locked manual assignment', () => {
       uploaderId: null,
       uploaderUrl: null,
       description: null,
-      metadataJson: null,
     });
 
     assert.equal(linkedAnimeId, manualAnimeId);

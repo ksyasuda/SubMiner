@@ -12,10 +12,18 @@ If your anime lives on a [Jellyfin](https://jellyfin.org) server, SubMiner can a
 You need a Jellyfin server (Jellyfin 12 is supported) and your username and password.
 
 1. Start SubMiner and leave it in the system tray.
-2. Open the tray menu and click **Configure Jellyfin**. You can also run `subminer jellyfin`.
+2. Choose **Set up Jellyfin** on [Home](/usage#desktop-home), click **Configure Jellyfin** in the tray menu or run `subminer jellyfin`.
 3. Enter the **Server URL** (for example `http://127.0.0.1:8096`), **Username**, and **Password**, then click **Login**.
 
 SubMiner stores an encrypted session token, not your password, and turns the integration on. Reopen the same window to switch servers or log out.
+
+## Jellyfin Web in Home
+
+Run `subminer app` and choose **Jellyfin**. The tab appears when the integration is enabled and a server URL is set. It loads the web app from that server when you first select it. Server URLs with a path prefix are supported.
+
+If you’re already signed in to SubMiner, the tab opens your account automatically. SubMiner handles Quick Connect in the background, so you don’t need to enter a code. Switching tabs keeps Jellyfin Web open. For playback with the mining overlay, cast to SubMiner.
+
+If Quick Connect is unavailable, the tab verifies and shares SubMiner’s existing session. In that case, signing out in the web app can also sign SubMiner out. If the server rejects the saved login, you can sign in directly in the tab. If the server is temporarily unreachable, choose **Retry connection** once it’s available. To renew an expired SubMiner session, use **Configure Jellyfin**.
 
 ## Casting from Jellyfin
 

@@ -138,6 +138,7 @@ export function createJellyfinAssembly(deps: JellyfinAssemblyDeps) {
 
   const {
     getResolvedJellyfinConfig,
+    getJellyfinClientInfo,
     reportJellyfinRemoteProgress,
     reportJellyfinRemoteStopped,
     startJellyfinRemoteSession,
@@ -476,6 +477,10 @@ export function createJellyfinAssembly(deps: JellyfinAssemblyDeps) {
     runJellyfinCommand,
     openJellyfinSetupWindow,
     ensureMpvConnectedForPlayback,
+    getWebConfig: () => {
+      const config = getResolvedJellyfinConfig();
+      return { config, client: getJellyfinClientInfo(config) };
+    },
     getTrayDiscoveryDeps: getJellyfinTrayDiscoveryDeps,
     getActivePlayback: () => activeJellyfinRemotePlayback,
     /**

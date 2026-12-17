@@ -18,10 +18,15 @@ export async function executeAnilistQuery<T>(
   rateLimiter: AnilistRateLimiter,
   query: string,
   variables: Record<string, unknown>,
+  signal?: AbortSignal,
+  timeoutMs = 15_000,
 ): Promise<T> {
-  await rateLimiter.acquire();
+  await rateLimiter.acquire(signal);
 
+  signal?.throwIfAborted();
+  const timeout = AbortSignal.timeout(timeoutMs);
   const res = await fetch(ANILIST_GRAPHQL_URL, {
+    signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({ query, variables }),
@@ -30,6 +35,9 @@ export async function executeAnilistQuery<T>(
   rateLimiter.recordResponse(res.headers);
 
   if (res.status === 429) {
+    if (!res.headers.has('retry-after') && !res.headers.has('x-ratelimit-remaining')) {
+      rateLimiter.recordResponse(new Headers({ 'retry-after': '60' }));
+    }
     throw new AnilistRateLimitedError();
   }
 

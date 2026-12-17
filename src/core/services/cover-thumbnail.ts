@@ -1,0 +1,102 @@
+import { spawn } from 'node:child_process';
+
+export function detectImageContentType(bytes: Uint8Array): string {
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    return 'image/png';
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+  return 'application/octet-stream';
+}
+
+export const COVER_THRESHOLD = 12 * 1024;
+let retryAfter = 0;
+
+// Keep small covers intact. Only replace a larger source if encoding saves space.
+export async function compactCover(original: Buffer): Promise<Buffer> {
+  if (original.length <= COVER_THRESHOLD || Date.now() < retryAfter) return original;
+  const type = detectImageContentType(original);
+  if (type === 'application/octet-stream') return original;
+  // Our lossy WebP thumbnails are already sized for the cards.
+  if (
+    type === 'image/webp' &&
+    original.toString('ascii', 12, 16) === 'VP8 ' &&
+    (original.readUInt16LE(26) & 0x3fff) <= 320 &&
+    (original.readUInt16LE(28) & 0x3fff) <= 448
+  )
+    return original;
+  const codec = type === 'image/jpeg' ? 'mjpeg' : type === 'image/webp' ? 'webp' : 'png';
+  return new Promise((resolve) => {
+    const proc = spawn(
+      'ffmpeg',
+      [
+        '-v',
+        'error',
+        '-threads',
+        '1',
+        '-max_pixels',
+        '25000000',
+        '-f',
+        'image2pipe',
+        '-c:v',
+        codec,
+        '-i',
+        'pipe:0',
+        '-frames:v',
+        '1',
+        '-filter_threads',
+        '1',
+        '-vf',
+        "scale='min(320,iw)':'min(448,ih)':force_original_aspect_ratio=decrease:flags=lanczos",
+        '-map_metadata',
+        '-1',
+        '-c:v',
+        'libwebp',
+        '-quality',
+        '74',
+        '-threads',
+        '1',
+        '-f',
+        'webp',
+        'pipe:1',
+      ],
+      { stdio: ['pipe', 'pipe', 'ignore'], timeout: 5000, windowsHide: true },
+    );
+    const chunks: Buffer[] = [];
+    let size = 0;
+    proc.stdout.on('data', (chunk: Buffer) => {
+      size += chunk.length;
+      if (size >= original.length) proc.kill();
+      else chunks.push(chunk);
+    });
+    proc.on('error', () => {
+      retryAfter = Date.now() + 60000;
+      resolve(original);
+    });
+    proc.on('close', (code) =>
+      resolve(code === 0 && size > 0 && size < original.length ? Buffer.concat(chunks) : original),
+    );
+    proc.stdin.on('error', () => {}); // The decoder can exit before consuming a malformed image.
+    proc.stdin.end(original);
+  });
+}

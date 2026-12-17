@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { DEFAULT_CONFIG } from '../../config/definitions';
 import {
   createGetJellyfinClientInfoHandler,
   createGetResolvedJellyfinConfigHandler,
@@ -101,4 +102,21 @@ test('createHostDerivedJellyfinDeviceId and resolveJellyfinRemoteDeviceName fall
   assert.equal(createHostDerivedJellyfinDeviceId('Kyle-PC.local'), 'Kyle-PC.local');
   assert.equal(createHostDerivedJellyfinDeviceId(''), 'device');
   assert.equal(resolveJellyfinRemoteDeviceName({ hostName: '' }), 'device');
+});
+
+test('switching Jellyfin servers cannot carry over a saved login', () => {
+  const oldServer = 'https://example.org/first';
+  const config = {
+    ...DEFAULT_CONFIG.jellyfin,
+    serverUrl: 'https://example.org/second',
+    recentServers: [oldServer],
+  };
+  for (const serverUrl of [oldServer, undefined]) {
+    const getConfig = createGetResolvedJellyfinConfigHandler({
+      getResolvedConfig: () => ({ jellyfin: config }),
+      loadStoredSession: () => ({ serverUrl, userId: 'old', accessToken: 'previous' }),
+      getEnv: () => undefined,
+    });
+    assert.equal(getConfig().accessToken, undefined);
+  }
 });

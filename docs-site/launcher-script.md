@@ -65,7 +65,7 @@ App flags such as `--setup` and `--dev` are not launcher flags. Pass them throug
 | `subminer mpv status`                      | Exit 0 if the mpv socket is ready, 1 if not                                                                          |
 | `subminer mpv socket`                      | Print the mpv socket path                                                                                            |
 | `subminer mpv idle`                        | Start an idle mpv in the background with SubMiner's options                                                          |
-| `subminer app` / `bin`                     | Pass arguments to the SubMiner app, e.g. `subminer app --stop`                                                       |
+| `subminer app` / `bin`                     | Open [Desktop Home](/usage#desktop-home) or pass app arguments, e.g. `subminer app --stop`                                                       |
 
 `doctor` and playback look for mpv in the same order. A configured `mpv.executablePath` must work. If it is blank, the launcher tries `SUBMINER_MPV_PATH`, then `PATH`, then [common macOS locations](/jellyfin-integration#casting-from-jellyfin).
 

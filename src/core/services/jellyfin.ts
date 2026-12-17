@@ -200,7 +200,7 @@ function resolveDeliveryUrl(
   return fallback.toString();
 }
 
-function createAuthorizationHeader(client: JellyfinClientInfo, token?: string): string {
+export function createAuthorizationHeader(client: JellyfinClientInfo, token?: string): string {
   const parts = [
     `Client="${client.clientName}"`,
     `Device="${client.clientName}"`,

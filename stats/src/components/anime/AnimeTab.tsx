@@ -78,6 +78,8 @@ export function AnimeTab({
 }: AnimeTabProps) {
   const {
     groups,
+    catalogVersion,
+    ready,
     anime,
     loading,
     error,
@@ -195,9 +197,11 @@ export function AnimeTab({
     .filter((entry): entry is (typeof anime)[number] => entry !== undefined);
   const mergeEntries = reviewRecommendationId !== null ? reviewEntries : checkedEntries;
 
+  if (!ready) return <div className="text-ctp-overlay2 p-4">Loading...</div>;
   if (selectedAnimeId !== null) {
     return (
       <AnimeDetailView
+        catalogVersion={catalogVersion}
         animeId={selectedAnimeId}
         backLabel={selectedGroup ? `Back to ${selectedGroup.title}` : undefined}
         onBack={() => setSelectedAnimeId(null)}

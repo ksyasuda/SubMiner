@@ -1,3 +1,8 @@
+import {
+  libraryCategory,
+  libraryDescription,
+  localEpisodeLabel,
+} from '../../../shared/library-media';
 import type { DatabaseSync } from './sqlite';
 import type {
   AnimeAnilistEntryRow,
@@ -30,10 +35,9 @@ export function getAnimeLibrary(db: DatabaseSync): AnimeLibraryRow[] {
       `
     SELECT
       a.anime_id AS animeId,
-      a.canonical_title AS canonicalTitle,
+      COALESCE((SELECT name FROM library_descriptions WHERE anime_id=a.anime_id),a.canonical_title) AS canonicalTitle,
       a.media_kind AS mediaKind,
       a.anilist_id AS anilistId,
-      a.media_kind AS mediaKind,
       a.tmdb_id AS tmdbId,
       a.tmdb_type AS tmdbType,
       COALESCE(lm.total_sessions, 0) AS totalSessions,
@@ -64,16 +68,15 @@ export function getAnimeDetail(db: DatabaseSync, animeId: number): AnimeDetailRo
     ${ACTIVE_SESSION_METRICS_CTE}
     SELECT
       a.anime_id AS animeId,
-      a.canonical_title AS canonicalTitle,
+      COALESCE((SELECT name FROM library_descriptions WHERE anime_id=a.anime_id),a.canonical_title) AS canonicalTitle,
       a.media_kind AS mediaKind,
       a.anilist_id AS anilistId,
-      a.media_kind AS mediaKind,
       a.tmdb_id AS tmdbId,
       a.tmdb_type AS tmdbType,
       a.title_romaji AS titleRomaji,
       a.title_english AS titleEnglish,
       a.title_native AS titleNative,
-      a.description AS description,
+      COALESCE(a.description,(SELECT description FROM library_descriptions WHERE anime_id=a.anime_id)) AS description,
       COALESCE(lm.total_sessions, 0) AS totalSessions,
       COALESCE(lm.total_active_ms, 0) AS totalActiveMs,
       COALESCE(lm.total_cards, 0) AS totalCards,
@@ -97,6 +100,7 @@ export function getAnimeDetail(db: DatabaseSync, animeId: number): AnimeDetailRo
   return row
     ? {
         ...row,
+        description: libraryDescription(row.description),
         lastWatchedMs: fromDbTimestamp(row.lastWatchedMs) ?? 0,
       }
     : null;
@@ -134,6 +138,8 @@ export function getAnimeEpisodes(db: DatabaseSync, animeId: number): AnimeEpisod
       v.parsed_title AS parsedTitle,
       v.parsed_season AS season,
       v.parsed_episode AS episode,
+      f.path AS libraryPath,f.season AS localSeason, f.label AS localLabel, f.episode AS localNumber,
+      json_extract(et.data, '$.titles."' || f.episode || '"') AS remoteLabel,
       v.duration_ms AS durationMs,
       (
         SELECT COALESCE(
@@ -181,6 +187,8 @@ export function getAnimeEpisodes(db: DatabaseSync, animeId: number): AnimeEpisod
       COALESCE(SUM(COALESCE(asm.yomitanLookupCount, s.yomitan_lookup_count, 0)), 0) AS totalYomitanLookupCount,
       MAX(s.started_at_ms) AS lastWatchedMs
     FROM imm_videos v
+    LEFT JOIN home_files f ON f.path = v.source_path
+    LEFT JOIN library_episode_titles et ON et.key=f.key AND et.season=COALESCE(f.season,1)
     LEFT JOIN imm_sessions s ON s.video_id = v.video_id
     LEFT JOIN active_session_metrics asm ON asm.sessionId = s.session_id
     WHERE v.anime_id = ?
@@ -195,12 +203,23 @@ export function getAnimeEpisodes(db: DatabaseSync, animeId: number): AnimeEpisod
     )
     .all(animeId) as Array<
     AnimeEpisodeRow & {
+      libraryPath: string | null;
+      localSeason: number | null;
+      localLabel: string | null;
+      localNumber: number | null;
+      remoteLabel: string | null;
       endedMediaMs: number | string | null;
       lastWatchedMs: number | string;
     }
   >;
-  return rows.map((row) => ({
+  return rows.map(({ libraryPath, localSeason, localLabel, localNumber, remoteLabel, ...row }) => ({
     ...row,
+    episodeTitle: libraryPath
+      ? localEpisodeLabel({ path: libraryPath, label: localLabel, episode: localNumber }) ||
+        (libraryCategory(libraryPath.split(/[\\/]/).pop() ?? '', localSeason) === 'episode'
+          ? remoteLabel
+          : null)
+      : null,
     endedMediaMs: fromDbTimestamp(row.endedMediaMs),
     lastWatchedMs: fromDbTimestamp(row.lastWatchedMs) ?? 0,
   }));

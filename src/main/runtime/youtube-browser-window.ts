@@ -1,7 +1,7 @@
 import type {
   BrowserWindow,
   BrowserWindowConstructorOptions,
-  IpcMain,
+  WebContents,
   MenuItemConstructorOptions,
   Session,
 } from 'electron';
@@ -11,6 +11,7 @@ import {
   type YoutubeBrowserVideoRequest,
   type YoutubeBrowserVideoResult,
 } from './youtube-browser-playback';
+import { loadWebPage } from './load-web-page';
 import { toYoutubeWatchUrl } from './youtube-playback';
 
 /** Persistent partition: cookies (and so the YouTube login) survive app restarts. */
@@ -35,7 +36,6 @@ export function buildYoutubeBrowserUserAgent(defaultUserAgent: string): string {
 export type YoutubeBrowserWindowDeps = {
   createBrowserWindow: (options: BrowserWindowConstructorOptions) => BrowserWindow;
   preloadPath: string;
-  ipcMain: Pick<IpcMain, 'on'>;
   showContextMenu: (window: BrowserWindow, template: MenuItemConstructorOptions[]) => void;
   openExternal: (url: string) => void;
   openVideo: (request: YoutubeBrowserVideoRequest) => Promise<YoutubeBrowserVideoResult>;
@@ -61,75 +61,63 @@ function configureSession(session: Session): void {
  */
 export function createYoutubeBrowserWindowRuntime(deps: YoutubeBrowserWindowDeps) {
   let browserWindow: BrowserWindow | null = null;
-  let ipcRegistered = false;
-
-  // `trigger` names the path that caught the video, to tell duplicate requests apart in logs.
-  const sendVideo = (request: YoutubeBrowserVideoRequest, trigger: string): void => {
-    deps.logDebug(`YouTube browser ${request.action} via ${trigger}: ${request.url}`);
-    void deps
-      .openVideo(request)
-      .catch((error: unknown): YoutubeBrowserVideoResult => {
-        deps.logWarn('YouTube browser failed to open video in mpv', error);
-        return { ok: false, message: 'Could not open the video in mpv.' };
-      })
-      .then((result) => {
-        if (browserWindow && !browserWindow.isDestroyed()) {
-          browserWindow.webContents.send(IPC_CHANNELS.event.youtubeBrowserToast, result);
-        }
-      });
+  const webPreferences = {
+    partition: YOUTUBE_BROWSER_PARTITION,
+    preload: deps.preloadPath,
+    nodeIntegration: false,
+    contextIsolation: true,
+    sandbox: true,
   };
 
-  const registerIpc = (): void => {
-    if (ipcRegistered) return;
-    ipcRegistered = true;
-    deps.ipcMain.on(IPC_CHANNELS.command.youtubeBrowserOpenVideo, (event, payload: unknown) => {
-      if (!browserWindow || event.sender !== browserWindow.webContents) return;
+  // Each tab or standalone window owns its own navigation, IPC and playback feedback.
+  function attach(window: BrowserWindow, webContents: WebContents, onFailure?: () => void) {
+    const { session } = webContents;
+    configureSession(session);
+
+    // `trigger` names the path that caught the video, to tell duplicate requests apart in logs.
+    const sendVideo = (request: YoutubeBrowserVideoRequest, trigger: string): void => {
+      deps.logDebug(`YouTube browser ${request.action} via ${trigger}: ${request.url}`);
+      void deps
+        .openVideo(request)
+        .catch((error: unknown): YoutubeBrowserVideoResult => {
+          deps.logWarn('YouTube browser failed to open video in mpv', error);
+          return { ok: false, message: 'Could not open the video in mpv.' };
+        })
+        .then((result) => {
+          if (!webContents.isDestroyed()) {
+            webContents.send(IPC_CHANNELS.event.youtubeBrowserToast, result);
+          }
+        });
+    };
+
+    webContents.ipc.on(IPC_CHANNELS.command.youtubeBrowserOpenVideo, (event, payload: unknown) => {
+      if (event.senderFrame !== webContents.mainFrame) return;
       const request = parseYoutubeBrowserVideoRequest(payload);
       if (request) sendVideo(request, 'click');
     });
-  };
 
-  const buildContextMenu = (window: BrowserWindow, linkUrl: string) => {
-    const history = window.webContents.navigationHistory;
-    const videoItems: MenuItemConstructorOptions[] = toYoutubeWatchUrl(linkUrl)
-      ? [
-          {
-            label: 'Play in mpv',
-            click: () => sendVideo({ action: 'play', url: linkUrl }, 'context-menu'),
-          },
-          {
-            label: 'Queue in mpv',
-            click: () => sendVideo({ action: 'queue', url: linkUrl }, 'context-menu'),
-          },
-          { type: 'separator' },
-        ]
-      : [];
-    return [
-      ...videoItems,
-      { label: 'Back', enabled: history.canGoBack(), click: () => history.goBack() },
-      { label: 'Forward', enabled: history.canGoForward(), click: () => history.goForward() },
-      { label: 'Reload', click: () => window.webContents.reload() },
-    ] satisfies MenuItemConstructorOptions[];
-  };
-
-  const createWindow = (): BrowserWindow => {
-    const window = deps.createBrowserWindow({
-      width: 1280,
-      height: 860,
-      title: 'SubMiner YouTube',
-      autoHideMenuBar: true,
-      backgroundColor: '#0f0f0f',
-      webPreferences: {
-        partition: YOUTUBE_BROWSER_PARTITION,
-        preload: deps.preloadPath,
-        nodeIntegration: false,
-        contextIsolation: true,
-        sandbox: true,
-      },
-    });
-    const { webContents } = window;
-    const { session } = webContents;
-    configureSession(session);
+    const buildContextMenu = (linkUrl: string) => {
+      const history = webContents.navigationHistory;
+      const videoItems: MenuItemConstructorOptions[] = toYoutubeWatchUrl(linkUrl)
+        ? [
+            {
+              label: 'Play in mpv',
+              click: () => sendVideo({ action: 'play', url: linkUrl }, 'context-menu'),
+            },
+            {
+              label: 'Queue in mpv',
+              click: () => sendVideo({ action: 'queue', url: linkUrl }, 'context-menu'),
+            },
+            { type: 'separator' },
+          ]
+        : [];
+      return [
+        ...videoItems,
+        { label: 'Back', enabled: history.canGoBack(), click: () => history.goBack() },
+        { label: 'Forward', enabled: history.canGoForward(), click: () => history.goForward() },
+        { label: 'Reload', click: () => webContents.reload() },
+      ] satisfies MenuItemConstructorOptions[];
+    };
 
     webContents.setWindowOpenHandler(({ url }) => {
       if (toYoutubeWatchUrl(url)) {
@@ -163,7 +151,7 @@ export function createYoutubeBrowserWindowRuntime(deps: YoutubeBrowserWindowDeps
     });
 
     webContents.on('context-menu', (_event, params) => {
-      deps.showContextMenu(window, buildContextMenu(window, params.linkURL));
+      deps.showContextMenu(window, buildContextMenu(params.linkURL));
     });
 
     webContents.on('before-input-event', (event, input) => {
@@ -181,34 +169,42 @@ export function createYoutubeBrowserWindowRuntime(deps: YoutubeBrowserWindowDeps
       }
     });
 
-    window.on('closed', () => {
-      browserWindow = null;
+    webContents.once('destroyed', () => {
       void session.cookies.flushStore().catch((error: unknown) => {
         deps.logWarn('Failed to flush YouTube browser cookies', error);
       });
-      deps.onClosed?.();
     });
 
-    void window.loadURL(YOUTUBE_BROWSER_HOME_URL).catch((error: unknown) => {
-      // YouTube redirects its landing page (e.g. `?themeRefresh=1`), which aborts the first load.
-      if ((error as { code?: unknown }).code === 'ERR_ABORTED') return;
+    return loadWebPage(webContents, YOUTUBE_BROWSER_HOME_URL).catch((error: unknown) => {
+      if (webContents.isDestroyed()) return;
       deps.logWarn('Failed to load YouTube in the browser window', error);
+      onFailure?.();
     });
-    return window;
-  };
+  }
 
   const open = (): void => {
-    registerIpc();
     if (browserWindow && !browserWindow.isDestroyed()) {
       if (browserWindow.isMinimized()) browserWindow.restore();
       browserWindow.show();
       browserWindow.focus();
       return;
     }
-    browserWindow = createWindow();
+    browserWindow = deps.createBrowserWindow({
+      width: 1280,
+      height: 860,
+      title: 'SubMiner YouTube',
+      autoHideMenuBar: true,
+      backgroundColor: '#0f0f0f',
+      webPreferences,
+    });
+    browserWindow.once('closed', () => {
+      browserWindow = null;
+      deps.onClosed?.();
+    });
+    void attach(browserWindow, browserWindow.webContents);
   };
 
   const isOpen = (): boolean => Boolean(browserWindow && !browserWindow.isDestroyed());
 
-  return { open, isOpen };
+  return { open, isOpen, webPreferences, attach };
 }

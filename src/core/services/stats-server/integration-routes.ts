@@ -1,12 +1,10 @@
+import { searchAnime, searchTmdb } from '../library-search';
+import { executeAnilistQuery } from '../anilist/anilist-graphql';
 import type { Context, Hono } from 'hono';
 import type { AnkiConnectConfig } from '../../../types.js';
-import {
-  statsJson,
-  type StatsAnilistSearchResult,
-  type StatsAnkiBrowseResponse,
-} from '../../../types/stats-http-contract.js';
+import { statsJson, type StatsAnkiBrowseResponse } from '../../../types/stats-http-contract.js';
 import { isTmdbMediaType } from '../../../shared/media-kind.js';
-import type { AnilistRateLimiter } from '../anilist/rate-limiter.js';
+import { createAnilistRateLimiter, type AnilistRateLimiter } from '../anilist/rate-limiter.js';
 import { TmdbApiKeyMissingError, type TmdbClient } from '../tmdb/tmdb-client.js';
 import { registerStatsCoverRoutes } from '../stats-cover-routes.js';
 import type { ImmersionTrackerService } from '../immersion-tracker-service.js';
@@ -35,42 +33,23 @@ export function registerStatsIntegrationRoutes(
     resolveAnkiNoteId?: (noteId: number) => number;
   },
 ): void {
+  const limiter = options?.anilistRateLimiter ?? createAnilistRateLimiter();
   const getAnkiConnectConfig = (): AnkiConnectConfig | undefined =>
     options?.getAnkiConnectConfig?.() ?? options?.ankiConnectConfig;
   app.get('/api/stats/anilist/search', async (c) => {
     const query = (c.req.query('q') ?? '').trim();
     if (!query) return c.json(statsJson('anilistSearch', []));
     try {
-      await options?.anilistRateLimiter?.acquire();
-      const res = await fetch('https://graphql.anilist.co', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(ANILIST_FETCH_TIMEOUT_MS),
-        body: JSON.stringify({
-          query: `query ($search: String!) {
-          Page(perPage: 10) {
-            media(search: $search, type: ANIME) {
-              id
-              episodes
-              season
-              seasonYear
-              description(asHtml: false)
-              coverImage { large medium }
-              title { romaji english native }
-            }
-          }
-        }`,
-          variables: { search: query },
-        }),
-      });
-      options?.anilistRateLimiter?.recordResponse(res.headers);
-      if (res.status === 429) {
-        return c.json(statsJson('anilistSearch', []));
-      }
-      const json = (await res.json()) as {
-        data?: { Page?: { media?: StatsAnilistSearchResult[] } };
-      };
-      return c.json(statsJson('anilistSearch', json.data?.Page?.media ?? []));
+      const hits = await searchAnime(query, (request, variables) =>
+        executeAnilistQuery(
+          limiter,
+          request,
+          variables,
+          c.req.raw.signal,
+          ANILIST_FETCH_TIMEOUT_MS,
+        ),
+      );
+      return c.json(statsJson('anilistSearch', hits));
     } catch {
       return c.json(statsJson('anilistSearch', []));
     }
@@ -89,7 +68,7 @@ export function registerStatsIntegrationRoutes(
     const tmdbClient = options?.tmdbClient;
     if (!tmdbClient) return c.json(statsJson('tmdbSearch', []));
     try {
-      return c.json(statsJson('tmdbSearch', await tmdbClient.search(query)));
+      return c.json(statsJson('tmdbSearch', await searchTmdb(query, tmdbClient, c.req.raw.signal)));
     } catch (err) {
       return tmdbUnavailable(c, err);
     }

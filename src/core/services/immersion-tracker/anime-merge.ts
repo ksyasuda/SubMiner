@@ -1,3 +1,5 @@
+import { catalogDescription } from './library-schema';
+import { preserveLibraryBinding, publishStats } from './library-catalog';
 import { shareTitleNamespace, type MediaKind } from '../../../shared/media-kind';
 import type { DatabaseSync } from './sqlite';
 import { recomputeLifetimeAnimeAggregatesInTransaction } from './lifetime';
@@ -62,7 +64,8 @@ function readAnimeMetadata(db: DatabaseSync, animeId: number): AnimeMetadataRow 
   return (db
     .prepare(
       `
-        SELECT normalized_title_key, anilist_id, title_romaji, title_english, title_native, episodes_total, description,
+        SELECT normalized_title_key, anilist_id, title_romaji, title_english, title_native, episodes_total,
+               COALESCE(description,${catalogDescription}) AS description,
                media_kind, tmdb_id, tmdb_type
         FROM imm_anime
         WHERE anime_id = ?
@@ -144,7 +147,7 @@ function absorbAnimeMetadata(
         title_english = COALESCE(title_english, ?),
         title_native = COALESCE(title_native, ?),
         episodes_total = COALESCE(episodes_total, ?),
-        description = COALESCE(description, ?),
+        description = COALESCE(description, ${catalogDescription}, ?),
         tmdb_id = COALESCE(tmdb_id, ?),
         tmdb_type = CASE WHEN tmdb_id IS NULL THEN ? ELSE tmdb_type END,
         media_kind = CASE
@@ -248,6 +251,7 @@ export function mergeAnimeRecordsInTransaction(
     const sourceVideoIds = (sourceVideosStmt.all(sourceAnimeId) as Array<{ videoId: number }>).map(
       (row) => row.videoId,
     );
+    if (!summary.mergedAnimeIds.length) preserveLibraryBinding(db, targetAnimeId);
     const moved = moveVideosStmt.run(targetAnimeId, updatedAt, sourceAnimeId) as {
       changes: number;
     };
@@ -262,6 +266,7 @@ export function mergeAnimeRecordsInTransaction(
       upsertAliasStmt.run(alias, targetAnimeId, updatedAt, updatedAt);
     }
     dropLifetimeStmt.run(sourceAnimeId);
+    db.prepare('DELETE FROM library_bindings WHERE anime_id=?').run(sourceAnimeId);
     dropAnimeStmt.run(sourceAnimeId);
     absorbAnimeMetadata(db, targetAnimeId, sourceMetadata, updatedAt);
 
@@ -280,6 +285,7 @@ export function mergeAnimeRecords(
   return runInTransaction(db, () => {
     const summary = mergeAnimeRecordsInTransaction(db, targetAnimeId, sourceAnimeIds);
     if (summary.mergedAnimeIds.length > 0) {
+      publishStats(db, targetAnimeId);
       recomputeLifetimeAnimeAggregatesInTransaction(db);
     }
     return summary;
@@ -333,6 +339,7 @@ export function moveVideoToAnime(
       // the same show", and the entry being emptied is usually a mis-parse
       // whose AniList link would be wrong for the target.
       db.prepare('DELETE FROM imm_lifetime_anime WHERE anime_id = ?').run(previousAnimeId);
+      db.prepare('DELETE FROM library_bindings WHERE anime_id=?').run(previousAnimeId);
       db.prepare('DELETE FROM imm_anime WHERE anime_id = ?').run(previousAnimeId);
       removedPreviousAnime = true;
     }

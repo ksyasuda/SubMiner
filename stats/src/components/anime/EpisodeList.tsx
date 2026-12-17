@@ -1,4 +1,5 @@
-import { Fragment, useState } from 'react';
+import { libraryCategory } from '../../../../src/shared/library-media';
+import { Fragment, useEffect, useState } from 'react';
 import { formatDuration, formatNumber, formatRelativeDate } from '../../lib/formatters';
 import { apiClient } from '../../lib/api-client';
 import { confirmEpisodeDelete } from '../../lib/delete-confirm';
@@ -20,6 +21,7 @@ interface EpisodeListProps {
   episodes: AnimeEpisode[];
   /** Kind of the owning entry; the move picker only offers entries of the same kind. */
   mediaKind?: MediaKind;
+  movie?: boolean;
   /** Entry these episodes currently belong to; excluded from the move picker. */
   animeId?: number;
   onEpisodeDeleted?: () => void;
@@ -31,6 +33,7 @@ interface EpisodeListProps {
 export function EpisodeList({
   episodes: initialEpisodes,
   mediaKind = 'anime',
+  movie = false,
   animeId,
   onEpisodeDeleted,
   onEpisodeMoved,
@@ -39,18 +42,35 @@ export function EpisodeList({
   const isYoutube = mediaKind === 'youtube';
   const [expandedVideoId, setExpandedVideoId] = useState<number | null>(null);
   const [episodes, setEpisodes] = useState(initialEpisodes);
+  useEffect(() => {
+    setEpisodes(initialEpisodes);
+  }, [initialEpisodes]);
   const [movingEpisode, setMovingEpisode] = useState<AnimeEpisode | null>(null);
   const [moveTargetId, setMoveTargetId] = useState<number | null>(null);
   const [moveError, setMoveError] = useState<string | null>(null);
 
+  const [showCredits, setShowCredits] = useState(false);
   if (episodes.length === 0) return null;
-
-  const sorted = [...episodes].sort((a, b) => {
-    if (a.episode != null && b.episode != null) return a.episode - b.episode;
-    if (a.episode != null) return -1;
-    if (b.episode != null) return 1;
-    return 0;
-  });
+  const category = (ep: AnimeEpisode) =>
+    isYoutube ? 'episode' : movie ? 'movie' : libraryCategory(ep.canonicalTitle, ep.season);
+  const hasCredits = episodes.some((ep) => category(ep) === 'credits');
+  const sections = {
+    episode: 'Episodes',
+    movie: 'Movies',
+    special: 'Specials',
+    credits: 'Opening & ending credits',
+  };
+  const sorted = episodes
+    .filter((ep) => showCredits || category(ep) !== 'credits')
+    .sort((a, b) => {
+      const order = Object.keys(sections);
+      if (category(a) !== category(b))
+        return order.indexOf(category(a)) - order.indexOf(category(b));
+      if (a.episode != null && b.episode != null) return a.episode - b.episode;
+      if (a.episode != null) return -1;
+      if (b.episode != null) return 1;
+      return 0;
+    });
 
   const toggleWatched = async (videoId: number, currentWatched: number) => {
     const newWatched = currentWatched ? 0 : 1;
@@ -96,6 +116,11 @@ export function EpisodeList({
     <div className="bg-ctp-surface0 border border-ctp-surface1 rounded-lg p-4">
       <div className="flex items-center justify-between mb-3">
         <h3 className="text-sm font-semibold text-ctp-text">{isYoutube ? 'Videos' : 'Episodes'}</h3>
+        {hasCredits && (
+          <button className="text-xs text-ctp-blue" onClick={() => setShowCredits(!showCredits)}>
+            {showCredits ? 'Hide credits' : 'Show credits'}
+          </button>
+        )}
         <span className="text-xs text-ctp-overlay2">
           {watchedCount}/{episodes.length} watched
         </span>
@@ -128,6 +153,14 @@ export function EpisodeList({
 
               return (
                 <Fragment key={ep.videoId}>
+                  {category(ep) !== 'episode' &&
+                    (!idx || category(sorted[idx - 1]!) !== category(ep)) && (
+                      <tr>
+                        <th colSpan={9} className="text-left pt-4 pb-2 text-ctp-overlay2">
+                          {sections[category(ep)]}
+                        </th>
+                      </tr>
+                    )}
                   <tr
                     onClick={() =>
                       setExpandedVideoId(expandedVideoId === ep.videoId ? null : ep.videoId)
@@ -137,9 +170,14 @@ export function EpisodeList({
                     <td className="py-2 pr-1 text-ctp-overlay2 text-xs w-6">
                       {expandedVideoId === ep.videoId ? '\u25BC' : '\u25B6'}
                     </td>
-                    <td className="py-2 pr-3 text-ctp-subtext0">{ep.episode ?? idx + 1}</td>
-                    <td className="py-2 pr-3 text-ctp-text truncate max-w-[200px]">
-                      {ep.canonicalTitle}
+                    <td className="py-2 pr-3 text-ctp-subtext0">
+                      {ep.episode ?? (category(ep) === 'episode' ? idx + 1 : '•')}
+                    </td>
+                    <td
+                      className="py-2 pr-3 text-ctp-text truncate max-w-[200px]"
+                      title={ep.canonicalTitle}
+                    >
+                      {ep.episodeTitle || ep.canonicalTitle}
                     </td>
                     <td className="py-2 pr-3 text-right">
                       {progressPct != null ? (

@@ -4436,6 +4436,7 @@ printf '%s\n' '${ytDlpOutput}'
             channel_thumbnail_url AS channelThumbnailUrl,
             uploader_id AS uploaderId,
             uploader_url AS uploaderUrl,
+            metadata_json AS rawProbe,
             description AS description
           FROM imm_youtube_videos
         `,
@@ -4451,6 +4452,7 @@ printf '%s\n' '${ytDlpOutput}'
       channelThumbnailUrl: string;
       uploaderId: string;
       uploaderUrl: string;
+      rawProbe: string | null;
       description: string;
     } | null;
     const videoRow = privateApi.db
@@ -4482,6 +4484,7 @@ printf '%s\n' '${ytDlpOutput}'
 
     assert.ok(row);
     assert.ok(videoRow);
+    assert.equal(row.rawProbe, null);
     assert.equal(row.youtubeVideoId, 'abc123');
     assert.equal(row.videoUrl, 'https://www.youtube.com/watch?v=abc123');
     assert.equal(row.videoTitle, 'Video Name');

@@ -232,6 +232,9 @@ export function deleteMaintenanceBatch(
         db.prepare(`DELETE FROM imm_lifetime_anime WHERE anime_id IN (${placeholders})`).run(
           ...chunk,
         );
+        db.prepare(`DELETE FROM library_bindings WHERE anime_id IN (${placeholders})`).run(
+          ...chunk,
+        );
         db.prepare(`DELETE FROM imm_anime WHERE anime_id IN (${placeholders})`).run(...chunk);
       });
     }

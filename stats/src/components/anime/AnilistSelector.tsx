@@ -1,8 +1,8 @@
-import { useState, useEffect, useRef } from 'react';
+import { useProviderSearch } from './useProviderSearch';
 import { apiClient } from '../../lib/api-client';
-import { normalizeAnilistSearchQuery } from '../../lib/anilist-search-query';
 
 interface AnilistMedia {
+  format?: string | null;
   id: number;
   episodes: number | null;
   season: string | null;
@@ -25,51 +25,18 @@ export function AnilistSelector({
   onClose,
   onLinked,
 }: AnilistSelectorProps) {
-  const [query, setQuery] = useState(() => normalizeAnilistSearchQuery(initialQuery));
-  const [results, setResults] = useState<AnilistMedia[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [linking, setLinking] = useState<number | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    inputRef.current?.focus();
-    const normalizedInitialQuery = normalizeAnilistSearchQuery(initialQuery);
-    setQuery(normalizedInitialQuery);
-    setResults([]);
-    setLoading(false);
-    setLinking(null);
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-    if (normalizedInitialQuery) doSearch(normalizedInitialQuery);
-  }, [initialQuery, animeId]);
-
-  const doSearch = async (q: string) => {
-    const searchQuery = normalizeAnilistSearchQuery(q);
-    if (!searchQuery) {
-      setResults([]);
-      return;
-    }
-    setLoading(true);
-    try {
-      const data = await apiClient.searchAnilist(searchQuery);
-      setResults(data);
-    } catch {
-      setResults([]);
-    }
-    setLoading(false);
-  };
-
-  const handleInput = (value: string) => {
-    setQuery(value);
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => doSearch(value), 400);
-  };
+  const { inputRef, query, handleInput, results, loading, linking, setLinking } = useProviderSearch(
+    animeId,
+    initialQuery,
+    apiClient.searchAnilist,
+  );
 
   const handleSelect = async (media: AnilistMedia) => {
     setLinking(media.id);
     try {
       await apiClient.reassignAnimeAnilist(animeId, {
         anilistId: media.id,
+        format: media.format,
         titleRomaji: media.title?.romaji ?? null,
         titleEnglish: media.title?.english ?? null,
         titleNative: media.title?.native ?? null,
@@ -106,7 +73,7 @@ export function AnilistSelector({
             type="text"
             value={query}
             onChange={(e) => handleInput(e.target.value)}
-            placeholder="Search AniList..."
+            placeholder="Title or AniList ID (e.g. #123)"
             className="w-full bg-ctp-surface0 border border-ctp-surface1 rounded-lg px-3 py-2 text-sm text-ctp-text placeholder:text-ctp-overlay2 focus:outline-none focus:border-ctp-blue"
           />
         </div>

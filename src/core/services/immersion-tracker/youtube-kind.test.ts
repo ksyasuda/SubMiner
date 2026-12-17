@@ -32,7 +32,6 @@ const metadata: YoutubeVideoMetadata = {
   uploaderId: null,
   uploaderUrl: null,
   description: null,
-  metadataJson: null,
 };
 
 function createVideo(db: DatabaseSync, key: string): number {

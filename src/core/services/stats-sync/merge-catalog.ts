@@ -1,3 +1,4 @@
+import { catalogDescription } from '../immersion-tracker/library-schema';
 import { selectAll, selectOne, type SqlRow, type SyncDb } from './libsql-driver';
 import { insertRow, tableExists, type SyncMergeSummary } from './shared';
 import { sameTitleNamespaceSql } from '../../../shared/media-kind';
@@ -77,7 +78,6 @@ const YOUTUBE_COPY_COLUMNS = [
   'uploader_id',
   'uploader_url',
   'description',
-  'metadata_json',
   'fetched_at_ms',
   'CREATED_DATE',
   'LAST_UPDATE_DATE',
@@ -130,15 +130,18 @@ export function mergeAnime(
   // A TMDB link only fills in when the local row is unlinked: a row already
   // pinned to AniList stays anime, and vice versa, so the two link kinds never
   // coexist on one entry. A channel match always becomes a channel.
+  // A local catalog description is authoritative even when the inline column is empty.
+  // A stripped sync snapshot can itself be the merge destination.
+  const localDescription = tableExists(local, 'library_bindings') ? catalogDescription : 'NULL';
   const fillMissing = local.query(
     `UPDATE imm_anime
      SET
-       anilist_id = CASE WHEN ? = 'youtube' THEN NULL ELSE anilist_id END,
+       anilist_id = CASE WHEN ? = 'youtube' THEN NULL WHEN tmdb_id IS NULL THEN COALESCE(anilist_id, ?) ELSE anilist_id END,
        title_romaji = COALESCE(title_romaji, ?),
        title_english = COALESCE(title_english, ?),
        title_native = COALESCE(title_native, ?),
        episodes_total = COALESCE(episodes_total, ?),
-       description = COALESCE(description, ?),
+       description = CASE WHEN ${localDescription} IS NULL THEN COALESCE(description, ?) END,
        tmdb_id = CASE WHEN anilist_id IS NULL THEN COALESCE(tmdb_id, ?) ELSE tmdb_id END,
        tmdb_type = CASE WHEN anilist_id IS NULL AND tmdb_id IS NULL THEN ? ELSE tmdb_type END,
        media_kind = CASE
@@ -193,6 +196,7 @@ export function mergeAnime(
       map.set(remoteId, localId);
       fillMissing.run(
         row.media_kind,
+        row.media_kind === 'anime' ? row.anilist_id : null,
         row.title_romaji,
         row.title_english,
         row.title_native,

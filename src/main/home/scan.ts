@@ -1,0 +1,261 @@
+import { createHash } from 'node:crypto';
+import { readdir, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { normalizeTitleIdentity } from '../../core/utils/title-normalization';
+import {
+  libraryCategory,
+  cleanReleaseTitle,
+  localEpisodeLabel,
+  seasonNumber,
+  numberedRelease,
+  lookupTitle,
+} from '../../shared/library-media';
+import { hasVideoExtension } from '../../shared/video-extensions';
+import { embeddedTitle, folderEpisodes, folderName, isVideoExtra, parseVideos } from './parse';
+import { findPoster, readNfo, type LocalDetails } from './sidecars';
+import type { FileRow } from './library-store';
+
+export function inside(dir: string, file: string) {
+  const relative = path.relative(dir, file);
+  return !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep);
+}
+
+type SeriesDirectory = {
+  files: Map<string, string>;
+  numbered: Set<number>;
+  nfo: Awaited<ReturnType<typeof readNfo>>;
+  poster?: string;
+};
+
+export async function scanFolders(options: {
+  folders: Set<string>;
+  previous: Map<string, FileRow>;
+  parse: typeof parseVideos;
+  cancelled: () => boolean;
+  observe: (dir: string) => void;
+  offline: (dir: string) => void;
+  mounted: (dir: string, device: string, empty: boolean) => boolean;
+  add: (row: FileRow, local: LocalDetails, poster?: string, seasonPoster?: string) => void;
+}) {
+  const visited = new Set<string>();
+  // Prefer the outermost root when a collection and its subfolder were both selected.
+  const roots = [...options.folders].filter(
+    (dir) => ![...options.folders].some((other) => other !== dir && inside(other, dir)),
+  );
+  const dirs: { dir: string; parent?: SeriesDirectory }[] = roots.map((dir) => ({ dir }));
+  while (dirs.length && !options.cancelled()) {
+    const { dir, parent } = dirs.pop()!;
+    if (visited.has(dir)) continue;
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => null);
+    if (options.cancelled()) break;
+    if (!entries) {
+      options.offline(dir);
+      continue;
+    }
+    if (!parent) {
+      const device = await stat(dir).then(
+        (info) => String(info.dev),
+        () => null,
+      );
+      if (options.cancelled()) break;
+      if (
+        !device ||
+        !options.mounted(dir, device, !entries.some((entry) => !entry.name.startsWith('.')))
+      ) {
+        options.offline(dir);
+        continue;
+      }
+    }
+    visited.add(dir);
+    options.observe(dir);
+    const files = new Map<string, string>();
+    const videos: string[] = [];
+    const children: string[] = [];
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue;
+      const file = path.join(dir, entry.name);
+      if (
+        entry.isDirectory() &&
+        !/^(extras|trailers|featurettes|deleted scenes|behind the scenes)$/i.test(entry.name)
+      )
+        children.push(file);
+      if (!entry.isFile()) continue;
+      files.set(entry.name.toLowerCase(), file);
+      if (hasVideoExtension(path.extname(file)) && !isVideoExtra(path.parse(file).name))
+        videos.push(file);
+    }
+    const nfo = await readNfo(files.get('tvshow.nfo') ?? files.get('movie.nfo'));
+    const poster = findPoster(files, ['poster', 'folder'], nfo.thumb);
+    const numbered = new Set<number>();
+    for (const child of children) {
+      const name = path.basename(child);
+      const number = seasonNumber(name);
+      if (number && /\d/.test(name)) numbered.add(number);
+    }
+    const current = { files, nfo, poster, numbered };
+    for (const child of children) dirs.push({ dir: child, parent: current });
+    if (!videos.length) continue;
+    const seasonInfo = await readNfo(files.get('season.nfo'));
+    const folder = path.basename(dir);
+    const ordinal = seasonNumber(folder);
+    const { hasSeason, unpaired } = folderEpisodes(videos);
+    // "Second Season" can be a release title when "Season 2" already exists.
+    // Keep its numbering independent unless the files explicitly identify a season.
+    const conflict = ordinal !== null && !/\d/.test(folder) && parent?.numbered.has(ordinal);
+    const separate = conflict && seasonInfo.season == null && !hasSeason;
+    const season = seasonInfo.season ?? (conflict ? null : ordinal);
+    const grouped = !separate && (season !== null || conflict);
+    const showDir = grouped ? path.dirname(dir) : dir;
+    const show = grouped && parent ? parent : current;
+    const declaredSeries = show.nfo.series || nfo.series || seasonInfo.series;
+    const collection = !declaredSeries && !grouped && !separate && videos.length > 1;
+    const series =
+      declaredSeries ||
+      (separate
+        ? folderName(path.dirname(dir)) + ' ' + folder.replace(/[._-]+/g, ' ')
+        : grouped || parent
+          ? folderName(showDir)
+          : null);
+    const art = show.poster ?? (separate ? parent?.poster : undefined);
+    function seasonArt(number: number | null) {
+      if (grouped && poster) return poster;
+      if (number === null) return;
+      return findPoster(show.files, [
+        'season' + String(number).padStart(2, '0') + '-poster',
+        'season' + number + '-poster',
+        ...(number === 0 ? ['season-specials-poster'] : []),
+      ]);
+    }
+    const rows: { row: FileRow; local: LocalDetails; poster?: string; companion: boolean }[] = [];
+    const context = createHash('sha256')
+      .update(JSON.stringify([series, season, collection, 8]))
+      .digest('hex')
+      .slice(0, 16);
+    for (let offset = 0; offset < videos.length; offset += 64) {
+      if (options.cancelled()) break;
+      const batch = await Promise.all(
+        videos.slice(offset, offset + 64).map(async (file) => {
+          const stem = path.parse(file).name.toLowerCase();
+          const sidecar = files.get(stem + '.nfo');
+          let stamp = sidecar
+            ? await stat(sidecar).then(
+                (s) => context + ':' + s.size + ':' + s.mtimeMs,
+                () => context,
+              )
+            : context;
+          const probe =
+            (separate || unpaired.has(file)) &&
+            /\.mkv$/i.test(file) &&
+            libraryCategory(path.basename(file)) === 'episode';
+          if (probe) {
+            const info = await stat(file).catch(() => null);
+            if (info) stamp += ':' + info.size + ':' + info.mtimeMs;
+          }
+          const old = options.previous.get(file);
+          return {
+            file,
+            stem,
+            sidecar,
+            stamp,
+            probe,
+            cached: old?.stamp === stamp ? old : undefined,
+          };
+        }),
+      );
+      const missing = batch.filter((item) => !item.cached).map((item) => item.file);
+      const guesses = missing.length ? await options.parse(missing, series, season) : null;
+      for (const { file, stem, sidecar, stamp, probe, cached } of batch) {
+        if (options.cancelled()) break;
+        const entry = sidecar ? await readNfo(sidecar) : null;
+        const kind = libraryCategory(path.basename(file), season);
+        const release = collection ? numberedRelease(path.parse(file).name) : null;
+        const companion =
+          collection &&
+          !release &&
+          !entry?.series &&
+          !entry?.details.name &&
+          (kind === 'special' ||
+            kind === 'credits' ||
+            /^(?:s\d+e|e(?:p(?:isode)?)?[ ._-]*)?\d{1,4}(?:$|\s+-\s+)/i.test(stem));
+        let row = cached;
+        if (!row) {
+          const parsed = guesses!.get(file)!;
+          const movie =
+            kind === 'movie' &&
+            !declaredSeries &&
+            !entry?.label &&
+            !(season && parsed.episode !== null);
+          const fileTitle =
+            release && parsed.season === null
+              ? release.title
+              : collection && kind === 'episode'
+                ? parsed.title
+                : null;
+          const movieTitle = movie
+            ? cleanReleaseTitle(path.parse(file).name.replace(/^.*[\t\x00-\x1f]/, '')).replace(
+                /\s*[-–]\s*$/,
+                '',
+              )
+            : null;
+          const title =
+            entry?.details.name ||
+            movieTitle ||
+            (separate && entry?.season != null
+              ? entry.series || parent?.nfo.series || folderName(path.dirname(dir))
+              : null) ||
+            entry?.series ||
+            (fileTitle &&
+            series &&
+            normalizeTitleIdentity(lookupTitle(series).title) === normalizeTitleIdentity(fileTitle)
+              ? series
+              : fileTitle) ||
+            series ||
+            cleanReleaseTitle(parsed.title);
+          const key = normalizeTitleIdentity(title) || title;
+          row = {
+            path: file,
+            stamp,
+            key,
+            title,
+            season: entry?.season ?? parsed.season,
+            episode:
+              entry?.episode ??
+              (movie || libraryCategory(path.basename(file), season) === 'credits'
+                ? null
+                : parsed.episode),
+            label: entry?.label ?? parsed.label ?? null,
+          };
+          if (probe && row.episode && !localEpisodeLabel(row))
+            row.label = await embeddedTitle(file);
+        }
+        const local = { ...show.nfo.details, ...entry?.details };
+        rows.push({
+          row,
+          local,
+          poster: findPoster(files, [stem + '-poster'], entry?.thumb),
+          companion,
+        });
+      }
+    }
+    // Decide ownership across the whole directory, including other parse batches.
+    const titles = new Map(
+      rows.filter((item) => !item.companion).map(({ row }) => [row.key, row.title]),
+    );
+    const [only] = titles.values();
+    const mixed = titles.size > 1;
+    for (const item of rows) {
+      const title = item.companion ? (!mixed && only) || series : null;
+      const row =
+        title && title !== item.row.title
+          ? { ...item.row, title, key: normalizeTitleIdentity(title) || title }
+          : item.row;
+      options.add(
+        row,
+        item.local,
+        item.poster ?? (mixed ? undefined : art),
+        mixed ? undefined : seasonArt(row.season),
+      );
+    }
+  }
+  return visited;
+}

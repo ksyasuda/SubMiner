@@ -26,6 +26,7 @@ type ConfigHotReloadAppliedDeps = {
   setLogRotation?: (rotation: ResolvedConfig['logging']['rotation']) => void;
   setLogFileToggles?: (files: ResolvedConfig['logging']['files']) => void;
   applyAniSkipConfig?: () => void;
+  refreshJellyfin?: () => void;
 };
 
 type ConfigHotReloadMessageDeps = {
@@ -161,6 +162,7 @@ function hasAnnotationRuntimeHotReload(diff: ConfigHotReloadDiff): boolean {
 
 export function createConfigHotReloadAppliedHandler(deps: ConfigHotReloadAppliedDeps) {
   return (diff: ConfigHotReloadDiff, config: ResolvedConfig): void => {
+    deps.refreshJellyfin?.();
     const payload = buildConfigHotReloadPayload(config);
     deps.setKeybindings(payload.keybindings);
     deps.setSessionBindings(payload.sessionBindings, payload.sessionBindingWarnings);

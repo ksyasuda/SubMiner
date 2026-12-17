@@ -2,6 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createAnilistRateLimiter } from './rate-limiter';
 
+test('cancelling a queued request interrupts the AniList cooldown', async () => {
+  const limiter = createAnilistRateLimiter();
+  limiter.recordResponse(new Headers({ 'retry-after': '60' }));
+  const controller = new AbortController();
+  const pending = limiter.acquire(controller.signal);
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+});
+
 function createTimerHarness() {
   let now = 1_000;
   const waits: number[] = [];

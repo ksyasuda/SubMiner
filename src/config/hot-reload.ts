@@ -73,6 +73,8 @@ export function getConfigHotReloadField(path: string): string | null {
       'subsync',
       'notifications',
       'subtitleGeneration',
+      'jellyfin.enabled',
+      'jellyfin.serverUrl',
       'jellyfin.episodePlaylist',
     ].some((root) => pathStartsWith(path, root))
   ) {

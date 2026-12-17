@@ -49,9 +49,9 @@ Whisper uses the model and tools from [Japanese subtitle generation](/subtitle-g
 
 ## Browse YouTube in SubMiner
 
-Open a YouTube window with `subminer youtube` (or `subminer yt`), or from the tray (**Browse YouTube**). Sign in once and the login is kept across restarts. Videos you pick play in mpv with the same subtitle setup as above, and SubMiner starts mpv if it is not running.
+Select **YouTube** in [Desktop Home](/usage#desktop-home) to browse in the same window. For a separate window, run `subminer youtube` (or `subminer yt`) or choose **Browse YouTube** from the tray. Both share your sign-in across restarts. Videos you pick play in mpv with the same subtitle setup as above, and SubMiner starts mpv if it is not running.
 
-When SubMiner was started by `subminer youtube`, closing the window quits it. If a video is still playing, SubMiner quits when you close mpv instead.
+When SubMiner was started by `subminer youtube`, closing the window quits it. If a video is still playing, SubMiner quits when you close mpv instead. If you also open Home with `subminer app`, SubMiner stays in the tray after both windows close.
 
 | Action                                                       | Result                              |
 | ------------------------------------------------------------ | ----------------------------------- |
