@@ -1,8 +1,11 @@
 import fs from 'node:fs';
 import { Database } from 'bun:sqlite';
-import { cleanupPending } from '../src/core/services/immersion-tracker/compaction.js';
+import {
+  cleanupPending,
+  legacyRollupsPending,
+} from '../src/core/services/immersion-tracker/compaction.js';
 import { SCHEMA_VERSION } from '../src/core/services/immersion-tracker/types.js';
-import { resolvePlaybackDbPath } from '../src/core/services/stats-sync/db-path.js';
+import { resolvePlaybackStatsConfig } from '../src/core/services/stats-sync/db-path.js';
 import { withReadonlyWalRetry } from '../src/core/services/stats-sync/wal-retry.js';
 import { runStatsMigrationCommand, StatsMigrationCancelled } from './mpv.js';
 
@@ -19,7 +22,7 @@ export function needsStatsMigration(dbPath: string): boolean {
         .query<{ version: number }>('SELECT max(schema_version) AS version FROM imm_schema_version')
         .get()?.version;
       if (!version || version > SCHEMA_VERSION) return false;
-      return version < SCHEMA_VERSION || cleanupPending(db);
+      return version < SCHEMA_VERSION || cleanupPending(db) || legacyRollupsPending(db);
     } finally {
       db.close();
     }
@@ -28,7 +31,7 @@ export function needsStatsMigration(dbPath: string): boolean {
 
 export function migrateBeforePlayback(appPath: string): void {
   try {
-    const dbPath = resolvePlaybackDbPath();
+    const dbPath = resolvePlaybackStatsConfig()?.dbPath;
     if (dbPath && needsStatsMigration(dbPath)) runStatsMigrationCommand(appPath);
   } catch (error) {
     if (error instanceof StatsMigrationCancelled) throw error;

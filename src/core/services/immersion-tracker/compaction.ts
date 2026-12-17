@@ -32,6 +32,18 @@ export function cleanupPending(db: Pick<DatabaseSync, 'prepare'>): boolean {
   return readState(db, CLEANUP_PENDING) === 1 || hasLegacyLookupEvents(db);
 }
 
+// Only the first upgrade belongs to cold CLI startup. Later timezone
+// changes run in the idle child without holding up playback.
+export function legacyRollupsPending(db: Pick<DatabaseSync, 'prepare'>): boolean {
+  return Boolean(
+    db
+      .prepare(
+        "SELECT 1 FROM imm_rollup_state WHERE state_key='rollup_timezone' AND state_value='unknown'",
+      )
+      .get(),
+  );
+}
+
 export function vacuumDue(db: DatabaseSync, intervalMs: number, now: number): boolean {
   return (
     Number.isFinite(intervalMs) &&

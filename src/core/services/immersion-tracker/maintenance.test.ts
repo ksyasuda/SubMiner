@@ -66,29 +66,52 @@ test('changing timezone moves a session across month boundaries without duplicat
   }
 });
 
-test('upgrading UTC rollups in Tokyo moves retained sessions without archiving their old dates', () => {
+// Legacy rows know the calendar date but have no original timezone or
+// session IDs. A missing timestamp models a session removed by retention.
+type LegacyActivity = [date: string, cards: number, retainedAtUtc?: string];
+
+function checkLegacyUpgrade(options: {
+  zone: string;
+  history: LegacyActivity[];
+  expected: Array<[date: string, sessions: number, cards: number]>;
+  lifetime?: [sessions: number, cards: number];
+  monthlyOnly?: boolean;
+}): void {
   const dbPath = makeDbPath();
   const db = new Database(dbPath);
   try {
     ensureSchema(db);
-    const mid = Date.UTC(2026, 0, 5, 20);
-    const end = Date.UTC(2026, 0, 31, 20);
-    // The second video only has monthly history. Neither session has telemetry
-    // left to trigger an incremental refresh.
     db.exec(`DROP TABLE imm_archived_sessions;
       DROP TABLE imm_archived_monthly;
       DROP TABLE imm_archived_daily;
       DELETE FROM imm_schema_version;
       INSERT INTO imm_schema_version VALUES(28,'0');
       INSERT INTO imm_videos(video_id,video_key,canonical_title,source_type,duration_ms)
-        VALUES(1,'daily','Daily',1,0),(2,'monthly','Monthly',1,0);
-      INSERT INTO imm_sessions(session_uuid,video_id,started_at_ms,ended_at_ms,status,cards_mined)
-        VALUES('daily',1,'${mid}','${mid}',2,3),('monthly',2,'${end}','${end}',2,4);
-      INSERT INTO imm_lifetime_media(video_id,total_sessions,total_cards) VALUES(1,1,3),(2,1,4);
-      INSERT INTO imm_daily_rollups(rollup_day,video_id,total_sessions,total_cards)
-        VALUES(${Math.floor(mid / 86400000)},1,1,3);
-      INSERT INTO imm_monthly_rollups(rollup_month,video_id,total_sessions,total_cards)
-        VALUES(202601,1,1,3),(202601,2,1,4)`);
+        VALUES(1,'legacy','Legacy',1,0)`);
+    if (options.lifetime) {
+      db.prepare(
+        'INSERT INTO imm_lifetime_media(video_id,total_sessions,total_cards) VALUES(1,?,?)',
+      ).run(...options.lifetime);
+    }
+    for (const [date, cards, retained] of options.history) {
+      if (retained) {
+        const stamp = String(Date.parse(retained));
+        db.prepare(
+          `INSERT INTO imm_sessions(session_uuid,video_id,started_at_ms,ended_at_ms,status,cards_mined)
+          VALUES(?,1,?,?,2,?)`,
+        ).run(retained, stamp, stamp, cards);
+      }
+      if (!options.monthlyOnly) {
+        db.prepare(
+          `INSERT INTO imm_daily_rollups(rollup_day,video_id,total_sessions,total_cards)
+          VALUES(?,1,1,?) ON CONFLICT DO UPDATE SET total_sessions=total_sessions+1,total_cards=total_cards+excluded.total_cards`,
+        ).run(Date.parse(date) / 86400000, cards);
+      }
+      db.prepare(
+        `INSERT INTO imm_monthly_rollups(rollup_month,video_id,total_sessions,total_cards)
+        VALUES(?,1,1,?) ON CONFLICT DO UPDATE SET total_sessions=total_sessions+1,total_cards=total_cards+excluded.total_cards`,
+      ).run(toMonthKey(Date.parse(date)), cards);
+    }
     execFileSync(
       process.execPath,
       [
@@ -96,39 +119,149 @@ test('upgrading UTC rollups in Tokyo moves retained sessions without archiving t
         `const db = new (require('libsql'))(process.argv[1]);
          require(process.argv[2]).ensureSchema(db);
          const maintenance = require(process.argv[3]);
-         maintenance.runRollupMaintenance(db);
+         maintenance.runRollupMaintenance(db, false, {dailyRollupRetentionMs: Infinity, monthlyRollupRetentionMs: Infinity});
          maintenance.runRollupMaintenance(db);
          db.close();`,
         dbPath,
         require.resolve('./storage'),
         require.resolve('./maintenance'),
       ],
-      { env: { ...process.env, TZ: 'Asia/Tokyo' } },
+      { env: { ...process.env, TZ: options.zone } },
     );
-    assert.deepEqual(db.prepare('SELECT * FROM imm_archived_daily').all(), []);
-    assert.deepEqual(db.prepare('SELECT * FROM imm_archived_monthly').all(), []);
+    const daily = options.expected.map(([date, sessions, cards]) => ({ date, sessions, cards }));
+    const months = new Map<string, { sessions: number; cards: number }>();
+    for (const { date, sessions, cards } of daily) {
+      const month = date.slice(0, 7).replace('-', '');
+      const totals = months.get(month) ?? { sessions: 0, cards: 0 };
+      totals.sessions += sessions;
+      totals.cards += cards;
+      months.set(month, totals);
+    }
     assert.deepEqual(
-      db.prepare('SELECT rollup_day,total_cards FROM imm_daily_rollups ORDER BY video_id').all(),
-      [
-        { rollup_day: Math.floor(mid / 86400000) + 1, total_cards: 3 },
-        { rollup_day: Math.floor(end / 86400000) + 1, total_cards: 4 },
-      ],
+      db
+        .prepare(
+          `SELECT date(rollup_day*86400,'unixepoch') date,
+      total_sessions sessions,total_cards cards FROM imm_daily_rollups ORDER BY rollup_day`,
+        )
+        .all(),
+      daily,
     );
     assert.deepEqual(
       db
         .prepare(
-          'SELECT rollup_month,total_sessions,total_cards FROM imm_monthly_rollups ORDER BY video_id',
+          `SELECT CAST(rollup_month AS TEXT) month,
+      total_sessions sessions,total_cards cards FROM imm_monthly_rollups ORDER BY rollup_month`,
         )
         .all(),
-      [
-        { rollup_month: 202601, total_sessions: 1, total_cards: 3 },
-        { rollup_month: 202602, total_sessions: 1, total_cards: 4 },
-      ],
+      Array.from(months, ([month, totals]) => ({ month, ...totals })),
     );
   } finally {
     db.close();
     cleanupDbPath(dbPath);
   }
+}
+
+test('upgrading UTC rollups in Tokyo moves retained sessions without duplicating old dates', () => {
+  checkLegacyUpgrade({
+    zone: 'Asia/Tokyo',
+    lifetime: [1, 3],
+    history: [['2026-01-05', 3, '2026-01-05T20:00Z']],
+    expected: [['2026-01-06', 1, 3]],
+  });
+  checkLegacyUpgrade({
+    zone: 'Asia/Tokyo',
+    lifetime: [1, 4],
+    monthlyOnly: true,
+    history: [['2026-01-31', 4, '2026-01-31T20:00Z']],
+    expected: [['2026-02-01', 1, 4]],
+  });
+});
+
+test('consecutive shifted sessions only count once when the middle date still has a session', () => {
+  checkLegacyUpgrade({
+    zone: 'Asia/Tokyo',
+    lifetime: [2, 7],
+    history: [
+      ['2026-01-05', 3, '2026-01-05T20:00Z'],
+      ['2026-01-06', 4, '2026-01-06T20:00Z'],
+    ],
+    expected: [
+      ['2026-01-06', 1, 3],
+      ['2026-01-07', 1, 4],
+    ],
+  });
+});
+
+test('upgrade keeps adjacent expired days and months with a rebuilt or missing lifetime ledger', () => {
+  checkLegacyUpgrade({
+    zone: 'UTC',
+    lifetime: [1, 3],
+    history: [
+      ['2026-01-04', 5],
+      ['2026-01-05', 3, '2026-01-05T10:00Z'],
+    ],
+    expected: [
+      ['2026-01-04', 1, 5],
+      ['2026-01-05', 1, 3],
+    ],
+  });
+  checkLegacyUpgrade({
+    zone: 'UTC',
+    history: [
+      ['2025-12-31', 5],
+      ['2026-01-01', 3, '2026-01-01T05:00Z'],
+    ],
+    expected: [
+      ['2025-12-31', 1, 5],
+      ['2026-01-01', 1, 3],
+    ],
+  });
+  checkLegacyUpgrade({
+    zone: 'UTC',
+    lifetime: [2, 5],
+    history: [
+      ['2026-01-05', 5],
+      ['2026-01-05', 3, '2026-01-05T23:00Z'],
+      ['2026-01-06', 2, '2026-01-06T03:00Z'],
+    ],
+    expected: [
+      ['2026-01-05', 2, 8],
+      ['2026-01-06', 1, 2],
+    ],
+  });
+});
+
+test('upgrade moves sessions east or west even when the same video has expired history', () => {
+  checkLegacyUpgrade({
+    zone: 'Asia/Tokyo',
+    lifetime: [2, 8],
+    history: [
+      ['2025-12-01', 5],
+      ['2026-01-05', 3, '2026-01-05T20:00Z'],
+    ],
+    expected: [
+      ['2025-12-01', 1, 5],
+      ['2026-01-06', 1, 3],
+    ],
+  });
+  checkLegacyUpgrade({
+    zone: 'America/Los_Angeles',
+    lifetime: [1, 3],
+    history: [['2026-01-01', 3, '2025-12-31T20:00Z']],
+    expected: [['2025-12-31', 1, 3]],
+  });
+  checkLegacyUpgrade({
+    zone: 'America/Los_Angeles',
+    lifetime: [2, 8],
+    history: [
+      ['2025-12-01', 5],
+      ['2026-01-01', 3, '2025-12-31T20:00Z'],
+    ],
+    expected: [
+      ['2025-12-01', 1, 5],
+      ['2025-12-31', 1, 3],
+    ],
+  });
 });
 
 test('legacy daily history survives a missing or rebuilt lifetime ledger and later lookups', () => {

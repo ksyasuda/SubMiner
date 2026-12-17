@@ -5995,9 +5995,24 @@ test('startup schedules a timezone rebuild outside the tracker and leaves cleanu
           )
           .get(),
       );
+    // Playback can start before the scheduled child and quit with mpv.
+    // Its finalized totals must be visible even before the next idle run.
     tracker = new Tracker({ dbPath });
+    tracker.handleMediaChange('/same.mkv', 'Same');
+    tracker.recordCardsMined(3);
+    tracker.destroy();
     assert.ok(pending());
+    const checkTotals = () => {
+      for (const table of ['imm_daily_rollups', 'imm_monthly_rollups']) {
+        assert.deepEqual(db.prepare(`SELECT total_sessions,total_cards FROM ${table}`).all(), [
+          { total_sessions: 1, total_cards: 3 },
+        ]);
+      }
+    };
+    checkTotals();
+    tracker = new Tracker({ dbPath });
     await waitForCondition(() => !pending(), 4500);
+    checkTotals();
     assert.ok(
       db
         .prepare(

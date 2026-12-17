@@ -67,6 +67,63 @@ test('cold CLI upgrades a custom database and retries pending compaction before 
   }
 });
 
+test('cold CLI finishes a pending history rebuild even after compaction already completed', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-cli-history-'));
+  try {
+    const config = path.join(home, 'SubMiner');
+    fs.mkdirSync(config);
+    const file = path.join(home, 'custom.sqlite');
+    fs.writeFileSync(
+      path.join(config, 'config.jsonc'),
+      JSON.stringify({
+        immersionTracking: {
+          dbPath: file,
+          retentionPreset: 'minimal',
+          retention: { monthlyRollupsDays: 0 },
+        },
+      }),
+    );
+    await withEnv(
+      {
+        HOME: home,
+        XDG_CONFIG_HOME: home,
+        APPDATA: home,
+        SUBMINER_DISABLE_IMMERSION_TRACKING: undefined,
+      },
+      () => {
+        createImmersionDbFixture(file);
+        insertFixtureSession(file, {
+          uuid: 'older',
+          videoKey: 'local:older',
+          startedAtMs: Date.UTC(2020, 0, 15),
+          cardsMined: 5,
+        });
+        const db = new Database(file);
+        db.run("INSERT INTO imm_rollup_state VALUES('rollup_timezone','unknown')");
+        db.close();
+        assert.equal(needsStatsMigration(file), true);
+        const progress: string[] = [];
+        migratePlaybackStats((message) => progress.push(message));
+        assert.match(progress.join(' '), /Rebuilding.*complete/);
+        assert.doesNotMatch(progress.join(' '), /Compacting/);
+        const result = new Database(file);
+        try {
+          assert.equal(result.query('SELECT 1 FROM imm_daily_rollups').get(), null);
+          assert.deepEqual(
+            result.query('SELECT rollup_month,total_cards FROM imm_monthly_rollups').all(),
+            [{ rollup_month: 202001, total_cards: 5 }],
+          );
+        } finally {
+          result.close();
+        }
+        assert.equal(needsStatsMigration(file), false);
+      },
+    );
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test(
   'cold CLI tolerates a broken Stats probe and older apps but respects cancellation',
   { skip: process.platform === 'win32' },

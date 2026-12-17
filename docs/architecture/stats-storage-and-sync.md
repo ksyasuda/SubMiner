@@ -64,15 +64,22 @@ lifetime summaries commit together with the affected daily and monthly totals.
 expired counters into `imm_archived_daily` and then `imm_archived_monthly` as
 daily history expires. Each counter contributes once. Schema 29 infers older
 history from saved totals and retained sessions. Older rollups lack a timezone.
-When lifetime totals show no additional sessions, the upgrade checks which
-dates the retained timestamps could have represented before treating a daily
-or monthly surplus as expired activity.
+The upgrade looks for dates with more retained sessions than the saved
+totals account for. It follows possible timezone shifts from those dates
+to nearby dates with a surplus. Consecutive shifts can leave a date in the
+middle with an unchanged count. The same check applies to months, where
+expired daily activity already accounts for part of the monthly total.
+Legacy snapshots use the same rules. If one old total combines expired and
+timezone-shifted sessions, the exact split can be impossible to recover.
 
-The first upgrade with legacy rollups and subsequent timezone changes schedule
-a cancellable child process to regroup retained sessions from their final
-counters. It revisits old months even if their daily rows have expired. Only
-active sessions need telemetry. The transaction updates the saved timezone
-after rebuilding and applying retention.
+The cold CLI migration finishes the initial trend rebuild before playback.
+An interrupted rebuild leaves the timezone marked `unknown` so the next
+cold launch retries even if compaction finished. Desktop and daemon launches
+use a cancellable child process for this work and later timezone changes.
+It revisits old months even if their daily rows have expired. Only active
+sessions need telemetry. The transaction updates the saved timezone after
+rebuilding and applying retention. New sessions update their own dates on
+finalization even while the rebuild is pending.
 
 For each newly expired session, `imm_archived_sessions` keeps its UUID, video
 ID and local day for the lifetime of the video. Sync and recovery check these
