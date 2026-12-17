@@ -1,4 +1,4 @@
-import { LEGACY_ARCHIVE_SQL } from '../immersion-tracker/rollup-archive';
+import { LEGACY_ARCHIVE_SQL, LEGACY_MONTHS_SQL } from '../immersion-tracker/rollup-archive';
 import { selectAll, type SyncDb } from './libsql-driver';
 import {
   refreshRollupsForGroupsInTransaction,
@@ -29,8 +29,8 @@ export function refreshRollupsForNewSessions(
 }
 
 // Copy a peer's expired history before importing its retained sessions.
-// Overlapping daily totals have no session IDs to deduplicate, so the local
-// copy wins when both machines have history for the same video and day.
+// Only disjoint groups can be combined. Older archives have no identities,
+// and even a known overlap cannot be subtracted from a combined total.
 export function copyRemoteOnlyRollups(
   local: SyncDb,
   remote: SyncDb,
@@ -45,25 +45,84 @@ export function copyRemoteOnlyRollups(
   const localDaySessions = local.query(
     `SELECT 1 FROM imm_sessions WHERE video_id = ? AND ${LOCAL_DAY_EXPR} = ? LIMIT 1`,
   );
-  const localMonthSessions = local.query(
-    `SELECT 1 FROM imm_sessions WHERE video_id = ? AND ${LOCAL_MONTH_EXPR} = ? LIMIT 1`,
+  const hasDaily = tableExists(remote, 'imm_archived_daily');
+  const hasMonthly = tableExists(remote, 'imm_archived_monthly');
+  const identities = tableExists(remote, 'imm_archived_sessions')
+    ? selectAll(remote, 'SELECT session_uuid,video_id,rollup_day FROM imm_archived_sessions')
+    : [];
+  const known = local.query(`SELECT 1 FROM imm_sessions WHERE session_uuid=?
+    UNION ALL SELECT 1 FROM imm_archived_sessions WHERE session_uuid=? LIMIT 1`);
+  const overlappingDays = new Set<string>();
+  const overlappingMonths = new Set<string>();
+  const copiedDays = new Set<string>();
+  const copiedMonths = new Map<string, number>();
+  for (const { session_uuid, video_id, rollup_day } of identities) {
+    if (!known.get(session_uuid, session_uuid)) continue;
+    overlappingDays.add(`${video_id}:${rollup_day}`);
+    overlappingMonths.add(`${video_id}:${toMonthKey(Number(rollup_day) * 86400000)}`);
+  }
+
+  // Copy a monthly remainder only into an empty local month. It will be
+  // included again when later imports cause this month to be recalculated.
+  const localMonth =
+    local.query(`SELECT 1 FROM imm_monthly_rollups WHERE video_id=? AND rollup_month=?
+    UNION ALL SELECT 1 FROM imm_sessions WHERE video_id=? AND ${LOCAL_MONTH_EXPR}=? LIMIT 1`);
+  const insertMonth = local.query(`INSERT OR IGNORE INTO imm_archived_monthly
+    (rollup_month,video_id,through_day,total_sessions,total_active_min,total_lines_seen,total_tokens_seen,total_cards)
+    VALUES(?,?,?,?,?,?,?,?)`);
+  const months = selectAll(
+    remote,
+    hasMonthly
+      ? 'SELECT * FROM imm_archived_monthly'
+      : hasDaily
+        ? LEGACY_MONTHS_SQL
+        : `WITH imm_archived_daily AS (${LEGACY_ARCHIVE_SQL}) SELECT * FROM (${LEGACY_MONTHS_SQL})`,
+  );
+  const monthGroups: Array<{ rollupMonth: number; videoId: number }> = [];
+  for (const row of months) {
+    const videoId = videoIdMap.get(Number(row.video_id));
+    const key = `${row.video_id}:${row.rollup_month}`;
+    if (
+      videoId === undefined ||
+      overlappingMonths.has(key) ||
+      localMonth.get(videoId, row.rollup_month, videoId, row.rollup_month)
+    )
+      continue;
+    if (
+      !insertMonth.run(
+        row.rollup_month,
+        videoId,
+        row.through_day,
+        row.total_sessions,
+        row.total_active_min,
+        row.total_lines_seen,
+        row.total_tokens_seen,
+        row.total_cards,
+      ).changes
+    )
+      continue;
+    copiedMonths.set(key, Number(row.through_day));
+    monthGroups.push({ videoId, rollupMonth: Number(row.rollup_month) });
+    summary.monthlyRollupsCopied++;
+  }
+  const monthCoversDay = local.query(
+    'SELECT 1 FROM imm_archived_monthly WHERE video_id=? AND rollup_month=? AND through_day>=?',
   );
   const rows = selectAll(
     remote,
-    tableExists(remote, 'imm_archived_daily')
-      ? 'SELECT * FROM imm_archived_daily'
-      : LEGACY_ARCHIVE_SQL,
+    hasDaily ? 'SELECT * FROM imm_archived_daily' : LEGACY_ARCHIVE_SQL,
   );
   const insertArchive = local.query(`INSERT OR IGNORE INTO imm_archived_daily
     (rollup_day,video_id,total_sessions,total_active_min,total_lines_seen,total_tokens_seen,total_cards,lookups,hits)
     VALUES(?,?,?,?,?,?,?,?,?)`);
   const copied: RollupGroup[] = [];
   const activeDays = new Set(
-    rows.length
+    rows.length || copiedMonths.size
       ? selectAll(
           local,
           `SELECT DISTINCT ${LOCAL_DAY_EXPR} AS day FROM imm_sessions WHERE ended_at_ms IS NOT NULL
-    UNION SELECT rollup_day FROM imm_archived_daily`,
+    UNION SELECT rollup_day FROM imm_archived_daily
+    UNION SELECT rollup_day FROM imm_archived_sessions`,
         ).map((row) => Number(row.day))
       : [],
   );
@@ -72,6 +131,8 @@ export function copyRemoteOnlyRollups(
     const videoId = videoIdMap.get(Number(row.video_id));
     if (
       videoId === undefined ||
+      overlappingDays.has(`${row.video_id}:${row.rollup_day}`) ||
+      monthCoversDay.get(videoId, toMonthKey(Number(row.rollup_day) * 86400000), row.rollup_day) ||
       localDailyExists.get(row.rollup_day, videoId) ||
       localDaySessions.get(videoId, row.rollup_day)
     )
@@ -91,55 +152,28 @@ export function copyRemoteOnlyRollups(
     )
       continue;
     const rollupDay = Number(row.rollup_day);
+    copiedDays.add(`${row.video_id}:${rollupDay}`);
     activeDays.add(rollupDay);
     copied.push({ videoId, rollupDay, rollupMonth: toMonthKey(rollupDay * 86400000) });
     summary.dailyRollupsCopied++;
+  }
+  const remember = local.query(
+    'INSERT OR IGNORE INTO imm_archived_sessions(session_uuid,video_id,rollup_day) VALUES(?,?,?)',
+  );
+  for (const { session_uuid, video_id, rollup_day } of identities) {
+    const through = copiedMonths.get(`${video_id}:${toMonthKey(Number(rollup_day) * 86400000)}`);
+    if (
+      copiedDays.has(`${video_id}:${rollup_day}`) ||
+      (through !== undefined && Number(rollup_day) <= through)
+    ) {
+      activeDays.add(Number(rollup_day));
+      remember.run(session_uuid, videoIdMap.get(Number(video_id)), rollup_day);
+    }
   }
   if (activeDays.size > initialDays) {
     local
       .query('UPDATE imm_lifetime_global SET active_days=active_days+? WHERE global_id=1')
       .run(activeDays.size - initialDays);
   }
-  refreshRollupsForGroupsInTransaction({ prepare: (sql) => local.query(sql) }, copied);
-
-  const localMonthlyExists = local.query(
-    'SELECT 1 FROM imm_monthly_rollups WHERE rollup_month = ? AND video_id = ? LIMIT 1',
-  );
-  const insertMonthly = local.query(
-    `INSERT INTO imm_monthly_rollups (
-       rollup_month, video_id, total_sessions, total_active_min, total_lines_seen,
-       total_tokens_seen, total_cards, CREATED_DATE, LAST_UPDATE_DATE
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  );
-  // When every session is available its month will be calculated locally.
-  // A peer across a timezone boundary may have stored a different month.
-  const historicalMonths = selectAll(
-    remote,
-    `WITH retained AS (
-    SELECT video_id,COUNT(*) AS sessions FROM imm_sessions WHERE ended_at_ms IS NOT NULL GROUP BY video_id
-  )
-  SELECT r.* FROM imm_monthly_rollups r
-  LEFT JOIN retained c USING(video_id)
-  LEFT JOIN imm_lifetime_media m USING(video_id)
-  WHERE c.sessions IS NULL OR m.total_sessions>c.sessions`,
-  );
-  for (const row of historicalMonths) {
-    if (row.video_id === null) continue;
-    const localVideoId = videoIdMap.get(Number(row.video_id));
-    if (localVideoId === undefined) continue;
-    if (localMonthlyExists.get(row.rollup_month, localVideoId)) continue;
-    if (localMonthSessions.get(localVideoId, row.rollup_month)) continue;
-    insertMonthly.run(
-      row.rollup_month,
-      localVideoId,
-      row.total_sessions,
-      row.total_active_min,
-      row.total_lines_seen,
-      row.total_tokens_seen,
-      row.total_cards,
-      row.CREATED_DATE,
-      row.LAST_UPDATE_DATE,
-    );
-    summary.monthlyRollupsCopied += 1;
-  }
+  refreshRollupsForGroupsInTransaction({ prepare: (sql) => local.query(sql) }, copied, monthGroups);
 }

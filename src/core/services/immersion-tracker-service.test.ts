@@ -8,7 +8,11 @@ import { toDbTimestamp } from './immersion-tracker/query-shared';
 import { repairJellyfinStreamVideoLinks } from './immersion-tracker/jellyfin-link-repair';
 import { createCoverArtFetcher } from './anilist/cover-art-fetcher';
 import { upsertCoverArt } from './immersion-tracker/query-maintenance';
-import { pruneRawRetention, runRollupMaintenance } from './immersion-tracker/maintenance';
+import {
+  pruneRawRetention,
+  pruneRollupRetention,
+  runRollupMaintenance,
+} from './immersion-tracker/maintenance';
 import { recoverPlayback } from './immersion-tracker/playback-writer';
 import { mergeSnapshotIntoDb } from './stats-sync/merge';
 import { createDbSnapshot } from './stats-sync/shared';
@@ -5896,6 +5900,114 @@ test('buffered playback finishing after a later session refreshes trends and cou
     db.close();
     tracker.destroy();
     other.destroy();
+    cleanupDbPath(dbPath);
+  }
+});
+
+test('sync remembers expired sessions and keeps monthly history after daily retention', async () => {
+  const dbPath = makeDbPath();
+  const peerPath = dbPath + '.peer';
+  const Tracker = await loadTrackerCtor();
+  const previous = globalThis.__subminerTestNowMs;
+  const day = 86400000;
+  const jan5 = Date.UTC(2026, 0, 5, 12);
+  const db = new Database(dbPath);
+  const play = (file: string, at: number, cards: number) => {
+    globalThis.__subminerTestNowMs = at;
+    const tracker = new Tracker({ dbPath: file });
+    try {
+      tracker.handleMediaChange('/same.mkv', 'Same');
+      tracker.recordCardsMined(cards);
+      tracker.handleMediaChange(null, null);
+    } finally {
+      tracker.destroy();
+    }
+  };
+  const expire = (file: DatabaseSync, now: number) => {
+    file.exec('PRAGMA foreign_keys=ON');
+    pruneRawRetention(file, now, {
+      eventsRetentionMs: Infinity,
+      telemetryRetentionMs: Infinity,
+      sessionsRetentionMs: day,
+    });
+  };
+  try {
+    play(peerPath, jan5, 3);
+    new Tracker({ dbPath }).destroy();
+    for (let i = 0; i < 3; i++) {
+      assert.equal(mergeSnapshotIntoDb(dbPath, peerPath).sessionsMerged, i === 0 ? 1 : 0);
+      expire(db, jan5 + 2 * day);
+      for (const table of ['imm_lifetime_global', 'imm_daily_rollups', 'imm_monthly_rollups']) {
+        assert.deepEqual(db.prepare('SELECT total_sessions,total_cards FROM ' + table).all(), [
+          { total_sessions: 1, total_cards: 3 },
+        ]);
+      }
+    }
+    play(dbPath, jan5 + 15 * day, 5);
+    expire(db, jan5 + 20 * day);
+    pruneRollupRetention(db, jan5 + 35 * day, {
+      dailyRollupRetentionMs: 30 * day,
+      monthlyRollupRetentionMs: 365 * day,
+    });
+    runRollupMaintenance(db, true);
+    assert.deepEqual(db.prepare('SELECT total_cards FROM imm_daily_rollups').all(), [
+      { total_cards: 5 },
+    ]);
+    assert.deepEqual(db.prepare('SELECT total_cards FROM imm_monthly_rollups').all(), [
+      { total_cards: 8 },
+    ]);
+    pruneRollupRetention(db, jan5 + 60 * day, {
+      dailyRollupRetentionMs: 30 * day,
+      monthlyRollupRetentionMs: 365 * day,
+    });
+    play(peerPath, jan5 + 12 * day, 2);
+    const peer = new Database(peerPath);
+    try {
+      expire(peer, jan5 + 60 * day);
+    } finally {
+      peer.close();
+    }
+    assert.equal(mergeSnapshotIntoDb(dbPath, peerPath).dailyRollupsCopied, 0);
+    assert.deepEqual(db.prepare('SELECT total_cards FROM imm_monthly_rollups').all(), [
+      { total_cards: 8 },
+    ]);
+  } finally {
+    globalThis.__subminerTestNowMs = previous;
+    db.close();
+    cleanupDbPath(dbPath);
+  }
+});
+
+test('startup schedules a timezone rebuild outside the tracker and leaves cleanup idle', async () => {
+  const dbPath = makeDbPath();
+  const Tracker = await loadTrackerCtor();
+  const db = new Database(dbPath);
+  let tracker: ImmersionTrackerService | undefined;
+  try {
+    new Tracker({ dbPath }).destroy();
+    db.exec(`UPDATE imm_rollup_state SET state_value='Previous/Zone' WHERE state_key='rollup_timezone';
+    INSERT OR REPLACE INTO imm_rollup_state VALUES('v29_lookup_cleanup_pending','1')`);
+    const pending = () =>
+      Boolean(
+        db
+          .prepare(
+            "SELECT 1 FROM imm_rollup_state WHERE state_key='rollup_timezone' AND state_value='Previous/Zone'",
+          )
+          .get(),
+      );
+    tracker = new Tracker({ dbPath });
+    assert.ok(pending());
+    await waitForCondition(() => !pending(), 4500);
+    assert.ok(
+      db
+        .prepare(
+          "SELECT 1 FROM imm_rollup_state WHERE state_key='v29_lookup_cleanup_pending' AND state_value='1'",
+        )
+        .get(),
+    );
+  } finally {
+    tracker?.destroy();
+    db.close();
     cleanupDbPath(dbPath);
   }
 });

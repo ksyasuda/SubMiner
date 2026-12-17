@@ -59,14 +59,22 @@ Playback, dashboard edits, local sync and shutdown can terminate the child durin
 vacuum. The [playback writer](../../src/core/services/immersion-tracker/playback-writer.ts)
 buffers each session until its transaction succeeds. Final events, counters and
 lifetime summaries commit together with the affected daily and monthly totals.
-Daily and monthly totals use retained sessions plus the expired portion of each
-video and day in `imm_archived_daily`. Retention moves counters there before
-deleting sessions and prunes them with daily history. Schema 29 initializes
-the archive from earlier daily totals and the lifetime ledger. A timezone
-change regroups retained sessions and keeps expired activity on its saved date.
-Sync copies missing archived days before merging retained sessions. For an
-overlapping video and day, the local aggregate wins because the expired
-sessions have no identifiers to deduplicate.
+
+[Retention](../../src/core/services/immersion-tracker/rollup-archive.ts) moves
+expired counters into `imm_archived_daily` and then `imm_archived_monthly` as
+daily history expires. Each counter contributes once. Schema 29 infers older
+history from saved totals and retained sessions. A timezone change schedules
+a cancellable child process to regroup retained sessions from their final
+counters. Only active sessions need telemetry. The transaction updates the
+saved timezone after rebuilding and applying retention.
+
+For each newly expired session, `imm_archived_sessions` keeps its UUID, video
+ID and local day for the lifetime of the video. Sync and recovery check these
+IDs before replay. Sync copies disjoint archived totals and their IDs before
+merging retained sessions. Local totals win when archives overlap or a month
+no longer has enough daily detail to rule out overlap. Older databases cannot
+recover the UUIDs of sessions that were already pruned.
+
 If shutdown cannot flush, tracker startup, CLI migration or a compaction run
 replays private files in `<db>.pending/` by session UUID before
 reconciling interrupted sessions. After detecting a dead owner, reconciliation

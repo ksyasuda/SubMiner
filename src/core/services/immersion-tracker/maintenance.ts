@@ -1,5 +1,5 @@
 import { immediateTransaction, type DatabaseSync } from './sqlite';
-import { archiveExpiredSessions, SESSION_DAY_SQL } from './rollup-archive';
+import { archiveExpiredDays, archiveExpiredSessions, SESSION_DAY_SQL } from './rollup-archive';
 import { nowMs } from './time';
 import {
   forEachIdChunk,
@@ -109,17 +109,22 @@ export function pruneRawRetention(
   };
 }
 
+export interface RollupRetention {
+  dailyRollupRetentionMs: number;
+  monthlyRollupRetentionMs: number;
+}
+
 export function pruneRollupRetention(
   db: DatabaseSync,
   currentMs: number,
-  policy: {
-    dailyRollupRetentionMs: number;
-    monthlyRollupRetentionMs: number;
-  },
+  policy: RollupRetention,
 ): { deletedDailyRows: number; deletedMonthlyRows: number } {
   if (Number.isFinite(policy.dailyRollupRetentionMs)) {
-    db.prepare('DELETE FROM imm_archived_daily WHERE rollup_day < ?').run(
-      Math.floor((currentMs - policy.dailyRollupRetentionMs) / DAILY_MS),
+    archiveExpiredDays(db, Math.floor((currentMs - policy.dailyRollupRetentionMs) / DAILY_MS));
+  }
+  if (Number.isFinite(policy.monthlyRollupRetentionMs)) {
+    db.prepare('DELETE FROM imm_archived_monthly WHERE rollup_month < ?').run(
+      toMonthKey(currentMs - policy.monthlyRollupRetentionMs),
     );
   }
   const deletedDailyRows = Number.isFinite(policy.dailyRollupRetentionMs)
@@ -168,8 +173,9 @@ function saveRollupZone(db: DatabaseSync, zone: string): void {
   ).run(zone);
 }
 
-// Both periods have the same two disjoint inputs. The archived rows keep
-// their original calendar dates. Retained sessions use the current local date.
+// Archived counters keep their original dates. Retained sessions use the
+// current timezone. Only active sessions need a telemetry scan. Daily queries
+// pass a null month to exclude counters that outlived their daily detail.
 const ROLLUP_TOTALS_SQL = `
   WITH metrics(sessions,minutes,lines,tokens,cards,lookups,hits) AS (
     SELECT total_sessions,total_active_min,total_lines_seen,total_tokens_seen,total_cards,lookups,hits
@@ -179,9 +185,12 @@ const ROLLUP_TOTALS_SQL = `
       COALESCE(MAX(t.lines_seen),s.lines_seen,0),COALESCE(MAX(t.tokens_seen),s.tokens_seen,0),
       COALESCE(MAX(t.cards_mined),s.cards_mined,0),COALESCE(MAX(t.lookup_count),s.lookup_count,0),
       COALESCE(MAX(t.lookup_hits),s.lookup_hits,0)
-    FROM imm_sessions s LEFT JOIN imm_session_telemetry t ON t.session_id=s.session_id
+    FROM imm_sessions s LEFT JOIN imm_session_telemetry t ON t.session_id=CASE WHEN s.ended_at_ms IS NULL THEN s.session_id END
     WHERE s.video_id=? AND ${SESSION_DAY_SQL}>=? AND ${SESSION_DAY_SQL}<?
     GROUP BY s.session_id
+    UNION ALL
+    SELECT total_sessions,total_active_min,total_lines_seen,total_tokens_seen,total_cards,NULL,NULL
+    FROM imm_archived_monthly WHERE video_id=? AND rollup_month=?
   ), totals AS (
     SELECT SUM(sessions) sessions,SUM(minutes) minutes,SUM(lines) lines,SUM(tokens) tokens,
       SUM(cards) cards,SUM(lookups) lookups,SUM(hits) hits FROM metrics
@@ -227,6 +236,8 @@ function upsertDailyRollupsForGroups(
       videoId,
       rollupDay,
       rollupDay + 1,
+      videoId,
+      null,
       rollupDay,
       videoId,
       rollupNowMs,
@@ -274,6 +285,8 @@ function upsertMonthlyRollupsForGroups(
       videoId,
       firstDay,
       nextMonth,
+      videoId,
+      rollupMonth,
       rollupMonth,
       videoId,
       rollupNowMs,
@@ -326,8 +339,9 @@ export function refreshSessionRollups(
 export function refreshRollupsForGroupsInTransaction(
   db: Pick<DatabaseSync, 'prepare'>,
   groups: RollupGroup[],
+  extraMonths: Array<{ rollupMonth: number; videoId: number }> = [],
 ): void {
-  if (groups.length === 0) {
+  if (!groups.length && !extraMonths.length) {
     return;
   }
 
@@ -338,12 +352,10 @@ export function refreshRollupsForGroupsInTransaction(
       videoId: group.videoId,
     })),
   );
-  const monthlyGroups = dedupeGroups(
-    groups.map((group) => ({
-      rollupMonth: group.rollupMonth,
-      videoId: group.videoId,
-    })),
-  );
+  const monthlyGroups = dedupeGroups([
+    ...extraMonths,
+    ...groups.map(({ rollupMonth, videoId }) => ({ rollupMonth, videoId })),
+  ]);
   const deleteDailyStmt = db.prepare(
     'DELETE FROM imm_daily_rollups WHERE rollup_day = ? AND video_id = ?',
   );
@@ -374,10 +386,10 @@ function getAffectedRollupGroups(
             CAST(julianday(s.started_at_ms / 1000, 'unixepoch', 'localtime') - 2440587.5 AS INTEGER) AS rollup_day,
             CAST(strftime('%Y%m', s.started_at_ms / 1000, 'unixepoch', 'localtime') AS INTEGER) AS rollup_month,
             s.video_id AS video_id
-          FROM imm_session_telemetry t
-          JOIN imm_sessions s
-            ON s.session_id = t.session_id
-          WHERE t.sample_ms >= ?
+          FROM imm_sessions s
+          WHERE s.session_id IN (
+            SELECT t.session_id FROM imm_session_telemetry t WHERE t.sample_ms >= ?
+          )
         `,
       )
       .all(lastRollupSampleMs) as unknown as RollupGroupRow[]
@@ -404,16 +416,31 @@ function dedupeGroups<T extends { rollupDay?: number; rollupMonth?: number; vide
   return result;
 }
 
-export function runRollupMaintenance(db: DatabaseSync, forceRebuild = false): void {
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+function savedRollupZone(db: DatabaseSync): string | undefined {
   const previous = db
     .prepare("SELECT state_value FROM imm_rollup_state WHERE state_key='rollup_timezone'")
     .get() as RollupStateRow | undefined;
-  if (forceRebuild || (previous && previous.state_value !== zone)) {
+  return previous?.state_value;
+}
+
+export function rollupZoneChanged(db: DatabaseSync): boolean {
+  const previous = savedRollupZone(db);
+  return previous !== undefined && previous !== Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+export function runRollupMaintenance(
+  db: DatabaseSync,
+  forceRebuild = false,
+  retention?: RollupRetention,
+): void {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const previous = savedRollupZone(db);
+  if (forceRebuild || (previous && previous !== zone)) {
     // Only a change of timezone can move existing sessions between calendar
     // buckets. Revisit the old dates too, including the previous month.
     immediateTransaction(db, () => {
       rebuildRollupsInTransaction(db);
+      if (retention) pruneRollupRetention(db, nowMs(), retention);
       saveRollupZone(db, zone);
     });
     return;

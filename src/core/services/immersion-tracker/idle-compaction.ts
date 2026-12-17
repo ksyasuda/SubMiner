@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { rollupZoneChanged, type RollupRetention } from './maintenance';
 import { cleanupPending, vacuumDue } from './compaction';
 import { isDatabaseBusy, type DatabaseSync } from './sqlite';
 
@@ -11,10 +12,17 @@ export function runCompactionWorker(
   dbPath: string,
   intervalMs: number,
   signal: AbortSignal,
+  rollupRetention?: RollupRetention,
 ): Promise<boolean> {
   return new Promise((resolve, reject) => {
     const script = path.join(__dirname, 'compaction-child' + path.extname(__filename));
-    const child = spawn(process.execPath, [script, dbPath, String(intervalMs)], {
+    const args = [script, dbPath, String(intervalMs)];
+    if (rollupRetention)
+      args.push(
+        String(rollupRetention.dailyRollupRetentionMs),
+        String(rollupRetention.monthlyRollupRetentionMs),
+      );
+    const child = spawn(process.execPath, args, {
       env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
       stdio: ['ignore', 'ignore', 'pipe'],
       windowsHide: true,
@@ -59,6 +67,7 @@ export class IdleCompaction {
       dbPath: string;
       intervalMs: number;
       idleMs?: number;
+      rollupRetention?: RollupRetention;
       idle: () => boolean;
       warn: (error: unknown) => void;
     },
@@ -114,7 +123,20 @@ export class IdleCompaction {
     const controller = new AbortController();
     this.controller = controller;
     let retry = false;
+    let rebuilt = false;
     try {
+      // A timezone change should start promptly without bringing VACUUM
+      // forward. A cancelled rebuild leaves the old zone for the next idle run.
+      if (this.options.rollupRetention && rollupZoneChanged(db)) {
+        rebuilt = await runCompactionWorker(
+          dbPath,
+          intervalMs,
+          controller.signal,
+          this.options.rollupRetention,
+        );
+        retry = !rebuilt;
+        return;
+      }
       if (!cleanupPending(db) && !vacuumDue(db, intervalMs, Date.now())) return;
       retry = !(await runCompactionWorker(dbPath, intervalMs, controller.signal));
     } catch (error) {
@@ -122,6 +144,7 @@ export class IdleCompaction {
       warn(error);
     } finally {
       this.controller = undefined;
+      if (rebuilt) this.schedule();
       if (controller.signal.aborted || !retry) this.retryMs = this.options.idleMs ?? IDLE_MS;
       if (retry && !this.stopped && idle()) {
         this.schedule(this.retryMs);

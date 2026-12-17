@@ -241,6 +241,10 @@ function recoverPendingPlayback(
           throw new Error('Invalid pending session');
         validatePendingPlayback(session);
         immediateTransaction(db, () => {
+          if (
+            db.prepare('SELECT 1 FROM imm_archived_sessions WHERE session_uuid=?').get(session.uuid)
+          )
+            return;
           const existing = db
             .prepare(
               'SELECT session_id,video_id,ended_at_ms FROM imm_sessions WHERE session_uuid=?',

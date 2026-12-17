@@ -22,6 +22,7 @@ import {
   pruneRawRetention,
   pruneRollupRetention,
   runOptimizeMaintenance,
+  rollupZoneChanged,
   runRollupMaintenance,
 } from './immersion-tracker/maintenance';
 import { hasLegacyLookupEvents } from './immersion-tracker/compaction';
@@ -627,6 +628,10 @@ export class ImmersionTrackerService {
         db: this.db,
         dbPath: this.dbPath,
         intervalMs: this.vacuumIntervalMs,
+        rollupRetention: {
+          dailyRollupRetentionMs: this.dailyRollupRetentionMs,
+          monthlyRollupRetentionMs: this.monthlyRollupRetentionMs,
+        },
         idle: () =>
           !this.finished.length &&
           !this.sessionState &&
@@ -2464,6 +2469,10 @@ export class ImmersionTrackerService {
   }
 
   private runRollupMaintenance(forceRebuild = false): void {
+    if (!forceRebuild && this.dbPath !== ':memory:' && rollupZoneChanged(this.db)) {
+      this.compaction.schedule(0);
+      return;
+    }
     runRollupMaintenance(this.db, forceRebuild);
   }
 

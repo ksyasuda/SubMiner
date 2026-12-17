@@ -86,7 +86,9 @@ export function mergeSessions(
   summary: SyncMergeSummary,
 ): SessionMergeResult {
   const newSessionIds: number[] = [];
-  const uuidExists = local.query('SELECT session_id FROM imm_sessions WHERE session_uuid = ?');
+  const uuidExists = local.query(
+    `SELECT 1 FROM imm_sessions WHERE session_uuid = ? UNION ALL SELECT 1 FROM imm_archived_sessions WHERE session_uuid = ? LIMIT 1`,
+  );
 
   const remoteSessions = selectAll(
     remote,
@@ -102,7 +104,7 @@ export function mergeSessions(
       summary.activeSessionsSkipped += 1;
       continue;
     }
-    if (uuidExists.get(session.session_uuid)) {
+    if (uuidExists.get(session.session_uuid, session.session_uuid)) {
       summary.sessionsAlreadyPresent += 1;
       continue;
     }

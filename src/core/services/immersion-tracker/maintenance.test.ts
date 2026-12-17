@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Database } from './sqlite';
 import { pruneRawRetention, pruneRollupRetention, toMonthKey } from './maintenance';
+import { ensureRollupArchive } from './rollup-archive';
 import { ensureSchema } from './storage';
 import { toDbTimestamp } from './query-shared';
 
@@ -62,6 +63,49 @@ test('changing timezone moves a session across month boundaries without duplicat
   } finally {
     db.close();
     cleanupDbPath(dbPath);
+  }
+});
+
+test('legacy daily history survives a missing or rebuilt lifetime ledger and later lookups', () => {
+  const db = new Database(':memory:');
+  try {
+    ensureSchema(db);
+    const date = Date.UTC(2026, 0, 16, 12);
+    const day = Math.floor(date / 86400000);
+    db.exec(`DROP TABLE imm_archived_sessions;
+      DROP TABLE imm_archived_monthly;
+      DROP TABLE imm_archived_daily;
+      INSERT INTO imm_videos(video_id,video_key,canonical_title,source_type,duration_ms)
+        VALUES(1,'a','A',1,0),(2,'b','B',1,0);
+      INSERT INTO imm_sessions(session_id,session_uuid,video_id,started_at_ms,ended_at_ms,status)
+        VALUES(1,'a',1,'${date}','${date}',2),(2,'b',2,'${date}','${date}',2);
+      INSERT INTO imm_lifetime_media(video_id,total_sessions) VALUES(1,1);
+      INSERT INTO imm_daily_rollups(rollup_day,video_id,total_sessions,total_cards)
+        VALUES(${day - 5},1,1,3),(${day - 5},2,1,4);
+      INSERT INTO imm_monthly_rollups(rollup_month,video_id,total_sessions,total_cards)
+        VALUES(202601,1,3,8);`);
+    ensureRollupArchive(db);
+    assert.deepEqual(
+      db.prepare('SELECT total_cards FROM imm_archived_daily ORDER BY video_id').all(),
+      [{ total_cards: 3 }, { total_cards: 4 }],
+    );
+    assert.deepEqual(db.prepare('SELECT total_cards FROM imm_archived_monthly').all(), [
+      { total_cards: 5 },
+    ]);
+    const earlier = date - 5 * 86400000;
+    db.exec(`INSERT INTO imm_sessions(session_id,session_uuid,video_id,started_at_ms,ended_at_ms,status,lookup_count,lookup_hits)
+      VALUES(3,'c',1,'${earlier}','${earlier}',2,7,5)`);
+    pruneRawRetention(db, date, {
+      eventsRetentionMs: Infinity,
+      telemetryRetentionMs: Infinity,
+      sessionsRetentionMs: 86400000,
+    });
+    assert.deepEqual(
+      db.prepare('SELECT lookups,hits FROM imm_archived_daily WHERE video_id=1').all(),
+      [{ lookups: 7, hits: 5 }],
+    );
+  } finally {
+    db.close();
   }
 });
 
