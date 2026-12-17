@@ -63,10 +63,16 @@ lifetime summaries commit together with the affected daily and monthly totals.
 [Retention](../../src/core/services/immersion-tracker/rollup-archive.ts) moves
 expired counters into `imm_archived_daily` and then `imm_archived_monthly` as
 daily history expires. Each counter contributes once. Schema 29 infers older
-history from saved totals and retained sessions. A timezone change schedules
+history from saved totals and retained sessions. Older rollups lack a timezone.
+When lifetime totals show no additional sessions, the upgrade checks which
+dates the retained timestamps could have represented before treating a daily
+or monthly surplus as expired activity.
+
+The first upgrade with legacy rollups and subsequent timezone changes schedule
 a cancellable child process to regroup retained sessions from their final
-counters. Only active sessions need telemetry. The transaction updates the
-saved timezone after rebuilding and applying retention.
+counters. It revisits old months even if their daily rows have expired. Only
+active sessions need telemetry. The transaction updates the saved timezone
+after rebuilding and applying retention.
 
 For each newly expired session, `imm_archived_sessions` keeps its UUID, video
 ID and local day for the lifetime of the video. Sync and recovery check these

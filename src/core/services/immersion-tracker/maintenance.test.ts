@@ -66,6 +66,71 @@ test('changing timezone moves a session across month boundaries without duplicat
   }
 });
 
+test('upgrading UTC rollups in Tokyo moves retained sessions without archiving their old dates', () => {
+  const dbPath = makeDbPath();
+  const db = new Database(dbPath);
+  try {
+    ensureSchema(db);
+    const mid = Date.UTC(2026, 0, 5, 20);
+    const end = Date.UTC(2026, 0, 31, 20);
+    // The second video only has monthly history. Neither session has telemetry
+    // left to trigger an incremental refresh.
+    db.exec(`DROP TABLE imm_archived_sessions;
+      DROP TABLE imm_archived_monthly;
+      DROP TABLE imm_archived_daily;
+      DELETE FROM imm_schema_version;
+      INSERT INTO imm_schema_version VALUES(28,'0');
+      INSERT INTO imm_videos(video_id,video_key,canonical_title,source_type,duration_ms)
+        VALUES(1,'daily','Daily',1,0),(2,'monthly','Monthly',1,0);
+      INSERT INTO imm_sessions(session_uuid,video_id,started_at_ms,ended_at_ms,status,cards_mined)
+        VALUES('daily',1,'${mid}','${mid}',2,3),('monthly',2,'${end}','${end}',2,4);
+      INSERT INTO imm_lifetime_media(video_id,total_sessions,total_cards) VALUES(1,1,3),(2,1,4);
+      INSERT INTO imm_daily_rollups(rollup_day,video_id,total_sessions,total_cards)
+        VALUES(${Math.floor(mid / 86400000)},1,1,3);
+      INSERT INTO imm_monthly_rollups(rollup_month,video_id,total_sessions,total_cards)
+        VALUES(202601,1,1,3),(202601,2,1,4)`);
+    execFileSync(
+      process.execPath,
+      [
+        '-e',
+        `const db = new (require('libsql'))(process.argv[1]);
+         require(process.argv[2]).ensureSchema(db);
+         const maintenance = require(process.argv[3]);
+         maintenance.runRollupMaintenance(db);
+         maintenance.runRollupMaintenance(db);
+         db.close();`,
+        dbPath,
+        require.resolve('./storage'),
+        require.resolve('./maintenance'),
+      ],
+      { env: { ...process.env, TZ: 'Asia/Tokyo' } },
+    );
+    assert.deepEqual(db.prepare('SELECT * FROM imm_archived_daily').all(), []);
+    assert.deepEqual(db.prepare('SELECT * FROM imm_archived_monthly').all(), []);
+    assert.deepEqual(
+      db.prepare('SELECT rollup_day,total_cards FROM imm_daily_rollups ORDER BY video_id').all(),
+      [
+        { rollup_day: Math.floor(mid / 86400000) + 1, total_cards: 3 },
+        { rollup_day: Math.floor(end / 86400000) + 1, total_cards: 4 },
+      ],
+    );
+    assert.deepEqual(
+      db
+        .prepare(
+          'SELECT rollup_month,total_sessions,total_cards FROM imm_monthly_rollups ORDER BY video_id',
+        )
+        .all(),
+      [
+        { rollup_month: 202601, total_sessions: 1, total_cards: 3 },
+        { rollup_month: 202602, total_sessions: 1, total_cards: 4 },
+      ],
+    );
+  } finally {
+    db.close();
+    cleanupDbPath(dbPath);
+  }
+});
+
 test('legacy daily history survives a missing or rebuilt lifetime ledger and later lookups', () => {
   const db = new Database(':memory:');
   try {

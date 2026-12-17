@@ -483,7 +483,13 @@ export function runRollupMaintenance(
 }
 
 export function rebuildRollupsInTransaction(db: DatabaseSync): void {
-  // Do not clear monthly-only history whose raw and daily rows have expired.
+  // A legacy timezone shift can leave an old month with no daily rows.
+  // Recompute it too, including any monthly-only history in the archive.
+  const months = db
+    .prepare(
+      'SELECT rollup_month AS rollupMonth,video_id AS videoId FROM imm_monthly_rollups WHERE video_id IS NOT NULL',
+    )
+    .all() as Array<{ rollupMonth: number; videoId: number }>;
   const groups = db
     .prepare(
       `SELECT rollup_day,video_id FROM imm_daily_rollups WHERE video_id IS NOT NULL
@@ -498,6 +504,7 @@ export function rebuildRollupsInTransaction(db: DatabaseSync): void {
       rollupMonth: toMonthKey(rollup_day * DAILY_MS),
       videoId: video_id,
     })),
+    months,
   );
   const row = db
     .prepare('SELECT MAX(sample_ms) AS maxSampleMs FROM imm_session_telemetry')

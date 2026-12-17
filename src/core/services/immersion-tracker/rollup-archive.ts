@@ -2,12 +2,30 @@ import { immediateTransaction, type DatabaseSync } from './sqlite';
 
 export const SESSION_DAY_SQL = `CAST(julianday(CAST(s.started_at_ms AS REAL)/1000, 'unixepoch', 'localtime') - 2440587.5 AS INTEGER)`;
 
+// Legacy rollups did not record a timezone. UTC-12, UTC and UTC+14 span
+// every possible calendar date for a timestamp, including date-line moves.
+// Count a session at most once per candidate bucket, excluding its current
+// bucket because it is already subtracted from that total.
+function shiftedSessions(period: 'day' | 'month'): string {
+  const key = (zone: string) =>
+    period === 'day'
+      ? `CAST(julianday(s.started_at_ms/1000,'unixepoch',${zone})-2440587.5 AS INTEGER)`
+      : `CAST(strftime('%Y%m',s.started_at_ms/1000,'unixepoch',${zone}) AS INTEGER)`;
+  return `offsets(zone) AS (VALUES ('-12 hours'), ('+0 hours'), ('+14 hours')),
+    shifted AS (
+      SELECT s.video_id,${key('zone')} AS bucket,COUNT(DISTINCT s.session_id) AS sessions
+      FROM imm_sessions s CROSS JOIN offsets
+      WHERE ${key('zone')} <> ${key("'localtime'")}
+      GROUP BY 1,2
+    )`;
+}
+
 // The first upgrade and snapshots from older trackers have only combined
 // daily totals. Subtract the surviving sessions on a partly expired day.
 // A rebuilt or missing lifetime ledger cannot prove that an older daily
 // row is empty. Use the retained date range as additional evidence.
 export const LEGACY_ARCHIVE_SQL = `
-  WITH retained AS (
+  WITH ${shiftedSessions('day')}, retained AS (
     SELECT s.video_id,${SESSION_DAY_SQL} AS day,COUNT(*) AS sessions,
       SUM(s.active_watched_ms)/60000.0 AS minutes,SUM(s.lines_seen) AS lines,
       SUM(s.tokens_seen) AS tokens,SUM(s.cards_mined) AS cards
@@ -24,9 +42,11 @@ export const LEGACY_ARCHIVE_SQL = `
   LEFT JOIN imm_lifetime_media m ON m.video_id=d.video_id
   LEFT JOIN counts c ON c.video_id=d.video_id
   LEFT JOIN retained r ON r.video_id=d.video_id AND r.day=d.rollup_day
+  LEFT JOIN shifted x ON x.video_id=d.video_id AND x.bucket=d.rollup_day
   WHERE d.total_sessions>COALESCE(r.sessions,0)
     AND (c.sessions IS NULL OR m.total_sessions>c.sessions
-         OR d.rollup_day<c.first_day OR r.sessions IS NOT NULL)`;
+         OR ((d.rollup_day<c.first_day OR r.sessions IS NOT NULL)
+             AND d.total_sessions>COALESCE(r.sessions,0)+COALESCE(x.sessions,0)))`;
 
 // A local epoch day already includes the timezone adjustment.
 const MONTH_SQL = "CAST(strftime('%Y%m',rollup_day*86400,'unixepoch') AS INTEGER)";
@@ -34,7 +54,9 @@ const MONTH_SQL = "CAST(strftime('%Y%m',rollup_day*86400,'unixepoch') AS INTEGER
 // Recover just the part of an older month's totals that is no longer
 // represented by either individual sessions or expired daily counters.
 export const LEGACY_MONTHS_SQL = `
-  WITH detail AS (
+  WITH ${shiftedSessions('month')}, counts AS (
+    SELECT video_id,COUNT(*) AS sessions FROM imm_sessions GROUP BY video_id
+  ), detail AS (
     SELECT rollup_day,video_id,total_sessions,total_active_min,total_lines_seen,total_tokens_seen,total_cards
     FROM imm_archived_daily
     UNION ALL
@@ -52,7 +74,12 @@ export const LEGACY_MONTHS_SQL = `
     MAX(0,m.total_cards-COALESCE(c.cards,0)) AS total_cards
   FROM imm_monthly_rollups m JOIN imm_videos v USING(video_id)
   LEFT JOIN covered c ON c.video_id=m.video_id AND c.month=m.rollup_month
-  WHERE m.total_sessions>COALESCE(c.sessions,0)`;
+  LEFT JOIN shifted x ON x.video_id=m.video_id AND x.bucket=m.rollup_month
+  LEFT JOIN counts n ON n.video_id=m.video_id
+  LEFT JOIN imm_lifetime_media l ON l.video_id=m.video_id
+  WHERE m.total_sessions>COALESCE(c.sessions,0)
+    AND (l.total_sessions>n.sessions
+         OR m.total_sessions>COALESCE(c.sessions,0)+COALESCE(x.sessions,0))`;
 
 // Fold only expired counters. Raw sessions, if retained longer than daily
 // history, are still included directly in month queries.
@@ -99,7 +126,9 @@ export function initializeRollupArchive(db: Pick<DatabaseSync, 'prepare'>): void
     PRIMARY KEY(rollup_day,video_id)
   ) WITHOUT ROWID`,
   ).run();
-  if (db.prepare('SELECT 1 FROM imm_daily_rollups LIMIT 1').get()) {
+  const hasDaily = db.prepare('SELECT 1 FROM imm_daily_rollups LIMIT 1').get();
+  const hasMonthly = db.prepare('SELECT 1 FROM imm_monthly_rollups LIMIT 1').get();
+  if (hasDaily) {
     db.prepare(`INSERT OR IGNORE INTO imm_archived_daily ${LEGACY_ARCHIVE_SQL}`).run();
   }
   // The lifetime ledger outlives both retention windows. Keep the identity,
@@ -118,8 +147,15 @@ export function initializeRollupArchive(db: Pick<DatabaseSync, 'prepare'>): void
     PRIMARY KEY(rollup_month,video_id)
   ) WITHOUT ROWID`,
   ).run();
-  if (db.prepare('SELECT 1 FROM imm_monthly_rollups LIMIT 1').get()) {
+  if (hasMonthly) {
     db.prepare(`INSERT OR IGNORE INTO imm_archived_monthly ${LEGACY_MONTHS_SQL}`).run();
+  }
+  if (hasDaily || hasMonthly) {
+    // An incremental refresh cannot remove old dates, especially after
+    // telemetry expires. Queue the normal background timezone rebuild.
+    db.prepare(
+      "INSERT OR IGNORE INTO imm_rollup_state(state_key,state_value) VALUES('rollup_timezone','unknown')",
+    ).run();
   }
 }
 
