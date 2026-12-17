@@ -1,5 +1,8 @@
 import type { WebContents } from 'electron';
 
+// A main-frame navigation can be handled outside Chromium without loading a document.
+export const NAVIGATION_HANDLED = Symbol('navigation handled');
+
 // Client redirects can abort the initial loadURL promise. Follow the main frame
 // until it reaches a document or fails, before Chromium paints its error page.
 export function loadWebPage(
@@ -20,7 +23,7 @@ export function loadWebPage(
       else resolve();
     }
     function blocked() {
-      finish(new Error('Navigation blocked'));
+      finish(signal?.reason === NAVIGATION_HANDLED ? undefined : new Error('Navigation blocked'));
     }
     function loaded() {
       finish();

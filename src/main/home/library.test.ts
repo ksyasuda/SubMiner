@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm, rename } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, writeFile, rm, rename } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -11,7 +11,8 @@ import { upsertCoverArt } from '../../core/services/immersion-tracker/query-main
 import { createLibrary } from './library';
 import { readNfo } from './sidecars';
 import { libraryDescription } from '../../shared/library-media';
-import { scanFolders } from './scan';
+import type { FileRow } from './library-store';
+import { scanFolders, type SidecarCache } from './scan';
 import { embeddedLabel, folderEpisodes, parseVideos } from './parse';
 import type { HomeUpdate, Show } from '../../home/types';
 
@@ -155,6 +156,48 @@ test('Home reuses parsed files when Stats corrects a match during a scan', async
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test(
+  'a rescan recovers an unreadable episode NFO after only its permissions change',
+  { skip: process.platform === 'win32' || process.getuid?.() === 0 },
+  async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'home-nfo-retry-'));
+    const file = path.join(dir, 'Show S01E01.mp4');
+    const nfo = path.join(dir, 'Show S01E01.nfo');
+    const previous = new Map<string, FileRow>();
+    const sidecars: SidecarCache = new Map();
+    const scan = () =>
+      scanFolders({
+        folders: new Set([dir]),
+        previous,
+        sidecars,
+        parse: parseVideos,
+        cancelled: () => false,
+        mounted: () => true,
+        observe: () => {},
+        offline: () => assert.fail('folder must be readable'),
+        add: (row) => previous.set(row.path, row),
+      });
+    try {
+      await writeFile(file, '');
+      await writeFile(
+        nfo,
+        '<episodedetails><title>Pilot</title><episode>4</episode></episodedetails>',
+        { mode: 0o000 },
+      );
+      await scan();
+      assert.equal(previous.get(file)?.episode, 1);
+      assert.equal(sidecars.has(file), false);
+      await chmod(nfo, 0o600);
+      await scan();
+      assert.equal(previous.get(file)?.episode, 4);
+      assert.equal(previous.get(file)?.label, 'Pilot');
+      assert.equal(sidecars.has(file), true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);
 
 test('NFO text is bounded and malformed line breaks stay plain text', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'home-nfo-'));

@@ -219,7 +219,9 @@ export async function scanFolders(options: {
               ? prior.entry
               : await readNfo(sidecar)
             : null;
-          if (sidecar && entry) options.sidecars?.set(file, { stamp, entry });
+          // The persisted file row also caches the episode number and label.
+          if (entry?.readFailed) stamp += ':unreadable';
+          if (sidecar && entry && !entry.readFailed) options.sidecars?.set(file, { stamp, entry });
           else options.sidecars?.delete(file);
           return {
             file,

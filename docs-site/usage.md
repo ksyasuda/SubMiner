@@ -53,7 +53,7 @@ In mixed folders, give each title its own poster named after the video, such as 
 
 For ambiguous numbers, use `Show - 12.mkv` or `Show S01E12.mkv` to identify an episode. Home treats `Apollo 13.mkv`, `1917.mkv` and `2012.mkv` as separate titles in a Movies or Films folder. In a folder named Shows, TV, Episodes or Series, it treats a trailing number as an episode. A movie NFO takes precedence.
 
-Home reads local Jellyfin artwork such as `poster.jpg`, `folder.png` and season posters such as `season02-poster.jpg`, along with `tvshow.nfo`, `movie.nfo`, `season.nfo` and episode NFO files named after the video. Local details take precedence. A multi-season card uses the series poster, and selecting a season shows its own poster when available. Stats can still match a watched show to AniList or TMDB while keeping your local poster. Changes appear while Home is open. Use **Rescan** if a network folder misses a change.
+Home reads local Jellyfin artwork such as `poster.jpg`, `folder.png` and season posters such as `season02-poster.jpg`, along with `tvshow.nfo`, `movie.nfo`, `season.nfo` and episode NFO files named after the video. Local details take precedence. A multi-season card uses the series poster, and selecting a season shows its own poster when available. Stats can still match a watched show to AniList or TMDB while keeping your local poster. Changes appear while Home is open. Use **Rescan** if a network folder misses a change or after restoring read access to an NFO file.
 
 Home reads episode titles from matching NFO files first, then from filenames such as `Show - S01E01 - Pilot [1080p].mkv` or `Show - 01 - Pilot.mkv`. If only the number is known, Home shows **Episode 1**. If both are missing, it shows the filename. Hover over an episode to see its full path.
 
@@ -61,7 +61,7 @@ For conflicting named releases and extra episodes in overlapping releases, Home 
 
 **Look up artwork, descriptions and episode titles** is on by default. Turn it off before adding folders for local-only indexing. When artwork or a description is missing, Home queues a lookup per show and reuses posters from Stats when available. Successful matches stay in the local database without a time limit. Rescans retry failed poster downloads after 15 minutes and unmatched titles after a day. [Privacy](/privacy) explains what gets sent.
 
-For missing episode titles, Home requests a season at a time from [TMDB](/configuration#tmdb). This works for anime without Jellyfin. Home saves only the missing titles and their season mapping, and Stats uses them for the same files. If the match or numbering is uncertain, Home keeps the episode number. Rescans retry unmatched seasons after a week.
+For missing episode titles, Home requests a season at a time from [TMDB](/configuration#tmdb). This works for anime without Jellyfin. Home saves only the missing titles and their season mapping, and Stats uses them for the same files. If the match or numbering is uncertain, Home keeps the episode number. If a new episode makes an automatic match unreliable, Home drops the unconfirmed titles and keeps manual links. Rescans retry unmatched seasons after a week.
 
 When releases overlap, Home can fill a title if a locally named copy of that episode agrees with TMDB, even if the release has extra episodes. For standalone anime arcs listed under Specials, Home checks the arc name, episode count and numbering together.
 

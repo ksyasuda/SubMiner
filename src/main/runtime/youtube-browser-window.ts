@@ -11,7 +11,7 @@ import {
   type YoutubeBrowserVideoRequest,
   type YoutubeBrowserVideoResult,
 } from './youtube-browser-playback';
-import { loadWebPage } from './load-web-page';
+import { loadWebPage, NAVIGATION_HANDLED } from './load-web-page';
 import { toYoutubeWatchUrl } from './youtube-playback';
 
 /** Persistent partition: cookies (and so the YouTube login) survive app restarts. */
@@ -146,16 +146,17 @@ export function createYoutubeBrowserWindowRuntime(deps: YoutubeBrowserWindowDeps
     });
 
     // Full page loads of a video (e.g. from a redirect) never reach the preload's click hook.
-    const blocked = new AbortController();
+    const navigation = new AbortController();
     function navigate(event: Electron.Event<{ url: string; isMainFrame?: boolean }>) {
       if (event.isMainFrame === false) return;
       const { url } = event;
       if (toYoutubeWatchUrl(url)) {
         event.preventDefault();
         sendVideo({ action: 'play', url }, 'will-navigate');
+        navigation.abort(NAVIGATION_HANDLED);
       } else if (!allowYoutubeNavigation(url)) {
         event.preventDefault();
-        blocked.abort();
+        navigation.abort();
         if (isHttpUrl(url)) deps.openExternal(url);
       }
     }
@@ -202,7 +203,24 @@ export function createYoutubeBrowserWindowRuntime(deps: YoutubeBrowserWindowDeps
       });
     });
 
-    return loadWebPage(webContents, YOUTUBE_BROWSER_HOME_URL, blocked.signal).catch(
+    return loadWebPage(webContents, YOUTUBE_BROWSER_HOME_URL, navigation.signal).then(
+      () => {
+        if (
+          navigation.signal.reason !== NAVIGATION_HANDLED ||
+          webContents.isDestroyed() ||
+          webContents.getURL()
+        )
+          return;
+        // An initial redirect left no page to return to after playback.
+        const page =
+          '<meta name="color-scheme" content="dark"><title>YouTube</title><p>Video sent to mpv.</p><a href="https://www.youtube.com/">Browse YouTube</a>';
+        void webContents
+          .loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(page))
+          .catch((error: unknown) => {
+            if (!webContents.isDestroyed())
+              deps.logWarn('Failed to show YouTube playback notice', error);
+          });
+      },
       (error: unknown) => {
         if (webContents.isDestroyed()) return;
         deps.logWarn('Failed to load YouTube in the browser window', error);

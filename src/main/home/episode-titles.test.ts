@@ -282,6 +282,29 @@ test('a complete animated arc outranks an unrelated exact live title and handles
   assert.equal(requests, 1);
 });
 
+test('an automatic season loses incompatible cached titles and can match again', async () => {
+  const show = series('Show');
+  for (const ep of show.episodes) ep.season = 1;
+  let searches = 0;
+  const client = {
+    search: async () => [{ ...result, tmdbId: ++searches }],
+    getSeason: async () =>
+      new Map([
+        [1, 'Pilot'],
+        [2, 'Finale'],
+      ]),
+  };
+  assert.equal((await resolve(show, client))?.tmdbId, 1);
+  show.episodes.push({ ...show.episodes[0]!, path: '3.mkv', episode: 3 });
+  const rejected = await resolve(show, client);
+  assert.deepEqual(rejected?.titles, {});
+  assert.equal(rejected?.tmdbId, null);
+  assert.ok(rejected.retryAt > Date.now());
+  rejected.retryAt = 0;
+  show.episodes.pop();
+  assert.equal((await resolve(show, client))?.tmdbId, 2);
+});
+
 test('an extra episode permits only titles confirmed by local copies, unless manually linked', async () => {
   const show = series('Show');
   show.episodes = [1, 2, 3, 4].map((episode) => ({

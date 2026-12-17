@@ -1,6 +1,7 @@
 import { lstat, readFile } from 'node:fs/promises';
 import { DOMParser } from '@xmldom/xmldom';
 type Nfo = {
+  readFailed?: true;
   details: {
     name?: string;
     format?: string;
@@ -73,7 +74,8 @@ export async function readNfo(file: string | undefined): Promise<Nfo> {
       }
     }
   } catch {
-    // An optional malformed or unreadable sidecar must not hide a playable file.
+    // Leave unreadable sidecars eligible for retry even if their timestamps stay the same.
+    return { details: {}, readFailed: true };
   }
   return { details: {} };
 }

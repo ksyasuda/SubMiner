@@ -215,10 +215,7 @@ export async function fillEpisodeTitles(
     }
     if (signal.aborted) return;
     if (!isDeepStrictEqual(old, show.episodeTitles?.[season])) continue;
-    if (old?.tmdbId) {
-      entry.tmdbId = old.tmdbId;
-      entry.titles = { ...old.titles, ...entry.titles };
-    }
+    if (old?.manual && old.tmdbId) entry.titles = { ...old.titles, ...entry.titles };
     save(season, entry);
   }
 }
