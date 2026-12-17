@@ -51,12 +51,21 @@ export function libraryCategory(name: string, season?: number | null): LibraryCa
   return 'episode';
 }
 
+// Year detection and cleanup must agree on which tokens describe a release.
+const releaseTag =
+  /\(?(?:BD[ ._]?)?(?:\d{3,4}x\d{3,4}|2160p|1080[pi]|720p|480p|4K|WEB[ ._-]?DL|WEBRip|Blu[ ._-]?Ray|BDRip|HEVC|x26[45]|H[ ._]?26[45]|AV1|AAC|FLAC|(?:8|10)bit)/
+    .source;
+const datedRelease = new RegExp(
+  '[ ._]((?:19|20)\\d{2})(?=[ ._]+(?:' + releaseTag + '|s\\d+e\\d+)(?:\\b|_))',
+  'i',
+);
+const releaseSuffix = new RegExp('(?:^|[ -])' + releaseTag + '\\b.*$', 'i');
+
 // Preserve release-year evidence before stripping the quality or episode marker.
 // A bare title number such as Tokyo 2040 must survive provider matching.
 export function markReleaseYear(title: string) {
-  return title.replace(
-    /[ ._]((?:19|20)\d{2})(?=[ ._]+(?:1080[pi]|720p|2160p|BluRay|WEBRip|s\d+e\d+)(?:\b|_))/i,
-    (match, year: string) => (Number(year) <= new Date().getFullYear() ? ' (' + year + ')' : match),
+  return title.replace(datedRelease, (match, year: string) =>
+    Number(year) <= new Date().getFullYear() ? ' (' + year + ')' : match,
   );
 }
 
@@ -67,10 +76,7 @@ export function cleanReleaseTitle(title: string) {
       .replace(/\s*\[((?:19|20)\d{2})\]/g, ' ($1)')
       .replace(/\s*\[[^\]]*\]/g, ' ')
       .replace(/[._]+/g, ' ')
-      .replace(
-        /(?:^|[ -])\(?(?:BD ?)?(?:\d{3,4}x\d{3,4}|2160p|1080[pi]|720p|480p|4K|WEB[ -]?DL|WEBRip|Blu[ -]?Ray|BDRip|HEVC|x26[45]|H ?26[45]|AV1|AAC|FLAC|(?:8|10)bit)\b.*$/i,
-        '',
-      )
+      .replace(releaseSuffix, '')
       .replace(/\s+[-–]\s*$/, '')
       .replace(/\s+/g, ' ')
       .trim() || title.trim()

@@ -269,14 +269,16 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
           info.retryAt = details ? null : Date.now() + DAY;
         }
         const missing = needsPoster(info);
+        let posterFailed = false;
         for (const url of new Set([...(missing ? [missing] : []), ...missingSeasonPosters(key)])) {
           if (!status.online && selectedPosters.get(key) !== url) continue;
           const image = await (deps.download ?? downloadCoverImage)(url, signal);
           if (signal.aborted) return;
           if (image) store.savePoster(url, image);
-          if (!image) info.retryAt = Date.now() + DAY;
-          else if (info.remote) info.retryAt = null;
+          else posterFailed = true;
         }
+        if (posterFailed) info.retryAt = Date.now() + DAY;
+        else if (info.remote && !needsLookup(key, info)) info.retryAt = null;
       } catch {
         if (signal.aborted) return;
         info.retryAt = Date.now() + 15 * 60000;

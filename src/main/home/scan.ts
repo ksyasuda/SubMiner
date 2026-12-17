@@ -165,7 +165,7 @@ export async function scanFolders(options: {
           allowYearTitles,
           nfo.details.format,
           [...numberedTitles.keys()].filter((title) => numberedTitles.get(title)! > 1).sort(),
-          12,
+          13,
         ]),
       )
       .digest('hex')
@@ -313,6 +313,7 @@ export async function scanFolders(options: {
         });
       }
     }
+    if (options.cancelled()) break;
     // Decide ownership across the whole directory, including other parse batches.
     const titles = new Map(
       rows.filter((item) => !item.companion).map(({ row }) => [row.key, row.title]),
@@ -320,6 +321,7 @@ export async function scanFolders(options: {
     const [only] = titles.values();
     const mixed = titles.size > 1;
     for (const item of rows) {
+      if (options.cancelled()) break;
       if (mixed && item.companion && libraryCategory(path.basename(item.row.path)) === 'credits')
         continue;
       const title = item.companion ? (!mixed && only) || series : null;

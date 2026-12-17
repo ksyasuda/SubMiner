@@ -2362,7 +2362,17 @@ export class ImmersionTrackerService {
     const last = this.db
       .prepare("SELECT state_value FROM imm_rollup_state WHERE state_key='last_vacuum_ms'")
       .get() as { state_value: string } | undefined;
-    if (now - Number(last?.state_value ?? 0) < this.vacuumIntervalMs) return;
+    if (!last) {
+      // A new or upgraded profile has no compaction history. Start its interval
+      // here instead of assuming the entire database is overdue.
+      this.db
+        .prepare(
+          "INSERT OR IGNORE INTO imm_rollup_state (state_key, state_value) VALUES ('last_vacuum_ms', ?)",
+        )
+        .run(now);
+      return;
+    }
+    if (now - Number(last.state_value) < this.vacuumIntervalMs) return;
     this.db.exec('VACUUM');
     this.db
       .prepare("INSERT OR REPLACE INTO imm_rollup_state VALUES ('last_vacuum_ms', ?)")

@@ -70,7 +70,7 @@ export function catalogChanged(db: DatabaseSync) {
 export function pruneLibraryEntries(db: DatabaseSync) {
   db.exec(`DELETE FROM library_titles WHERE key NOT IN (SELECT key FROM home_files UNION SELECT key FROM library_bindings);
         DELETE FROM library_seasons AS s WHERE NOT EXISTS (
-          SELECT 1 FROM home_files f WHERE f.key=s.key AND f.season=s.season
+          SELECT 1 FROM home_files f WHERE f.key=s.key AND COALESCE(f.season,1)=s.season
         ) AND NOT EXISTS (
           SELECT 1 FROM library_bindings b WHERE b.key=s.key AND b.season=s.season
         );

@@ -7,6 +7,7 @@ import { Database } from '../../core/services/immersion-tracker/sqlite';
 import { ensureSchema } from '../../core/services/immersion-tracker/storage';
 import { upsertCoverArt } from '../../core/services/immersion-tracker/query-maintenance';
 import { createLibrary } from './library';
+import { scanFolders } from './scan';
 import { embeddedLabel, folderEpisodes, parseVideos } from './parse';
 import type { HomeUpdate, Show } from '../../home/types';
 
@@ -32,6 +33,81 @@ test('numeric series names do not replace episode numbers', async () => {
     files.map((file) => parsed.get(file)?.episode),
     [1, 2, 1],
   );
+});
+
+test('cancelling a scan during the second batch discards the partial directory', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'home-cancel-'));
+  try {
+    await Promise.all(
+      Array.from({ length: 65 }, (_, i) =>
+        writeFile(path.join(dir, 'Show S01E' + (i + 1) + '.mkv'), ''),
+      ),
+    );
+    let batches = 0;
+    let added = 0;
+    await scanFolders({
+      folders: new Set([dir]),
+      previous: new Map(),
+      mounted: () => true,
+      observe: () => {},
+      offline: () => assert.fail('directory must be available'),
+      parse: (...args) => {
+        batches++;
+        return parseVideos(...args);
+      },
+      cancelled: () => batches === 2,
+      add: () => added++,
+    });
+    assert.equal(batches, 2);
+    assert.equal(added, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('successful season artwork does not clear a failed series poster retry deadline', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'home-poster-retry-'));
+  const dbPath = path.join(dir, 'catalog.sqlite');
+  const folder = path.join(dir, 'Series');
+  const db = new Database(dbPath);
+  try {
+    await mkdir(folder);
+    await writeFile(path.join(folder, 'Series S02E01.mkv'), '');
+    ensureSchema(db);
+    db.exec(`INSERT INTO library_titles(key,data,local) VALUES('series','{"providerId":1,"poster":"https://s4.anilist.co/series.jpg"}','{}');
+      INSERT INTO library_seasons VALUES('series',2,'{"providerId":2,"poster":"https://s4.anilist.co/season.jpg"}');`);
+    const requests: string[] = [];
+    let idle: () => void;
+    const home = createLibrary(dbPath, {
+      lookup: async () => null,
+      download: async (url) => {
+        requests.push(url);
+        return url.endsWith('series.jpg') ? null : Buffer.from([255, 216, 255]);
+      },
+      emit(event) {
+        if (event.type === 'status' && !event.status.pending && !event.status.scanning) idle();
+      },
+    });
+    try {
+      for (let i = 0; i < 2; i++) {
+        const ready = new Promise<void>((resolve) => {
+          idle = resolve;
+        });
+        if (i === 0) home.add([folder]);
+        else home.scan();
+        await ready;
+      }
+      assert.deepEqual(requests, [
+        'https://s4.anilist.co/series.jpg',
+        'https://s4.anilist.co/season.jpg',
+      ]);
+    } finally {
+      home.close();
+    }
+  } finally {
+    db.close();
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test('mixed folders, numeric roots and fractional recaps preserve distinct playback identities', async () => {

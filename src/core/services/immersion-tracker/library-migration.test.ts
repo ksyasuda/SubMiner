@@ -64,13 +64,15 @@ test('deleting the last owner of a season releases only that season and its cove
       VALUES (2,'show season 2','Show Season 2',202);
       INSERT INTO imm_videos(video_id,video_key,anime_id,canonical_title,source_type,duration_ms)
         VALUES (2,'v2',2,'Show',1,100);
-      INSERT INTO home_files(key,title,path,season) VALUES('show','Show','/one',1),('show','Show','/three',3);
+      INSERT INTO home_files(key,title,path,season) VALUES('show','Show','/one',NULL),('show','Show','/three',3);
       INSERT INTO library_bindings VALUES(2,'show',2,0);
       INSERT INTO library_titles(key,data,local) VALUES('show','null','{}');
-      INSERT INTO library_seasons VALUES ('show',2,'{"providerId":202,"poster":"two.jpg"}'),
+      INSERT INTO library_seasons VALUES ('show',1,'{"providerId":101}'),
+        ('show',2,'{"providerId":202,"poster":"two.jpg"}'),
         ('show',3,'{"providerId":303}');`);
     storePoster(db, 'two.jpg', Buffer.from([1, 2]));
     deleteAnime(db, 2);
+    assert.equal(getSeason(db, 'show', 1)?.providerId, 101);
     assert.equal(getSeason(db, 'show', 2), null);
     assert.equal(getSeason(db, 'show', 3)?.providerId, 303);
     assert.ok(!db.prepare('SELECT 1 FROM imm_cover_art_blobs').get());

@@ -103,6 +103,22 @@ test('release tags, numbered films, TV episode titles and credits are distinguis
     assert.deepEqual(lookupTitle(cleanReleaseTitle(file)), { title: 'Perfect Blue', year: 1997 });
   }
   assert.equal(libraryCategory('Perfect Blue 1997 1080px265.mkv'), 'episode');
+  for (const tag of [
+    'WEB-DL',
+    'BDRip',
+    '4K',
+    '480p',
+    'HEVC',
+    'x264',
+    'x265',
+    'AV1',
+    'Blu.Ray',
+    '1920x1080',
+  ]) {
+    const file = 'Spirited.Away.2001.' + tag + '.mkv';
+    assert.equal(libraryCategory(file), 'movie', tag);
+    assert.deepEqual(lookupTitle(cleanReleaseTitle(file)), { title: 'Spirited Away', year: 2001 });
+  }
   assert.equal(libraryCategory('Show.S01E01.2020.1080p[x265].mkv'), 'episode');
   assert.equal(libraryCategory('Show.S01E01.2020.1080p.mkv'), 'episode');
   assert.equal(cleanReleaseTitle('Show - 1080p Bluray 10bit x265 AAC'), 'Show');

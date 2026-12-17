@@ -3533,7 +3533,19 @@ test('applies configurable queue, flush, and retention policy', async () => {
     privateApi.runMaintenance();
     assert.ok(!vacuum.get(), 'compaction must wait for playback to end');
     privateApi.finalizeActiveSession();
+    // SQLite increments the schema version on VACUUM, even with no free pages.
+    const schemaVersion = () =>
+      (privateApi.db.prepare('PRAGMA schema_version').get() as { schema_version: number })
+        .schema_version;
+    const before = schemaVersion();
     privateApi.runMaintenance();
+    assert.ok(vacuum.get());
+    assert.equal(schemaVersion(), before, 'first check only starts the interval');
+    privateApi.db.exec(
+      "UPDATE imm_rollup_state SET state_value='0' WHERE state_key='last_vacuum_ms'",
+    );
+    privateApi.runMaintenance();
+    assert.ok(schemaVersion() > before);
     const last = vacuum.get() as { state_value: string };
     assert.ok(last);
     privateApi.runMaintenance();
