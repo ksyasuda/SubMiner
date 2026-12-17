@@ -694,6 +694,21 @@ test('raw retention keeps rollups and rollup retention prunes them separately', 
   }
 });
 
+test('a split timezone shift carries the remaining shortfall through a balanced day', () => {
+  checkLegacyUpgrade({
+    zone: 'Etc/GMT+12',
+    history: [
+      ['2026-01-11', 3, '2026-01-10T13:00Z'],
+      ['2026-01-12', 7, '2026-01-11T11:00Z'],
+      ['2026-01-12', 11, '2026-01-11T13:00Z'],
+    ],
+    expected: [
+      ['2026-01-10', 2, 10],
+      ['2026-01-11', 1, 11],
+    ],
+  });
+});
+
 test('legacy shifts spend each missing session once and carry its own metrics', () => {
   checkLegacyUpgrade({
     zone: 'Etc/GMT+12',

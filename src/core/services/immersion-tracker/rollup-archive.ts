@@ -78,22 +78,14 @@ function shiftedSessions(period: 'day' | 'month'): string {
       FROM candidates x JOIN ${table} r ON r.video_id=x.video_id AND r.rollup_${period}=x.bucket
       LEFT JOIN covered c ON c.video_id=x.video_id AND c.${period}=x.bucket
       WHERE r.total_sessions>=COALESCE(c.sessions,0)
-    ), shortfalls(video_id,local_period,missing) AS (
-      SELECT video_id,local_period,missing FROM balance WHERE missing>0
-      UNION
-      SELECT b.video_id,b.local_period,MIN(f.missing,x.sessions)
-      FROM shortfalls f JOIN directions x USING(video_id,local_period)
-      JOIN balance b ON b.video_id=x.video_id AND b.local_period=x.bucket
-      WHERE b.missing=0 AND x.preference=1
     ), ranked AS (
       -- Give each saved date only as many sessions as it can represent.
-      SELECT p.*,f.missing,x.preference,x.capacity,ROW_NUMBER() OVER (
+      SELECT p.*,x.preference,x.capacity,ROW_NUMBER() OVER (
         PARTITION BY p.video_id,p.local_period,p.bucket
         ORDER BY CASE WHEN p.bucket<p.local_period THEN CAST(p.started_at_ms AS INTEGER)
           ELSE -CAST(p.started_at_ms AS INTEGER) END,p.session_id) AS position
       FROM possible p JOIN directions x USING(video_id,local_period,bucket)
-      JOIN (SELECT video_id,local_period,MAX(missing) AS missing FROM shortfalls GROUP BY 1,2)
-        f USING(video_id,local_period)
+      WHERE p.video_id IN (SELECT video_id FROM balance WHERE missing>0)
     ), claimed AS (
       -- A timestamp has at most two nonlocal dates. Reserve the preferred
       -- date first, then fill the other from the remaining sessions.
@@ -106,10 +98,24 @@ function shiftedSessions(period: 'day' | 'month'): string {
       SELECT c.*,ROW_NUMBER() OVER (PARTITION BY video_id,local_period
         ORDER BY preference,slot) AS allocation
       FROM choices c WHERE slot<=capacity
+    ), transfers AS (
+      -- Allocations for a destination are consecutive. Only the remainder
+      -- after earlier destinations can displace sessions in a balanced date.
+      SELECT video_id,local_period,bucket,MIN(allocation)-1 AS prior,COUNT(*) AS sessions
+      FROM allocated GROUP BY 1,2,3
+    ), shortfalls(video_id,local_period,missing) AS (
+      SELECT video_id,local_period,missing FROM balance WHERE missing>0
+      UNION
+      SELECT b.video_id,b.local_period,MIN(f.missing-x.prior,x.sessions)
+      FROM shortfalls f JOIN transfers x USING(video_id,local_period)
+      JOIN balance b ON b.video_id=x.video_id AND b.local_period=x.bucket
+      WHERE b.missing=0 AND f.missing>x.prior
     ), shifted AS (
       SELECT video_id,bucket,COUNT(*) AS sessions,SUM(active_watched_ms)/60000.0 AS minutes,
         SUM(lines_seen) AS lines,SUM(tokens_seen) AS tokens,SUM(cards_mined) AS cards
-      FROM allocated WHERE allocation<=missing GROUP BY 1,2
+      FROM allocated JOIN (SELECT video_id,local_period,MAX(missing) AS missing
+        FROM shortfalls GROUP BY 1,2) USING(video_id,local_period)
+      WHERE allocation<=missing GROUP BY 1,2
     ), matches AS (
       -- A shift into a partly expired period can hide an outgoing shift.
       -- Move the local group only when an unused neighbouring total matches

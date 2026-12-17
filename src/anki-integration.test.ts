@@ -58,7 +58,7 @@ type IntegrationInternals = {
   };
   mediaGenerator: {
     generateAudio?: GenerateAudioFn;
-    generateScreenshot?: (path: MediaInput) => Promise<Buffer>;
+    generateScreenshot?: (path: MediaInput, time: number) => Promise<Buffer>;
     generateNotificationIcon?: (videoPath: string, timestamp: number) => Promise<Buffer>;
     writeNotificationIconToFile?: (iconBuffer: Buffer, noteId: number) => string;
     scheduleNotificationIconCleanup?: (filePath: string) => void;
@@ -749,6 +749,60 @@ test('AnkiIntegration reports partial queued YouTube media updates separately fr
       message.includes('Queued YouTube media finished with 0 updated, 1 partial, and 0 failed.'),
     ),
   );
+});
+
+test('a note lookup that outlasts playback queues only the captured YouTube video and range', async () => {
+  const mpv = {
+    currentVideoPath: 'https://rr1.example.googlevideo.com/videoplayback?id=first',
+    currentSubStart: 10,
+    currentSubEnd: 12,
+    currentTimePos: 10.5,
+  };
+  let page = 'https://www.youtube.com/watch?v=first';
+  const integration = createIntegration(
+    { fields: { audio: 'SentenceAudio', image: 'Picture' }, tags: [] },
+    {
+      mpvClient: mpv,
+      getCachedMediaPath: async () => null,
+      shouldRequireRemoteMediaCache: () => page.endsWith('first'),
+      getYoutubeMediaSourceUrl: () => page,
+    },
+  );
+  const audio: Array<[string, number, number]> = [];
+  const shots: number[] = [];
+  const { storedMedia } = installFakeAnki(integration, {
+    noteFieldNames: ['SentenceAudio', 'Picture'],
+    mediaGenerator: {
+      generateAudio: async (input, start, end) => {
+        audio.push([describeMediaInputForTest(input), start, end]);
+        return Buffer.from('audio');
+      },
+      generateScreenshot: async (_input, time) => {
+        shots.push(time);
+        return Buffer.from('image');
+      },
+    },
+  });
+  const internals = internalsOf(integration);
+  internals.showNotification = async () => undefined;
+  const notesInfo = internals.client.notesInfo!;
+  internals.client.notesInfo = async (ids) => {
+    page = 'https://youtu.be/second';
+    Object.assign(mpv, {
+      currentVideoPath: page,
+      currentSubStart: 40,
+      currentSubEnd: 43,
+      currentTimePos: 42,
+    });
+    return notesInfo(ids);
+  };
+  await internals.processNewCard(404);
+  await integration.handleYoutubeMediaCacheReady(page, '/tmp/second.mkv');
+  assert.deepEqual(storedMedia, []);
+  await integration.handleYoutubeMediaCacheReady('https://youtu.be/first', '/tmp/first.mkv');
+  assert.deepEqual(audio, [['/tmp/first.mkv:youtube-cache', 10, 12]]);
+  assert.deepEqual(shots, [10.5]);
+  assert.equal(storedMedia.length, 2);
 });
 
 test('AnkiIntegration queues YouTube media updates against recovered source URLs', async () => {

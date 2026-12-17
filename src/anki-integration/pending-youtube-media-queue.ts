@@ -3,7 +3,6 @@ import type { ShowCardNotification } from './ui-feedback';
 import type { MediaInput } from '../media-input';
 import type { MediaGenerator } from '../media-generator';
 import type { AnkiConnectConfig } from '../types/anki';
-import type { SubtitleMiningContext } from '../types/subtitle';
 import { youtubeMediaUrlsMatch, type PendingYoutubeMediaUpdate } from './pending-youtube-media';
 import type { MediaGenerationInputResolverOptions } from './media-source';
 
@@ -33,13 +32,7 @@ export interface PendingYoutubeMediaQueueDeps {
     'generateAudio' | 'generateScreenshot' | 'generateAnimatedImage'
   >;
   getConfig: () => AnkiConnectConfig;
-  getCurrentVideoPath: () => Promise<string | undefined> | string | undefined;
   getCachedMediaPath: MediaGenerationInputResolverOptions['getCachedMediaPath'] | null;
-  shouldRequireRemoteMediaCache: () => boolean;
-  getSubtitleMediaRange: (context?: SubtitleMiningContext) => {
-    startTime: number;
-    endTime: number;
-  };
   resolveConfiguredFieldName: (
     noteInfo: PendingYoutubeMediaNoteInfo,
     ...preferredNames: (string | undefined)[]
@@ -62,14 +55,6 @@ export interface PendingYoutubeMediaQueueDeps {
   logInfo: (message: string, ...args: unknown[]) => void;
   logWarn: (message: string, ...args: unknown[]) => void;
   logError: (message: string, ...args: unknown[]) => void;
-}
-
-function trimToNonEmptyString(value: unknown): string | null {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
 }
 
 function shouldGenerateAudio(config: AnkiConnectConfig): boolean {
@@ -110,15 +95,21 @@ export class PendingYoutubeMediaQueue {
     }
   }
 
-  async queueFromNote(job: {
-    noteId: number;
-    noteInfo: PendingYoutubeMediaNoteInfo;
-    context?: SubtitleMiningContext;
-    label: string | number;
-  }): Promise<boolean> {
-    const sourceUrl = trimToNonEmptyString(await this.deps.getCurrentVideoPath());
+  async queueFromNote(
+    job: Pick<
+      PendingYoutubeMediaUpdate,
+      | 'noteId'
+      | 'sourceUrl'
+      | 'startTime'
+      | 'endTime'
+      | 'label'
+      | 'screenshotTime'
+      | 'mediaPaddingSeconds'
+    > & { noteInfo: PendingYoutubeMediaNoteInfo },
+  ): Promise<boolean> {
+    const sourceUrl = job.sourceUrl.trim();
     const getCachedMediaPath = this.deps.getCachedMediaPath;
-    if (!sourceUrl || this.deps.shouldRequireRemoteMediaCache() !== true || !getCachedMediaPath) {
+    if (!sourceUrl || !getCachedMediaPath) {
       return false;
     }
 
@@ -137,15 +128,14 @@ export class PendingYoutubeMediaQueue {
     }
 
     const config = this.deps.getConfig();
-    const mediaRange = this.deps.getSubtitleMediaRange(job.context);
     const volumeScale = shouldGenerateAudio(config)
       ? await this.deps.getMpvVolumeScale()
       : undefined;
     this.enqueue({
       sourceUrl,
       noteId: job.noteId,
-      startTime: mediaRange.startTime,
-      endTime: mediaRange.endTime,
+      startTime: job.startTime,
+      endTime: job.endTime,
       label: job.label,
       audioFieldName: config.fields?.audio,
       imageFieldName: config.fields?.image,
@@ -154,12 +144,8 @@ export class PendingYoutubeMediaQueue {
       generateAudio: shouldGenerateAudio(config),
       generateImage: shouldGenerateImage(config),
       volumeScale,
-      ...(job.context?.screenshotTime !== undefined
-        ? { screenshotTime: job.context.screenshotTime }
-        : {}),
-      ...(job.context?.mediaPaddingSeconds !== undefined
-        ? { mediaPaddingSeconds: job.context.mediaPaddingSeconds }
-        : {}),
+      screenshotTime: job.screenshotTime,
+      mediaPaddingSeconds: job.mediaPaddingSeconds,
     });
     return true;
   }

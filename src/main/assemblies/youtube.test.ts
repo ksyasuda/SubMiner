@@ -79,6 +79,23 @@ test('createYoutubeAssembly does not call its deps while constructing', () => {
   assert.equal(youtube.shouldQuitWhenMpvCloses(), false);
 });
 
+test('a captured YouTube page can use an alias of its own cache but never the next video', async () => {
+  const youtube = createYoutubeAssembly(makeDeps({ getConfig: () => backgroundCacheConfig }));
+  const active = 'https://www.youtube.com/watch?v=second';
+  youtube.mediaCachePlayback.getActiveYoutubeSourceUrlSnapshot = () => active;
+  youtube.mediaCache.getCachedMediaPath = async (url) =>
+    url === active ? '/tmp/second.mkv' : null;
+  youtube.mediaCache.getActiveCachedMediaPath = async () => '/tmp/second.mkv';
+  assert.equal(
+    await youtube.getCachedMediaPathForCurrentPlayback('https://youtu.be/first', 'audio'),
+    null,
+  );
+  assert.equal(
+    await youtube.getCachedMediaPathForCurrentPlayback('https://youtu.be/second', 'video'),
+    '/tmp/second.mkv',
+  );
+});
+
 test('track picker refuses to open outside YouTube playback', async () => {
   const calls: StatusCall[] = [];
   const youtube = createYoutubeAssembly(

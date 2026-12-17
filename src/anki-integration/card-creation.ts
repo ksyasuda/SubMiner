@@ -20,6 +20,7 @@ import { MpvClient } from '../types/runtime';
 import { resolveSentenceBackText } from './ai';
 import {
   captureMediaSource,
+  captureYoutubeCacheUrl,
   type MediaSourceSnapshot,
   resolveMediaGenerationInput,
   resolveAudioStreamIndexForMediaGeneration,
@@ -43,14 +44,6 @@ function shouldGenerateAudio(config: AnkiConnectConfig): boolean {
 
 function shouldGenerateImage(config: AnkiConnectConfig): boolean {
   return config.media?.generateImage !== false;
-}
-
-function trimToNonEmptyString(value: unknown): string | null {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
 }
 
 export interface CardCreationNoteInfo {
@@ -622,6 +615,11 @@ export class CardCreationService {
       return false;
     }
 
+    const resolverOptions = this.getMediaResolverOptions();
+    const cacheUrl =
+      resolverOptions.remoteCacheMode === 'required'
+        ? captureYoutubeCacheUrl(sourcePath, this.deps.getYoutubeMediaSourceUrl)
+        : undefined;
     const maxMediaDuration = this.deps.getConfig().media?.maxMediaDuration ?? 30;
     const captured = this.deps.captureMiningProvenance?.() ?? null;
     const provenance = captured && {
@@ -666,7 +664,10 @@ export class CardCreationService {
         const config = this.deps.getConfig();
         const generateAudio = !skipMedia && shouldGenerateAudio(config);
         const generateImage = !skipMedia && shouldGenerateImage(config);
-        const mediaResolverOptions = { ...this.getMediaResolverOptions(), sourcePath };
+        const mediaResolverOptions = {
+          ...resolverOptions,
+          sourcePath: cacheUrl ? await cacheUrl : sourcePath,
+        };
         const videoPath = generateImage
           ? await resolveMediaGenerationInput(mpvClient, 'video', mediaResolverOptions)
           : null;
@@ -677,7 +678,7 @@ export class CardCreationService {
           (generateImage && !videoPath) || (generateAudio && !audioSourcePath);
         const shouldQueuePendingYoutubeMedia =
           missingRequestedMediaInput &&
-          this.deps.shouldRequireRemoteMediaCache?.() === true &&
+          cacheUrl !== undefined &&
           typeof this.deps.queuePendingYoutubeMediaUpdate === 'function';
         if (missingRequestedMediaInput && !shouldQueuePendingYoutubeMedia) {
           this.deps.showOsdNotification('No video loaded');
@@ -819,10 +820,7 @@ export class CardCreationService {
               )
             : undefined;
           this.deps.queuePendingYoutubeMediaUpdate?.({
-            sourceUrl:
-              (sourcePath === mpvClient.currentVideoPath
-                ? trimToNonEmptyString(await this.deps.getYoutubeMediaSourceUrl?.())
-                : null) ?? sourcePath,
+            sourceUrl: mediaResolverOptions.sourcePath,
             noteId,
             startTime,
             endTime,

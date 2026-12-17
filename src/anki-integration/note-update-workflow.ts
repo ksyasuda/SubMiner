@@ -19,7 +19,10 @@ export interface NoteUpdateWorkflowNoteInfo {
   fields: Record<string, { value: string }>;
 }
 
-type NoteMediaSource = MediaSourceSnapshot & { range: { startTime: number; endTime: number } };
+export type NoteMediaSource = MediaSourceSnapshot & {
+  range: { startTime: number; endTime: number };
+  requiredCacheUrl?: Promise<string>;
+};
 
 export interface NoteUpdateWorkflowDeps {
   client: {

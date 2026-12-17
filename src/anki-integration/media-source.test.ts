@@ -237,6 +237,33 @@ test('resolveMediaGenerationInput keeps stream selection for a directly played r
   assert.equal(result?.singleResolvedStream, false);
 });
 
+test('changed playback cannot substitute a YouTube watch page or another video stream', async () => {
+  const sourcePath = 'https://www.youtube.com/watch?v=first';
+  const next = 'https://youtu.be/second';
+  const logs: string[] = [];
+  const options = { sourcePath, logDebug: (message: string) => logs.push(message) };
+  let requests = 0;
+  const mpv = {
+    currentVideoPath: next,
+    requestProperty: async () => {
+      requests++;
+      mpv.currentVideoPath = next;
+      return 'https://example.com/second.mp4';
+    },
+  };
+  assert.equal(await mediaSource.resolveMediaGenerationInput(mpv, 'video', options), null);
+  assert.equal(requests, 0);
+  assert.match(logs[0] ?? '', /youtube-source-changed/);
+  const cached = await mediaSource.resolveMediaGenerationInput(mpv, 'audio', {
+    ...options,
+    getCachedMediaPath: async (url) => (url === sourcePath ? '/tmp/first.mkv' : null),
+  });
+  assert.equal(cached?.path, '/tmp/first.mkv');
+  mpv.currentVideoPath = sourcePath;
+  assert.equal(await mediaSource.resolveMediaGenerationInput(mpv, 'audio', options), null);
+  assert.equal(requests, 1);
+});
+
 test('resolveMediaGenerationInput prefers a ready cached media file for YouTube extraction', async () => {
   const resolver = (
     mediaSource as typeof mediaSource & {
