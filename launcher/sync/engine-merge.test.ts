@@ -589,6 +589,49 @@ test('sync combines expired days with retained sessions in the same month exactl
   }
 });
 
+test('sync respects legacy daily and monthly totals refreshed after the last processed sample', () => {
+  const { dir, localPath, remotePath } = makeDbPair();
+  try {
+    const start = new Date(2026, 5, 15, 12).getTime();
+    insertFixtureSession(remotePath, {
+      uuid: 'refreshed',
+      videoKey: 'refreshed',
+      startedAtMs: start,
+      cardsMined: 3,
+    });
+    // Legacy sync refreshed this day and month without advancing the watermark.
+    // Both totals include the retained session and seven cards from expired history.
+    withWritableDb(remotePath, (db) => {
+      db.prepare(
+        "UPDATE imm_rollup_state SET state_value=? WHERE state_key='last_rollup_sample_ms'",
+      ).run(String(start - DAY_MS));
+      const refreshed = String(start + DAY_MS);
+      db.prepare(
+        `INSERT INTO imm_daily_rollups(rollup_day,video_id,total_sessions,total_cards,LAST_UPDATE_DATE)
+         SELECT ?,video_id,2,10,? FROM imm_sessions`,
+      ).run(Date.UTC(2026, 5, 15) / DAY_MS, refreshed);
+      db.prepare(
+        `INSERT INTO imm_monthly_rollups(rollup_month,video_id,total_sessions,total_cards,LAST_UPDATE_DATE)
+         SELECT 202606,video_id,2,10,? FROM imm_sessions`,
+      ).run(refreshed);
+    });
+
+    assert.equal(mergeSnapshotIntoDb(localPath, remotePath).sessionsMerged, 1);
+    assert.equal(mergeSnapshotIntoDb(localPath, remotePath).sessionsMerged, 0);
+    for (const table of ['imm_daily_rollups', 'imm_monthly_rollups']) {
+      assert.deepEqual(
+        queryOne(
+          localPath,
+          `SELECT SUM(total_sessions) sessions,SUM(total_cards) cards FROM ${table}`,
+        ),
+        { sessions: 2, cards: 10 },
+      );
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('rejects snapshots at a different schema version', () => {
   const { dir, localPath, remotePath } = makeDbPair();
   try {

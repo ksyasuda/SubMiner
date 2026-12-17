@@ -64,9 +64,10 @@ lifetime summaries commit together with the affected daily and monthly totals.
 expired counters into `imm_archived_daily` and then `imm_archived_monthly` as
 daily history expires. Each counter contributes once. Schema 29 infers older
 history from saved totals and retained sessions. Older rollups lack a timezone.
-The upgrade excludes sessions that started at or after the last processed
-sample unless the saved period was refreshed after they started, as can
-happen during sync. A zero sample time means the cutoff is unknown.
+The last processed sample can be a session's start time, so the cutoff
+includes that session. Later sessions count toward the saved period only
+if it was refreshed at or after their start, as can happen during sync.
+A zero sample time means the cutoff is unknown.
 It then looks for dates with more retained sessions than the saved totals
 account for. It follows possible timezone shifts from those dates
 to nearby dates with a surplus. Consecutive shifts can leave a date in the
@@ -74,6 +75,7 @@ middle with an unchanged count. The same check applies to months, where
 expired daily activity already accounts for part of the monthly total.
 Legacy snapshots use the same rules. The archive subtracts the counters
 of identified shifts, including unique matches on all saved metrics.
+Matching zero counters alone cannot establish that a session moved.
 If only some sessions in a group shifted, legacy totals lack the identities
 needed to split their counters exactly.
 

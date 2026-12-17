@@ -323,6 +323,38 @@ test('sessions after the last rollup cannot displace expired history', () => {
   });
 });
 
+test('a session starting at the last processed sample is already in the saved totals', () => {
+  const start = '2026-01-05T20:00Z';
+  checkLegacyUpgrade({
+    zone: 'Asia/Tokyo',
+    lastRollup: start,
+    history: [
+      ['2026-01-05', 7],
+      ['2026-01-05', 3, start],
+    ],
+    expected: [
+      ['2026-01-05', 1, 7],
+      ['2026-01-06', 1, 3],
+    ],
+  });
+});
+
+test('matching empty sessions alone cannot move expired history to a neighbouring day', () => {
+  checkLegacyUpgrade({
+    zone: 'Asia/Tokyo',
+    history: [
+      ['2026-01-05', 0],
+      ['2026-01-06', 0, '2026-01-06T03:00Z'],
+      ['2026-01-06', 4, '2026-01-06T20:00Z'],
+    ],
+    expected: [
+      ['2026-01-05', 1, 0],
+      ['2026-01-06', 1, 0],
+      ['2026-01-07', 1, 4],
+    ],
+  });
+});
+
 test('a shifted session contributes its metrics only once on a partly expired day or month', () => {
   checkLegacyUpgrade({
     zone: 'Asia/Tokyo',
@@ -359,6 +391,7 @@ test('a shifted session contributes its metrics only once on a partly expired da
     zone: 'Asia/Tokyo',
     lifetime: [2, 10],
     monthlyOnly: true,
+    lastRollup: '2026-01-31T20:00Z',
     history: [
       ['2026-01-01', 7],
       ['2026-01-31', 3, '2026-01-31T20:00Z'],

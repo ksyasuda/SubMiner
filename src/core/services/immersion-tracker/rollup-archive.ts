@@ -2,7 +2,8 @@ import { immediateTransaction, type DatabaseSync } from './sqlite';
 
 export const SESSION_DAY_SQL = `CAST(julianday(CAST(s.started_at_ms AS REAL)/1000, 'unixepoch', 'localtime') - 2440587.5 AS INTEGER)`;
 
-// Legacy maintenance recorded the latest telemetry sample it processed.
+// The last processed sample is inclusive. It can be the start sample of
+// the newest session.
 // Sessions from the next playback run have no saved contribution to subtract.
 // A zero watermark means unknown. Sync could refresh a specific period after
 // the watermark without advancing it, so also check the row's update time.
@@ -18,7 +19,7 @@ function rolledSessions(period: 'day' | 'month'): string {
   ), rolled AS (
     SELECT s.session_id,s.video_id,s.started_at_ms,s.active_watched_ms,s.lines_seen,s.tokens_seen,s.cards_mined
     FROM imm_sessions s CROSS JOIN watermark w
-    WHERE w.sample=0 OR CAST(s.started_at_ms AS INTEGER)<w.sample
+    WHERE w.sample=0 OR CAST(s.started_at_ms AS INTEGER)<=w.sample
       OR EXISTS (SELECT 1 FROM ${table} r
         WHERE r.video_id=s.video_id AND r.rollup_${period}=${key}
           AND CAST(r.LAST_UPDATE_DATE AS INTEGER)>=CAST(s.started_at_ms AS INTEGER))
@@ -75,6 +76,7 @@ function shiftedSessions(period: 'day' | 'month'): string {
       -- A shift into a partly expired period can hide an outgoing shift.
       -- Move the local group only when an unused neighbouring total matches
       -- every metric, and neither side has another possible match.
+      -- All-zero counters cannot distinguish one empty session from another.
       SELECT a.video_id,a.local_period,a.bucket,
         COUNT(*) OVER (PARTITION BY a.video_id,a.local_period) AS destinations,
         COUNT(*) OVER (PARTITION BY a.video_id,a.bucket) AS sources
@@ -84,6 +86,7 @@ function shiftedSessions(period: 'day' | 'month'): string {
       JOIN ${table} r ON r.video_id=a.video_id AND r.rollup_${period}=a.bucket
       JOIN covered c ON c.video_id=a.video_id AND c.${period}=a.local_period
       WHERE b.missing=-x.sessions AND a.sessions=c.sessions
+        AND (a.minutes>0 OR a.lines>0 OR a.tokens>0 OR a.cards>0)
         AND r.total_sessions=a.sessions AND r.total_cards=a.cards
         AND r.total_lines_seen=a.lines AND r.total_tokens_seen=a.tokens
         AND ABS(r.total_active_min-a.minutes)<0.000001
