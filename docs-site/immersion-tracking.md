@@ -157,6 +157,8 @@ Set `immersionTracking.retention.vacuumIntervalDays` to the minimum days between
 
 If another process is writing to the database, SubMiner retries tracker startup in the background and picks up the current video when the database becomes available. Once tracking starts, SubMiner buffers playback activity across episode changes while writes are blocked. If you quit during that time, SubMiner saves the outstanding activity in a private folder beside the database (for example, `immersion.sqlite.pending/`) and imports it on the next startup. Keep that folder with the database if you move it before recovery.
 
+Sync includes pending activity even before you reopen SubMiner. If a recovery file contains an invalid session, SubMiner imports the valid sessions and keeps the original file with a `.bad` suffix for inspection.
+
 ## Retention
 
 The default `balanced` preset keeps everything. With `immersionTracking.retentionMode` set to `preset`, change `immersionTracking.retentionPreset` to `minimal` for 14 days of sessions or `deep-history` for 60. Explicit `immersionTracking.retention.*Days` values override the preset, including `0` (keep all). Remove explicit overrides to use the preset durations. [Back up your history](/backup) before shortening retention.

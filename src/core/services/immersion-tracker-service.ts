@@ -26,7 +26,13 @@ import {
 } from './immersion-tracker/maintenance';
 import { hasLegacyLookupEvents } from './immersion-tracker/compaction';
 import { IdleCompaction } from './immersion-tracker/idle-compaction';
-import { Database, tryImmediateWrite, type DatabaseSync } from './immersion-tracker/sqlite';
+import {
+  Database,
+  tryImmediateWrite,
+  immediateTransaction,
+  isDatabaseBusy,
+  type DatabaseSync,
+} from './immersion-tracker/sqlite';
 import {
   PlaybackWriter,
   recoverPlayback,
@@ -54,6 +60,7 @@ import {
   recomputeLifetimeAnimeFromMedia,
   recomputeLifetimeGlobalFromSummaries,
   repairLifetimeSummariesFromMedia,
+  repairLifetimeSummariesInTransaction,
   shouldBackfillLifetimeSummaries,
 } from './immersion-tracker/lifetime';
 import {
@@ -641,9 +648,19 @@ export class ImmersionTrackerService {
       this.db.close();
       throw error;
     }
+    try {
+      this.startBackgroundTasks();
+    } catch (error) {
+      this.destroy();
+      throw error;
+    }
+  }
+
+  private startBackgroundTasks(): void {
     this.scheduleMaintenance();
     if (!areLexicalDailyRollupsReady(this.db)) this.startLexicalRollupBackfill();
     this.scheduleFlush();
+    this.linkRecoveredVideos();
   }
 
   destroy(): void {
@@ -659,6 +676,7 @@ export class ImmersionTrackerService {
     this.compaction.destroy();
     try {
       this.finalizeActiveSession();
+      if (this.finished.length) this.flushNow();
       if (this.finished.length) savePendingPlayback(this.dbPath, this.finished);
     } catch (error) {
       this.logger.warn('Failed to save outstanding playback on shutdown', error);
@@ -675,15 +693,30 @@ export class ImmersionTrackerService {
     }
   }
 
-  private async waitForWriter(write?: () => void): Promise<void> {
+  private waitForWriter<T>(write: () => T): Promise<T> {
+    return this.retryTransaction(() => immediateTransaction(this.db, write));
+  }
+
+  // For operations that own their BEGIN IMMEDIATE. Never hold a transaction
+  // while awaiting network, tokenizer or worker results.
+  private async retryTransaction<T>(transaction: () => T | Promise<T>): Promise<T> {
     this.compaction.pause();
     const deadline = Date.now() + 120_000;
     try {
-      while (!this.isDestroyed && !tryImmediateWrite(this.db, write)) {
-        if (Date.now() >= deadline) throw new Error('Timed out waiting for Stats database writer');
-        await new Promise((resolve) => setTimeout(resolve, 50));
+      while (!this.isDestroyed) {
+        try {
+          return await transaction();
+        } catch (error) {
+          if (
+            !isDatabaseBusy(error) &&
+            !(error instanceof Error && /statements in progress/i.test(error.message))
+          )
+            throw error;
+          if (Date.now() >= deadline) throw error;
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
       }
-      if (this.isDestroyed) throw new Error('Immersion tracker is shutting down');
+      throw new Error('Immersion tracker is shutting down');
     } finally {
       if (!this.sessionState) this.compaction.schedule();
     }
@@ -798,13 +831,12 @@ export class ImmersionTrackerService {
   }
 
   async replaceStatsExcludedWords(words: StatsExcludedWordRow[]): Promise<void> {
-    await this.waitForWriter();
-    replaceStatsExcludedWords(this.db, words);
+    await this.retryTransaction(() => replaceStatsExcludedWords(this.db, words));
   }
 
   async cleanupVocabularyStats(): Promise<VocabularyCleanupSummary> {
-    await this.waitForWriter();
     return cleanupVocabularyStats(this.db, {
+      write: (work) => this.waitForWriter(work),
       resolveLegacyPos: this.resolveLegacyVocabularyPos,
     });
   }
@@ -817,17 +849,19 @@ export class ImmersionTrackerService {
   async cleanupDuplicateSubtitleLines(
     options: DuplicateSubtitleLineCleanupOptions = {},
   ): Promise<DuplicateSubtitleLineCleanupSummary> {
-    await this.waitForWriter();
-    this.drainQueue();
-    return cleanupDuplicateSubtitleLines(this.db, options);
+    return this.retryTransaction(() => {
+      this.drainQueue();
+      return cleanupDuplicateSubtitleLines(this.db, options);
+    });
   }
 
   async rebuildLifetimeSummaries(): Promise<LifetimeRebuildSummary> {
-    await this.waitForWriter();
-    this.requireWriteQueueDrained('rebuilding lifetime summaries');
-    // Non-destructive: recomputes from the media ledger (or bootstraps empty
-    // lifetime tables), so history older than session retention is never reset.
-    const repaired = repairLifetimeSummariesFromMedia(this.db);
+    const repaired = await this.retryTransaction(() => {
+      this.requireWriteQueueDrained('rebuilding lifetime summaries');
+      // Non-destructive: recomputes from the media ledger (or bootstraps empty
+      // lifetime tables), so history older than session retention is never reset.
+      return repairLifetimeSummariesFromMedia(this.db);
+    });
     // Sessions currently tracked in the applied-sessions ledger, not sessions
     // processed by this call — the repair recomputes summaries instead of
     // re-applying sessions. Retention prunes these rows (FK cascade), so on an
@@ -918,8 +952,7 @@ export class ImmersionTrackerService {
     animeId: number,
     target: AnimeGroupOverrideTarget,
   ): Promise<AnimeGroupOverrideResult> {
-    await this.waitForWriter();
-    const result = setAnimeGroupOverride(this.db, animeId, target);
+    const result = await this.waitForWriter(() => setAnimeGroupOverride(this.db, animeId, target));
     if (result.ok) this.franchiseRelations?.requestRefresh({ force: true });
     return result;
   }
@@ -929,8 +962,7 @@ export class ImmersionTrackerService {
   }
 
   async dismissAnimeMergeRecommendation(recommendationId: number): Promise<boolean> {
-    await this.waitForWriter();
-    return dismissAnimeMergeRecommendation(this.db, recommendationId);
+    return this.waitForWriter(() => dismissAnimeMergeRecommendation(this.db, recommendationId));
   }
 
   async getAnimeDetail(animeId: number): Promise<AnimeDetailRow | null> {
@@ -1037,13 +1069,17 @@ export class ImmersionTrackerService {
     });
   }
 
-  private enqueueDeleteMaintenanceTask(
+  private async enqueueDeleteMaintenanceTask(
     resolveTask: Parameters<DeleteMaintenanceScheduler['enqueue']>[0],
   ): Promise<void> {
     if (this.isDestroyed) {
       return Promise.reject(new Error('Immersion tracker is shutting down'));
     }
-    return this.deleteMaintenanceScheduler.enqueue(resolveTask);
+    return this.retryTransaction(() => {
+      if (!this.writeLock.locked && !tryImmediateWrite(this.db))
+        throw new Error('Stats database is locked');
+      return this.deleteMaintenanceScheduler.enqueue(resolveTask);
+    });
   }
 
   /**
@@ -1059,16 +1095,18 @@ export class ImmersionTrackerService {
     // This rebuilds the lifetime summaries, which recompute from the database:
     // queued writes have to land first or the active session is dropped from
     // the merged totals.
-    await this.waitForWriter();
-    this.requireWriteQueueDrained('merging library entries');
-    return mergeAnimeRecords(this.db, targetAnimeId, sourceAnimeIds);
+    return this.retryTransaction(() => {
+      this.requireWriteQueueDrained('merging library entries');
+      return mergeAnimeRecords(this.db, targetAnimeId, sourceAnimeIds);
+    });
   }
 
   async moveVideoToAnime(videoId: number, targetAnimeId: number): Promise<VideoMoveSummary> {
     await this.pendingAnimeMetadataUpdates.get(videoId);
-    await this.waitForWriter();
-    this.requireWriteQueueDrained('moving an episode');
-    return moveVideoToAnimeQuery(this.db, videoId, targetAnimeId);
+    return this.retryTransaction(() => {
+      this.requireWriteQueueDrained('moving an episode');
+      return moveVideoToAnimeQuery(this.db, videoId, targetAnimeId);
+    });
   }
 
   /**
@@ -1103,6 +1141,8 @@ export class ImmersionTrackerService {
 
   private requireWriteQueueDrained(context: string): void {
     if (!this.drainWriteQueue(context)) {
+      if (!this.writeLock.locked && !tryImmediateWrite(this.db))
+        throw new Error('Stats database is locked');
       throw new Error(`Immersion tracker queue did not drain before ${context}`);
     }
   }
@@ -1152,7 +1192,15 @@ export class ImmersionTrackerService {
     },
   ): Promise<void> {
     const coverBlob = await this.downloadReplacementCover(info.coverUrl);
-    await this.waitForWriter();
+    await this.retryTransaction(() => this.applyAnilistAssignment(animeId, info, coverBlob));
+    this.franchiseRelations?.requestRefresh({ force: true });
+  }
+
+  private applyAnilistAssignment(
+    animeId: number,
+    info: Parameters<ImmersionTrackerService['reassignAnimeAnilist']>[1],
+    coverBlob: Buffer | null,
+  ): void {
     this.requireWriteQueueDrained('reassigning an AniList entry');
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -1226,7 +1274,6 @@ export class ImmersionTrackerService {
       this.db.exec('ROLLBACK');
       throw error;
     }
-    this.franchiseRelations?.requestRefresh({ force: true });
   }
 
   /**
@@ -1239,7 +1286,14 @@ export class ImmersionTrackerService {
     details: LiveActionTitleInput & { posterUrl: string | null },
   ): Promise<LiveActionLinkResult> {
     const coverBlob = await this.downloadReplacementCover(details.posterUrl);
-    await this.waitForWriter();
+    return this.retryTransaction(() => this.applyTmdbAssignment(animeId, details, coverBlob));
+  }
+
+  private applyTmdbAssignment(
+    animeId: number,
+    details: LiveActionTitleInput & { posterUrl: string | null },
+    coverBlob: Buffer | null,
+  ): LiveActionLinkResult {
     this.requireWriteQueueDrained('linking a TMDB title');
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -1361,6 +1415,7 @@ export class ImmersionTrackerService {
       ? createFranchiseRelationRefresher({
           db: this.db,
           fetcher,
+          retryTransaction: (work) => this.retryTransaction(work),
           logger: createLogger('immersion-tracker:franchise-relations'),
         })
       : null;
@@ -1415,8 +1470,12 @@ export class ImmersionTrackerService {
       if (!canonicalTitle) {
         return false;
       }
-      await this.waitForWriter();
-      const fetched = await this.coverArtFetcher!.fetchIfMissing(this.db, videoId, canonicalTitle);
+      const fetched = await this.coverArtFetcher!.fetchIfMissing(
+        this.db,
+        videoId,
+        canonicalTitle,
+        (work) => this.waitForWriter(work),
+      );
       if (!fetched) {
         return false;
       }
@@ -1517,33 +1576,34 @@ export class ImmersionTrackerService {
     }
 
     if (this.isDestroyed) return false;
-    await this.waitForWriter();
-    if (coverBlob) {
-      upsertCoverArt(this.db, videoId, {
-        anilistId: existing?.anilistId ?? null,
-        coverUrl,
-        coverBlob,
-        titleRomaji: existing?.titleRomaji ?? null,
-        titleEnglish: existing?.titleEnglish ?? null,
-        episodesTotal: existing?.episodesTotal ?? null,
-      });
-      return true;
-    }
+    return this.waitForWriter(() => {
+      if (coverBlob) {
+        upsertCoverArt(this.db, videoId, {
+          anilistId: existing?.anilistId ?? null,
+          coverUrl,
+          coverBlob,
+          titleRomaji: existing?.titleRomaji ?? null,
+          titleEnglish: existing?.titleEnglish ?? null,
+          episodesTotal: existing?.episodesTotal ?? null,
+        });
+        return true;
+      }
 
-    const shouldCacheNoMatch =
-      !existing || (existing.coverUrl === null && existing.anilistId === null);
-    if (shouldCacheNoMatch) {
-      upsertCoverArt(this.db, videoId, {
-        anilistId: null,
-        coverUrl: null,
-        coverBlob: null,
-        titleRomaji: existing?.titleRomaji ?? null,
-        titleEnglish: existing?.titleEnglish ?? null,
-        episodesTotal: existing?.episodesTotal ?? null,
-      });
-    }
+      const shouldCacheNoMatch =
+        !existing || (existing.coverUrl === null && existing.anilistId === null);
+      if (shouldCacheNoMatch) {
+        upsertCoverArt(this.db, videoId, {
+          anilistId: null,
+          coverUrl: null,
+          coverBlob: null,
+          titleRomaji: existing?.titleRomaji ?? null,
+          titleEnglish: existing?.titleEnglish ?? null,
+          episodesTotal: existing?.episodesTotal ?? null,
+        });
+      }
 
-    return false;
+      return false;
+    });
   }
 
   private captureYoutubeMetadataAsync(videoId: number, sourceUrl: string): void {
@@ -1557,12 +1617,13 @@ export class ImmersionTrackerService {
         if (!metadata) {
           return;
         }
-        await this.waitForWriter();
-        upsertYoutubeVideoMetadata(this.db, videoId, metadata);
-        linkYoutubeVideoToAnimeRecord(this.db, videoId, metadata);
-        if (metadata.videoTitle?.trim()) {
-          updateVideoTitleRecord(this.db, videoId, metadata.videoTitle.trim());
-        }
+        await this.waitForWriter(() => {
+          upsertYoutubeVideoMetadata(this.db, videoId, metadata);
+          linkYoutubeVideoToAnimeRecord(this.db, videoId, metadata);
+          if (metadata.videoTitle?.trim()) {
+            updateVideoTitleRecord(this.db, videoId, metadata.videoTitle.trim());
+          }
+        });
       } catch (error) {
         this.logger.debug(
           'youtube metadata capture skipped for videoId=%d: %s',
@@ -1723,27 +1784,28 @@ export class ImmersionTrackerService {
       return;
     }
 
-    await this.waitForWriter();
-    for (const candidate of candidates) {
-      if (!candidate.youtubeVideoId || !candidate.videoUrl) {
-        continue;
+    await this.waitForWriter(() => {
+      for (const candidate of candidates) {
+        if (!candidate.youtubeVideoId || !candidate.videoUrl) {
+          continue;
+        }
+        linkYoutubeVideoToAnimeRecord(this.db, candidate.videoId, {
+          youtubeVideoId: candidate.youtubeVideoId,
+          videoUrl: candidate.videoUrl,
+          videoTitle: candidate.videoTitle,
+          videoThumbnailUrl: candidate.videoThumbnailUrl,
+          channelId: candidate.channelId,
+          channelName: candidate.channelName,
+          channelUrl: candidate.channelUrl,
+          channelThumbnailUrl: candidate.channelThumbnailUrl,
+          uploaderId: candidate.uploaderId,
+          uploaderUrl: candidate.uploaderUrl,
+          description: candidate.description,
+          metadataJson: candidate.metadataJson,
+        });
       }
-      linkYoutubeVideoToAnimeRecord(this.db, candidate.videoId, {
-        youtubeVideoId: candidate.youtubeVideoId,
-        videoUrl: candidate.videoUrl,
-        videoTitle: candidate.videoTitle,
-        videoThumbnailUrl: candidate.videoThumbnailUrl,
-        channelId: candidate.channelId,
-        channelName: candidate.channelName,
-        channelUrl: candidate.channelUrl,
-        channelThumbnailUrl: candidate.channelThumbnailUrl,
-        uploaderId: candidate.uploaderId,
-        uploaderUrl: candidate.uploaderUrl,
-        description: candidate.description,
-        metadataJson: candidate.metadataJson,
-      });
-    }
-    repairLifetimeSummariesFromMedia(this.db);
+      repairLifetimeSummariesInTransaction(this.db);
+    });
   }
 
   recordJellyfinPlaybackMetadata(metadata: JellyfinPlaybackMetadataInput): void {
@@ -1757,14 +1819,15 @@ export class ImmersionTrackerService {
     }
 
     if (this.isDestroyed) return;
-    this.compaction.pause();
-    if (!tryImmediateWrite(this.db)) {
-      void this.waitForWriter()
-        .then(() => this.recordJellyfinPlaybackMetadata(metadata))
-        .catch((error) => this.logger.debug('Deferred Jellyfin metadata update skipped', error));
-      return;
-    }
-    if (!this.sessionState) this.compaction.schedule();
+    void this.waitForWriter(() => this.storeJellyfinMetadata(metadata, normalizedPath)).catch(
+      (error) => this.logger.warn('Deferred Jellyfin metadata update skipped', error),
+    );
+  }
+
+  private storeJellyfinMetadata(
+    metadata: JellyfinPlaybackMetadataInput,
+    normalizedPath: string,
+  ): void {
     const displayTitle =
       normalizeText(sanitizeMediaTitle(metadata.displayTitle)) ||
       normalizeText(sanitizeMediaTitle(metadata.itemTitle)) ||
@@ -1831,17 +1894,8 @@ export class ImmersionTrackerService {
       // recompute just those from the media ledger instead of a full repair.
       const affectedAnimeIds = new Set<number>([animeId]);
       if (previousLink?.animeId) affectedAnimeIds.add(previousLink.animeId);
-      let transactionStarted = false;
-      try {
-        this.db.exec('BEGIN IMMEDIATE');
-        transactionStarted = true;
-        recomputeLifetimeAnimeFromMedia(this.db, [...affectedAnimeIds]);
-        recomputeLifetimeGlobalFromSummaries(this.db);
-        this.db.exec('COMMIT');
-      } catch (error) {
-        if (transactionStarted) this.db.exec('ROLLBACK');
-        throw error;
-      }
+      recomputeLifetimeAnimeFromMedia(this.db, [...affectedAnimeIds]);
+      recomputeLifetimeGlobalFromSummaries(this.db);
     }
   }
 
@@ -1905,8 +1959,56 @@ export class ImmersionTrackerService {
     }
   }
 
+  private linkRecoveredVideos(): void {
+    const rows = this.db
+      .prepare(
+        `SELECT r.state_key AS key,v.video_id AS videoId,
+      coalesce(v.source_path,v.source_url) AS path,v.canonical_title AS title,v.anime_id AS animeId
+      FROM imm_rollup_state r LEFT JOIN imm_videos v ON v.video_key=r.state_value
+        AND r.state_key='recovered_video:'||v.video_id WHERE r.state_key GLOB 'recovered_video:*'`,
+      )
+      .all() as {
+      key: string;
+      videoId: number | null;
+      path: string | null;
+      title: string;
+      animeId: number | null;
+    }[];
+    for (const row of rows) {
+      if (row.videoId && row.path && !row.animeId) {
+        this.captureSessionMetadata(
+          { state: { videoId: row.videoId }, path: row.path, title: row.title },
+          true,
+        );
+      }
+      const pending = row.videoId
+        ? (this.pendingAnimeMetadataUpdates.get(row.videoId) ??
+          this.pendingYoutubeMetadataFetches.get(row.videoId))
+        : undefined;
+      void Promise.resolve(pending)
+        .then(() =>
+          this.waitForWriter(() => {
+            this.db
+              .prepare(
+                `DELETE FROM imm_rollup_state WHERE state_key=? AND NOT EXISTS
+          (SELECT 1 FROM imm_videos WHERE video_id=? AND anime_id IS NULL)`,
+              )
+              .run(row.key, row.videoId);
+          }),
+        )
+        .catch((error) => {
+          if (!this.isDestroyed)
+            this.logger.warn('Could not finish recovered video linking', error);
+        });
+    }
+  }
+
   private captureSessionMetadata(
-    { path: normalizedPath, title: normalizedTitle, state: { videoId } }: Playback,
+    {
+      path: normalizedPath,
+      title: normalizedTitle,
+      state: { videoId },
+    }: { path: string; title: string; state: { videoId: number } },
     ended = false,
   ): void {
     const sourceType = isRemoteSource(normalizedPath) ? SOURCE_TYPE_REMOTE : SOURCE_TYPE_LOCAL;
@@ -2383,40 +2485,43 @@ export class ImmersionTrackerService {
       this.flushNow();
       const maintenanceNowMs = nowMs();
       this.runRollupMaintenance(false);
-      if (
-        (Number.isFinite(this.eventsRetentionMs) ||
-          Number.isFinite(this.telemetryRetentionMs) ||
-          Number.isFinite(this.sessionsRetentionMs)) &&
-        // Let the idle migration batch old checks before retention can delete them
-        // in a single startup transaction (including via session cascades).
-        !hasLegacyLookupEvents(this.db)
-      ) {
-        pruneRawRetention(this.db, maintenanceNowMs, {
-          eventsRetentionMs: this.eventsRetentionMs,
-          telemetryRetentionMs: this.telemetryRetentionMs,
-          sessionsRetentionMs: this.sessionsRetentionMs,
-          eventsRetentionDays: this.eventsRetentionDays ?? undefined,
-          telemetryRetentionDays: this.telemetryRetentionDays ?? undefined,
-          sessionsRetentionDays: this.sessionsRetentionDays ?? undefined,
-        });
-      }
-      if (
-        Number.isFinite(this.dailyRollupRetentionMs) ||
-        Number.isFinite(this.monthlyRollupRetentionMs)
-      ) {
-        pruneRollupRetention(this.db, maintenanceNowMs, {
-          dailyRollupRetentionMs: this.dailyRollupRetentionMs,
-          monthlyRollupRetentionMs: this.monthlyRollupRetentionMs,
-        });
-      }
+      immediateTransaction(this.db, () => {
+        if (
+          (Number.isFinite(this.eventsRetentionMs) ||
+            Number.isFinite(this.telemetryRetentionMs) ||
+            Number.isFinite(this.sessionsRetentionMs)) &&
+          // Let the idle migration batch old checks before retention can delete them
+          // in a single startup transaction (including via session cascades).
+          !hasLegacyLookupEvents(this.db)
+        ) {
+          pruneRawRetention(this.db, maintenanceNowMs, {
+            eventsRetentionMs: this.eventsRetentionMs,
+            telemetryRetentionMs: this.telemetryRetentionMs,
+            sessionsRetentionMs: this.sessionsRetentionMs,
+            eventsRetentionDays: this.eventsRetentionDays ?? undefined,
+            telemetryRetentionDays: this.telemetryRetentionDays ?? undefined,
+            sessionsRetentionDays: this.sessionsRetentionDays ?? undefined,
+          });
+        }
+        if (
+          Number.isFinite(this.dailyRollupRetentionMs) ||
+          Number.isFinite(this.monthlyRollupRetentionMs)
+        ) {
+          pruneRollupRetention(this.db, maintenanceNowMs, {
+            dailyRollupRetentionMs: this.dailyRollupRetentionMs,
+            monthlyRollupRetentionMs: this.monthlyRollupRetentionMs,
+          });
+        }
 
-      if (!this.sessionState) this.compaction.schedule();
-      runOptimizeMaintenance(this.db);
+        runOptimizeMaintenance(this.db);
+      });
     } catch (error) {
       this.logger.warn(
         'Immersion tracker maintenance failed, will retry later',
         (error as Error).message,
       );
+    } finally {
+      if (!this.sessionState) this.compaction.schedule();
     }
   }
 

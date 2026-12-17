@@ -60,8 +60,17 @@ vacuum. The [playback writer](../../src/core/services/immersion-tracker/playback
 buffers each session until its transaction succeeds. Final events, counters and
 lifetime summaries commit together. If shutdown cannot flush, the next startup or
 maintenance run replays private files in `<db>.pending/` by session UUID before
-reconciling interrupted sessions. Owner PIDs in `imm_rollup_state` protect live
-sessions when another process opens the same profile.
+reconciling interrupted sessions. Each session replays in its own transaction.
+Invalid files are retained with a `.bad` suffix. Snapshots replay pending activity
+on the copy, and merges replay local activity before importing a peer's sessions.
+Recovered videos awaiting metadata are recorded in `imm_rollup_state` so the
+tracker can link them even if a headless process performed recovery.
+
+Each tracker holds a unique [SQLite owner lock](../../src/core/services/immersion-tracker/session-owner.ts)
+during playback. The OS releases the lock on exit. Reconciliation and cascading
+deletes check it while holding the database writer. Dashboard and background
+tasks finish network and tokenizer work before acquiring a write transaction,
+and retry contention asynchronously.
 
 The `.maintenance` SQLite sidecar serializes cleanup, snapshots and merges across
 processes. Cold playback waits up to three seconds for this lock. Snapshots from

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { recoverForSync } from '../immersion-tracker/playback-writer';
 import { withMaintenanceLock } from '../immersion-tracker/compaction-file';
 import {
   LexiconResolver,
@@ -50,6 +51,7 @@ function mergeSnapshot(localDbPath: string, snapshotPath: string): SyncMergeSumm
   try {
     assertMergeableSchema(remote, 'Snapshot');
     assertMergeableSchema(local, 'Local');
+    recoverForSync(localDbPath);
 
     const summary = createEmptyMergeSummary();
     local.exec('PRAGMA foreign_keys = ON');

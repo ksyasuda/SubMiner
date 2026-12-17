@@ -26,25 +26,29 @@ export function isDatabaseBusy(error: unknown): boolean {
   );
 }
 
-// Use exec for the probe. A failed prepared write can leave libsql with
-// unfinished statements until the statement is garbage collected.
-export function tryImmediateWrite(db: DatabaseSync, write?: () => void): boolean {
+// Start with exec before running any prepared write. A failed prepared
+// statement can otherwise prevent later commits on the same connection.
+export function immediateTransaction<T>(db: DatabaseSync, work: () => T): T {
+  db.exec('BEGIN IMMEDIATE');
   try {
-    db.exec('BEGIN IMMEDIATE');
-  } catch (error) {
-    if (isDatabaseBusy(error)) return false;
-    throw error;
-  }
-  try {
-    write?.();
-    db.exec(write ? 'COMMIT' : 'ROLLBACK');
-    return true;
+    const result = work();
+    db.exec('COMMIT');
+    return result;
   } catch (error) {
     try {
       db.exec('ROLLBACK');
     } catch {
-      // Some SQLite errors roll back the transaction automatically.
+      /* SQLite may have already rolled back. */
     }
+    throw error;
+  }
+}
+
+export function tryImmediateWrite(db: DatabaseSync, write: () => void = () => {}): boolean {
+  try {
+    immediateTransaction(db, write);
+    return true;
+  } catch (error) {
     if (isDatabaseBusy(error)) return false;
     throw error;
   }

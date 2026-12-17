@@ -7,6 +7,8 @@ import { cleanupPending, compactStats, vacuumDue } from './compaction';
 import { withCompactionLock } from './compaction-file';
 import { IdleCompaction, runCompactionWorker } from './idle-compaction';
 import { Database } from './sqlite';
+import { reconcileStaleActiveSessions } from './lifetime';
+import { holdPlaybackOwner } from './session-owner';
 import { applyPragmas, ensureSchema } from './storage';
 
 const day = 86_400_000;
@@ -27,10 +29,18 @@ test('idle cleanup resumes after interruption, preserves counters and persists t
       WITH RECURSIVE samples(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM samples WHERE i<12000)
         INSERT INTO imm_session_events(session_id,ts_ms,event_type) SELECT 1,i,3 FROM samples;
     `);
-    db.prepare("INSERT INTO imm_rollup_state VALUES('active_owner:1',?)").run(String(process.pid));
     const { signal } = new AbortController();
-    assert.equal(await runCompactionWorker(file, 0, signal), false);
-    db.exec('UPDATE imm_sessions SET status=2,ended_at_ms=15000');
+    const owner = holdPlaybackOwner(file);
+    try {
+      db.prepare("INSERT INTO imm_rollup_state VALUES('active_owner:1',?)").run(owner.id);
+      assert.equal(await runCompactionWorker(file, 0, signal), false);
+    } finally {
+      owner.close();
+    }
+    // A crash leaves a file behind but the kernel releases the writer lock.
+    fs.writeFileSync(file + '.owner-' + owner.id, '');
+    assert.equal(reconcileStaleActiveSessions(db), 1);
+    assert.equal(fs.existsSync(file + '.owner-' + owner.id), false);
     withCompactionLock(file, 'launcher', () => {
       assert.throws(() => withCompactionLock(file, 'idle', () => true), /locked|busy/i);
       return true;

@@ -693,6 +693,11 @@ test(
       createDbSnapshot(file, snapshot);
       assert.ok(fs.existsSync(snapshot));
       assert.equal(fs.existsSync(file + '.maintenance'), false);
+      fs.chmodSync(backup, 0o755);
+      fs.writeFileSync(file + '.maintenance', '');
+      fs.chmodSync(backup, 0o555);
+      createDbSnapshot(file, snapshot);
+      assert.ok(fs.existsSync(snapshot));
     } finally {
       fs.chmodSync(backup, 0o755);
       fs.rmSync(dir, { recursive: true, force: true });

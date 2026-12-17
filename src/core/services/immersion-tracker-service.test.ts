@@ -6,6 +6,10 @@ import path from 'node:path';
 import { getOrCreateAnimeRecord } from './immersion-tracker/storage';
 import { toDbTimestamp } from './immersion-tracker/query-shared';
 import { repairJellyfinStreamVideoLinks } from './immersion-tracker/jellyfin-link-repair';
+import { createCoverArtFetcher } from './anilist/cover-art-fetcher';
+import { upsertCoverArt } from './immersion-tracker/query-maintenance';
+import { createDbSnapshot } from './stats-sync/shared';
+import { executeDeleteMaintenanceTask } from './immersion-tracker/delete-maintenance';
 import { Database, type DatabaseSync } from './immersion-tracker/sqlite';
 import { nowMs as trackerNowMs } from './immersion-tracker/time';
 import { PartOfSpeech, type MergedToken } from '../../types';
@@ -5646,6 +5650,200 @@ test('locked shutdown recovers active and provisional sessions exactly once, inc
   } finally {
     writer.close();
     tracker.destroy();
+    cleanupDbPath(dbPath);
+  }
+});
+
+test('a lock arriving during a cover download delays the write without breaking subsequent dashboard edits', async () => {
+  const dbPath = makeDbPath();
+  const Tracker = await loadTrackerCtor();
+  const tracker = new Tracker({ dbPath });
+  const db = new Database(dbPath);
+  const original = globalThis.fetch;
+  try {
+    db.exec(
+      "INSERT INTO imm_videos(video_id,video_key,canonical_title,source_type,duration_ms) VALUES(1,'local:/episode','Episode',1,0)",
+    );
+    upsertCoverArt(db, 1, {
+      anilistId: 1,
+      coverUrl: 'https://images.test/cover.jpg',
+      coverBlob: null,
+      titleRomaji: null,
+      titleEnglish: null,
+      episodesTotal: null,
+    });
+    tracker.setCoverArtFetcher(
+      createCoverArtFetcher({ acquire: async () => {}, recordResponse: () => {} }, console),
+    );
+    globalThis.fetch = (async () => {
+      db.exec('BEGIN IMMEDIATE');
+      setTimeout(() => db.exec('ROLLBACK'), 100);
+      return new Response(new Uint8Array([1, 2, 3]));
+    }) as typeof fetch;
+    assert.equal(await tracker.ensureCoverArt(1), true);
+    await tracker.setVideoWatched(1, true);
+    await tracker.replaceStatsExcludedWords([]);
+    assert.ok(db.prepare('SELECT 1 FROM imm_videos WHERE watched=1').get());
+  } finally {
+    globalThis.fetch = original;
+    db.close();
+    tracker.destroy();
+    cleanupDbPath(dbPath);
+  }
+});
+
+test('delete waits for a writer and checks live session ownership after expanding video targets', async () => {
+  const dbPath = makeDbPath();
+  const Tracker = await loadTrackerCtor();
+  const deps = {
+    runDeleteMaintenanceTask: async (...args: Parameters<typeof executeDeleteMaintenanceTask>) =>
+      executeDeleteMaintenanceTask(...args),
+  };
+  const tracker = new Tracker({ dbPath }, deps);
+  const db = new Database(dbPath);
+  let peer: ImmersionTrackerService | undefined;
+  try {
+    tracker.handleMediaChange('/old.mkv', 'Old');
+    tracker.handleMediaChange('/live.mkv', 'Live');
+    peer = new Tracker({ dbPath }, deps);
+    await assert.rejects(peer.deleteVideo(2), /playing in another tracker/);
+    await assert.rejects(peer.deleteSession(2), /playing in another tracker/);
+    db.exec('BEGIN IMMEDIATE');
+    tracker.recordCardsMined(3);
+    const deletion = tracker.deleteSession(1);
+    await new Promise((resolve) => setTimeout(resolve, 75));
+    db.exec('ROLLBACK');
+    await deletion;
+    tracker.handleMediaChange(null, null);
+    assert.deepEqual(db.prepare('SELECT session_id,cards_mined FROM imm_sessions').all(), [
+      { session_id: 2, cards_mined: 3 },
+    ]);
+  } finally {
+    peer?.destroy();
+    db.close();
+    tracker.destroy();
+    cleanupDbPath(dbPath);
+  }
+});
+
+test('an external session deletion cannot block later episodes', async () => {
+  const dbPath = makeDbPath();
+  const Tracker = await loadTrackerCtor();
+  const tracker = new Tracker({ dbPath });
+  const db = new Database(dbPath);
+  try {
+    tracker.handleMediaChange('/gone.mkv', 'Gone');
+    db.exec('PRAGMA foreign_keys=ON; DELETE FROM imm_sessions');
+    tracker.recordCardsMined(3);
+    tracker.handleMediaChange('/after.mkv', 'After');
+    tracker.recordCardsMined(2);
+    tracker.handleMediaChange(null, null);
+    assert.deepEqual(db.prepare('SELECT cards_mined FROM imm_sessions').all(), [
+      { cards_mined: 2 },
+    ]);
+  } finally {
+    db.close();
+    tracker.destroy();
+    cleanupDbPath(dbPath);
+  }
+});
+
+test('shutdown drains an ended session if the writer was released before the retry timer', async () => {
+  const dbPath = makeDbPath();
+  const Tracker = await loadTrackerCtor();
+  const tracker = new Tracker({ dbPath });
+  const db = new Database(dbPath);
+  try {
+    tracker.handleMediaChange('/finished.mkv', 'Finished');
+    db.exec('BEGIN IMMEDIATE');
+    tracker.recordCardsMined(2);
+    tracker.handleMediaChange(null, null);
+    db.exec('ROLLBACK');
+    tracker.destroy();
+    assert.ok(db.prepare('SELECT 1 FROM imm_sessions WHERE status=2 AND cards_mined=2').get());
+    assert.equal(fs.existsSync(dbPath + '.pending'), false);
+  } finally {
+    db.close();
+    tracker.destroy();
+    cleanupDbPath(dbPath);
+  }
+});
+
+test('recovery isolates invalid entries, restores library links and includes pending activity in a snapshot', async () => {
+  const dbPath = makeDbPath();
+  const Tracker = await loadTrackerCtor();
+  let tracker = new Tracker({ dbPath });
+  const db = new Database(dbPath);
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    tracker.handleMediaChange('/tmp/Little Witch Academia S02E05.mkv', 'Episode 5');
+    tracker.recordCardsMined(4);
+    tracker.destroy();
+    db.exec('ROLLBACK');
+    const dir = dbPath + '.pending';
+    const file = path.join(dir, fs.readdirSync(dir)[0]!);
+    const snapshot = dbPath + '.snapshot';
+    createDbSnapshot(dbPath, snapshot);
+    const copy = new Database(snapshot);
+    try {
+      assert.ok(copy.prepare('SELECT 1 FROM imm_sessions WHERE status=2 AND cards_mined=4').get());
+      assert.ok(fs.existsSync(file));
+      assert.equal(db.prepare('SELECT 1 FROM imm_sessions').get(), undefined);
+    } finally {
+      copy.close();
+    }
+    const [good] = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const bad = { ...good, uuid: 'invalid', writes: [{ kind: 'telemetry', sessionId: 0 }] };
+    fs.writeFileSync(file, JSON.stringify([bad, good]));
+    tracker = new Tracker({ dbPath });
+    assert.ok(fs.existsSync(file + '.bad'));
+    await waitForCondition(
+      () => !!db.prepare('SELECT 1 FROM imm_videos WHERE anime_id IS NOT NULL').get(),
+      4000,
+    );
+    assert.equal((await tracker.getAnimeLibrary()).length, 1);
+    tracker.destroy();
+    tracker = new Tracker({ dbPath });
+    assert.deepEqual(
+      db.prepare('SELECT total_sessions,total_cards FROM imm_lifetime_global').all(),
+      [{ total_sessions: 1, total_cards: 4 }],
+    );
+  } finally {
+    db.close();
+    tracker.destroy();
+    cleanupDbPath(dbPath);
+  }
+});
+
+test('tracker releases resources if backfill fails during startup', async () => {
+  const dbPath = makeDbPath();
+  const Tracker = await loadTrackerCtor();
+  new Tracker({ dbPath }).destroy();
+  const db = new Database(dbPath);
+  try {
+    db.exec(
+      "UPDATE imm_rollup_state SET state_value='0' WHERE state_key='lexical_daily_rollups_version'",
+    );
+    let cleaned = false;
+    assert.throws(
+      () =>
+        new Tracker(
+          { dbPath },
+          {
+            runLexicalRollupBackfillTask: () => {
+              throw new Error('backfill startup failure');
+            },
+            destroyLexicalRollupBackfillRunner: () => {
+              cleaned = true;
+            },
+          },
+        ),
+      /backfill startup failure/,
+    );
+    assert.ok(cleaned);
+    db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  } finally {
+    db.close();
     cleanupDbPath(dbPath);
   }
 });

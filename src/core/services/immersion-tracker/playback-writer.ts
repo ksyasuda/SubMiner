@@ -5,8 +5,15 @@ import { createLogger } from '../../../logger';
 import { applySessionLifetimeSummary, reconcileStaleActiveSessions } from './lifetime';
 import { buildVideoKey, deriveCanonicalTitle, isRemoteSource } from './reducer';
 import { finalizeSessionRecord, startSessionRecord } from './session';
+import { holdPlaybackOwner } from './session-owner';
 import { nowMs } from './time';
-import { Database, tryImmediateWrite, type DatabaseSync } from './sqlite';
+import {
+  Database,
+  immediateTransaction,
+  isDatabaseBusy,
+  tryImmediateWrite,
+  type DatabaseSync,
+} from './sqlite';
 import {
   applyPragmas,
   createTrackerPreparedStatements,
@@ -56,52 +63,101 @@ export function recoverPlayback(dbPath: string, db: DatabaseSync): number {
   return reconcileStaleActiveSessions(db);
 }
 
-function recoverPendingPlayback(dbPath: string, db: DatabaseSync): void {
+// A snapshot must include a locked shutdown even before the next desktop
+// launch. Replay onto the copy without modifying a read-only source profile.
+export function recoverForSync(source: string, destination = source): void {
+  if (!fs.existsSync(source + '.pending')) return;
+  const db = new Database(destination);
+  try {
+    db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000');
+    recoverPendingPlayback(source, db, source !== destination);
+  } finally {
+    db.close();
+  }
+}
+
+function recoverPendingPlayback(dbPath: string, db: DatabaseSync, copyOnly = false): void {
   if (dbPath === ':memory:') return;
   const dir = fs.realpathSync(dbPath) + '.pending';
   if (!fs.existsSync(dir)) return;
-  const statements = createTrackerPreparedStatements(db);
   for (const name of fs.readdirSync(dir).sort()) {
     if (!/^[a-f0-9-]{36}\.json$/.test(name)) continue;
     const file = path.join(dir, name);
-    // A concurrent recovery may have committed and removed the file since
-    // readdir. Read first, then check UUIDs under the writer lock.
-    let sessions: FinishedPlayback[];
+    let contents: string;
     try {
-      sessions = JSON.parse(fs.readFileSync(file, 'utf8'));
-      if (
-        !Array.isArray(sessions) ||
-        !sessions.every(
-          (s) =>
-            s?.uuid && s.state && s.path && Number.isFinite(s.endedAt) && Array.isArray(s.writes),
+      contents = fs.readFileSync(file, 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      throw error;
+    }
+    let invalid = false;
+    let sessions: FinishedPlayback[] = [];
+    try {
+      const parsed: unknown = JSON.parse(contents);
+      if (!Array.isArray(parsed)) throw new Error('Expected a session list');
+      sessions = parsed;
+    } catch {
+      invalid = true;
+    }
+    // Isolate each episode. A crash between commits is safe because the
+    // session UUID and completion state are checked under the writer lock.
+    for (const session of sessions) {
+      try {
+        if (
+          !session?.state ||
+          typeof session.uuid !== 'string' ||
+          !session.uuid ||
+          typeof session.path !== 'string' ||
+          !session.path ||
+          !Number.isFinite(session.endedAt) ||
+          !Array.isArray(session.writes)
         )
-      ) {
-        throw new Error('Invalid pending session data');
+          throw new Error('Invalid pending session');
+        immediateTransaction(db, () => {
+          const existing = db
+            .prepare(
+              'SELECT session_id,video_id,ended_at_ms FROM imm_sessions WHERE session_uuid=?',
+            )
+            .get(session.uuid) as
+            | { session_id: number; video_id: number; ended_at_ms: string | null }
+            | undefined;
+          if (existing?.ended_at_ms != null || (session.state.sessionId && !existing)) return;
+          session.state.sessionId = existing?.session_id ?? 0;
+          session.state.videoId = existing?.video_id ?? 0;
+          const result = writePlayback(
+            db,
+            createTrackerPreparedStatements(db),
+            session,
+            session.writes,
+            session.endedAt,
+          );
+          // A headless migration may replay before the app can parse titles.
+          db.prepare(
+            `INSERT OR REPLACE INTO imm_rollup_state(state_key,state_value)
+            SELECT 'recovered_video:'||video_id,video_key FROM imm_videos WHERE video_id=? AND anime_id IS NULL`,
+          ).run(result.videoId);
+        });
+      } catch (error) {
+        // Leave recoverable I/O failures in place for a later retry.
+        const code = String((error as { code?: string })?.code ?? '');
+        if (
+          isDatabaseBusy(error) ||
+          /SQLITE_(FULL|IOERR|READONLY|CANTOPEN|NOMEM|CORRUPT)/.test(code) ||
+          /disk (?:I\/O|is full)|readonly database|statements in progress/i.test(String(error))
+        )
+          throw error;
+        invalid = true;
+        logger.warn('Skipped invalid pending playback entry', file, error);
       }
+    }
+    if (invalid) logger.warn('Pending playback contains invalid data', file);
+    if (copyOnly) continue;
+    try {
+      if (invalid) fs.renameSync(file, file + '.bad');
+      else fs.rmSync(file, { force: true });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
-        logger.warn('Skipping unreadable pending playback file', file);
-      continue;
-    }
-    const recovered = tryImmediateWrite(db, () => {
-      for (const session of sessions) {
-        const existing = db
-          .prepare('SELECT session_id,video_id,ended_at_ms FROM imm_sessions WHERE session_uuid=?')
-          .get(session.uuid) as
-          | { session_id: number; video_id: number; ended_at_ms: string | null }
-          | undefined;
-        if (existing?.ended_at_ms != null) continue;
-        if (session.state.sessionId && !existing) continue;
-        session.state.sessionId = existing?.session_id ?? 0;
-        session.state.videoId = existing?.video_id ?? 0;
-        writePlayback(db, statements, session, session.writes, session.endedAt);
-      }
-    });
-    if (!recovered) throw new Error('Stats database is locked');
-    try {
-      fs.rmSync(file, { force: true });
-    } catch {
-      logger.warn('Could not remove imported playback file', file);
+        logger.warn('Could not retire pending playback file', file);
     }
   }
 }
@@ -112,6 +168,7 @@ function writePlayback(
   playback: Playback,
   writes: readonly QueuedWrite[],
   endedAt?: number,
+  owner?: string,
 ): SessionState {
   const { path: mediaPath, title, state } = playback;
   let { sessionId, videoId } = state;
@@ -135,7 +192,7 @@ function writePlayback(
     if (endedAt === undefined) {
       db.prepare('INSERT OR REPLACE INTO imm_rollup_state(state_key,state_value) VALUES(?,?)').run(
         'active_owner:' + sessionId,
-        String(process.pid),
+        owner,
       );
     }
   } else if (playback.rename) {
@@ -170,10 +227,11 @@ function writePlayback(
 // retain a failed statement and reject a later COMMIT on the same connection.
 export class PlaybackWriter {
   private readonly db: DatabaseSync;
+  private owner?: ReturnType<typeof holdPlaybackOwner>;
   private readonly statements: ReturnType<typeof createTrackerPreparedStatements>;
 
   constructor(
-    dbPath: string,
+    private readonly dbPath: string,
     private readonly main: DatabaseSync,
   ) {
     this.db = dbPath === ':memory:' ? main : new Database(dbPath);
@@ -187,6 +245,7 @@ export class PlaybackWriter {
   }
 
   close(): void {
+    this.owner?.close();
     if (this.db !== this.main) this.db.close();
   }
 
@@ -199,8 +258,29 @@ export class PlaybackWriter {
     let result: SessionState | undefined;
     try {
       const committed = tryImmediateWrite(this.db, () => {
-        if (playback) result = writePlayback(this.db, this.statements, playback, writes, endedAt);
-        else for (const write of writes) executeQueuedWrite(write, this.statements);
+        if (playback) {
+          // An older peer may have deleted this row. Never attach buffered
+          // events to a reused ID or stop the next episode behind it.
+          if (
+            playback.state.sessionId &&
+            !this.db
+              .prepare(
+                'SELECT 1 FROM imm_sessions WHERE session_id=? AND session_uuid=? AND status=1',
+              )
+              .get(playback.state.sessionId, playback.uuid)
+          )
+            return;
+          if (!playback.state.sessionId && endedAt === undefined)
+            this.owner ??= holdPlaybackOwner(this.dbPath);
+          result = writePlayback(
+            this.db,
+            this.statements,
+            playback,
+            writes,
+            endedAt,
+            this.owner?.id,
+          );
+        } else for (const write of writes) executeQueuedWrite(write, this.statements);
       });
       if (committed && playback && result) {
         Object.assign(playback.state, result);

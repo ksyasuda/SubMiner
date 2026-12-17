@@ -1,4 +1,5 @@
-import type { DatabaseSync } from './sqlite';
+import { hasLiveOwner } from './session-owner';
+import { immediateTransaction, type DatabaseSync } from './sqlite';
 import { finalizeSessionRecord } from './session';
 import { nowMs } from './time';
 import { forEachIdChunk, makePlaceholders, toDbTimestamp } from './query-shared';
@@ -356,25 +357,13 @@ function toRebuildSessionState(row: RetainedSessionRow): SessionState {
   };
 }
 
-// The desktop and daemon can open the same profile. A live owner must
-// finish its own session, even if playback has been paused for hours.
-function hasLiveOwner(pid: number): boolean {
-  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
-  }
-}
-
 function getRetainedStaleActiveSessions(db: DatabaseSync): RetainedSessionRow[] {
   const rows = db
     .prepare(
       `
       SELECT
         s.session_id AS sessionId,
-        owner.state_value AS ownerPid,
+        owner.state_value AS ownerId,
         s.video_id AS videoId,
         s.started_at_ms AS startedAtMs,
         COALESCE(t.sample_ms, s.LAST_UPDATE_DATE, s.started_at_ms) AS endedAtMs,
@@ -408,14 +397,14 @@ function getRetainedStaleActiveSessions(db: DatabaseSync): RetainedSessionRow[] 
     )
     .all() as Array<
     Omit<RetainedSessionRow, 'startedAtMs' | 'endedAtMs' | 'lastMediaMs'> & {
-      ownerPid: string | null;
+      ownerId: string | null;
       startedAtMs: number | string;
       endedAtMs: number | string;
       lastMediaMs: number | string | null;
     }
   >;
   return rows
-    .filter((row) => !hasLiveOwner(Number(row.ownerPid)))
+    .filter((row) => !hasLiveOwner(db, row.ownerId))
     .map((row) => ({
       ...row,
       startedAtMs: row.startedAtMs,
@@ -1187,40 +1176,36 @@ export function recomputeLifetimeAnimeCompleted(
  * the full rebuild instead.
  */
 export function repairLifetimeSummariesFromMedia(db: DatabaseSync): LifetimeRepairSummary {
-  const repairedAtMs = nowMs();
-  let transactionStarted = false;
-  try {
-    db.exec('BEGIN IMMEDIATE');
-    transactionStarted = true;
-    if (shouldBackfillLifetimeSummaries(db)) {
-      const rebuilt = rebuildLifetimeSummariesInTransaction(db, repairedAtMs);
-      const animeRow = db
-        .prepare('SELECT COUNT(*) AS count FROM imm_lifetime_anime')
-        .get() as ExistenceRow;
-      db.exec('COMMIT');
-      return { recomputedAnime: Number(animeRow.count), repairedAtMs: rebuilt.rebuiltAtMs };
-    }
+  return immediateTransaction(db, () => repairLifetimeSummariesInTransaction(db));
+}
 
-    const animeIds = new Set<number>();
-    for (const row of db
-      .prepare('SELECT DISTINCT anime_id AS animeId FROM imm_videos WHERE anime_id IS NOT NULL')
-      .all() as Array<{ animeId: number }>) {
-      animeIds.add(row.animeId);
-    }
-    for (const row of db
-      .prepare('SELECT anime_id AS animeId FROM imm_lifetime_anime')
-      .all() as Array<{ animeId: number }>) {
-      animeIds.add(row.animeId);
-    }
-    const updatedAtMs = toDbTimestamp(repairedAtMs);
-    recomputeLifetimeAnimeFromMedia(db, [...animeIds], updatedAtMs);
-    recomputeLifetimeGlobalFromSummaries(db, { updatedAtMs });
-    db.exec('COMMIT');
-    return { recomputedAnime: animeIds.size, repairedAtMs };
-  } catch (error) {
-    if (transactionStarted) db.exec('ROLLBACK');
-    throw error;
+export function repairLifetimeSummariesInTransaction(db: DatabaseSync): LifetimeRepairSummary {
+  const repairedAtMs = nowMs();
+  if (shouldBackfillLifetimeSummaries(db)) {
+    const rebuilt = rebuildLifetimeSummariesInTransaction(db, repairedAtMs);
+    const animeRow = db
+      .prepare('SELECT COUNT(*) AS count FROM imm_lifetime_anime')
+      .get() as ExistenceRow;
+
+    return { recomputedAnime: Number(animeRow.count), repairedAtMs: rebuilt.rebuiltAtMs };
   }
+
+  const animeIds = new Set<number>();
+  for (const row of db
+    .prepare('SELECT DISTINCT anime_id AS animeId FROM imm_videos WHERE anime_id IS NOT NULL')
+    .all() as Array<{ animeId: number }>) {
+    animeIds.add(row.animeId);
+  }
+  for (const row of db
+    .prepare('SELECT anime_id AS animeId FROM imm_lifetime_anime')
+    .all() as Array<{ animeId: number }>) {
+    animeIds.add(row.animeId);
+  }
+  const updatedAtMs = toDbTimestamp(repairedAtMs);
+  recomputeLifetimeAnimeFromMedia(db, [...animeIds], updatedAtMs);
+  recomputeLifetimeGlobalFromSummaries(db, { updatedAtMs });
+
+  return { recomputedAnime: animeIds.size, repairedAtMs };
 }
 
 export function reconcileStaleActiveSessions(db: DatabaseSync): number {

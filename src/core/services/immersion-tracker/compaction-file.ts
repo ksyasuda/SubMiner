@@ -17,7 +17,8 @@ export function withMaintenanceLock<T>(
     // Backups on read-only media cannot create a sidecar. SQLite still
     // takes its normal consistent read snapshot for VACUUM INTO.
     try {
-      accessSync(existsSync(sidecar) ? sidecar : dirname(file), constants.W_OK);
+      accessSync(dirname(file), constants.W_OK);
+      if (existsSync(sidecar)) accessSync(sidecar, constants.W_OK);
     } catch (error) {
       if (['EACCES', 'EPERM', 'EROFS'].includes((error as NodeJS.ErrnoException).code ?? ''))
         return run(file);

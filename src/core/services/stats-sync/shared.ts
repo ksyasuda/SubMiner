@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { recoverForSync } from '../immersion-tracker/playback-writer';
 import { withMaintenanceLock } from '../immersion-tracker/compaction-file';
 import os from 'node:os';
 import path from 'node:path';
@@ -99,6 +100,7 @@ function writeSnapshot(dbPath: string, outPath: string): void {
       db.close();
     }
   });
+  recoverForSync(dbPath, outPath);
 }
 
 interface DaemonStateFile {

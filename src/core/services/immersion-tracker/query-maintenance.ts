@@ -1,14 +1,14 @@
 import { createHash } from 'node:crypto';
-import type { DatabaseSync } from './sqlite';
+import { immediateTransaction, type DatabaseSync } from './sqlite';
 import { buildCoverBlobReference, normalizeCoverBlobBytes } from './storage';
 import {
   recomputeLifetimeAnimeFromMedia,
   recomputeLifetimeGlobalFromSummaries,
-  repairLifetimeSummariesFromMedia,
+  repairLifetimeSummariesInTransaction,
   shouldBackfillLifetimeSummaries,
 } from './lifetime';
 import { nowMs } from './time';
-import { resolveAnimeAnilistConflict } from './anime-season-repair';
+import { resolveAnimeAnilistConflictInTransaction } from './anime-season-repair';
 import { deleteMaintenanceBatch } from './query-delete-maintenance';
 import { PartOfSpeech, type MergedToken } from '../../../types';
 import { shouldExcludeTokenFromVocabularyPersistence } from '../tokenizer/annotation-stage';
@@ -45,6 +45,7 @@ type ResolvedVocabularyPos = {
 };
 
 type CleanupVocabularyStatsOptions = {
+  write?: (work: () => void) => Promise<void>;
   resolveLegacyPos?: (row: CleanupVocabularyRow) => Promise<{
     headword: string;
     reading: string;
@@ -264,83 +265,97 @@ export async function cleanupVocabularyStats(
   let deleted = 0;
   let repaired = 0;
 
-  for (const row of rows) {
-    const resolvedPos = await maybeResolveLegacyVocabularyPos(row, options);
-    const shouldRepair = Boolean(resolvedPos && shouldUpdateStoredVocabularyPos(row, resolvedPos));
-    if (resolvedPos && shouldRepair) {
-      const duplicate = findDuplicateStmt.get(
-        resolvedPos.headword,
-        row.word,
-        resolvedPos.reading,
-        row.id,
-      ) as {
-        id: number;
-        part_of_speech: string | null;
-        pos1: string | null;
-        pos2: string | null;
-        pos3: string | null;
-        first_seen: number | null;
-        last_seen: number | null;
-        frequency: number | null;
-      } | null;
-      if (duplicate) {
-        moveOccurrencesStmt.run(duplicate.id, row.id);
-        deleteOccurrencesStmt.run(row.id);
-        mergeWordStmt.run(
-          row.frequency ?? 0,
-          chooseMergedPartOfSpeech(duplicate.part_of_speech, resolvedPos),
-          normalizePosField(duplicate.pos1) || resolvedPos.pos1,
-          normalizePosField(duplicate.pos2) || resolvedPos.pos2,
-          normalizePosField(duplicate.pos3) || resolvedPos.pos3,
-          row.first_seen ?? duplicate.first_seen ?? 0,
-          row.first_seen ?? duplicate.first_seen ?? 0,
-          row.last_seen ?? duplicate.last_seen ?? 0,
-          row.last_seen ?? duplicate.last_seen ?? 0,
-          duplicate.id,
+  // Tokenization may take seconds. Only hold the writer during each short
+  // batch of database changes, including merges and occurrence updates.
+  const write = options.write ?? (async (work: () => void) => immediateTransaction(db, work));
+  for (let start = 0; start < rows.length; start += 100) {
+    const batch: { row: CleanupVocabularyRow; resolvedPos: ResolvedVocabularyPos | null }[] = [];
+    for (const row of rows.slice(start, start + 100)) {
+      batch.push({ row, resolvedPos: await maybeResolveLegacyVocabularyPos(row, options) });
+    }
+    await write(() => {
+      for (const { row, resolvedPos } of batch) {
+        const shouldRepair = Boolean(
+          resolvedPos && shouldUpdateStoredVocabularyPos(row, resolvedPos),
         );
-        syncWordVisibility(duplicate.id);
-        deleteStmt.run(row.id);
-        repaired += 1;
-        deleted += 1;
-        continue;
+        if (resolvedPos && shouldRepair) {
+          const duplicate = findDuplicateStmt.get(
+            resolvedPos.headword,
+            row.word,
+            resolvedPos.reading,
+            row.id,
+          ) as {
+            id: number;
+            part_of_speech: string | null;
+            pos1: string | null;
+            pos2: string | null;
+            pos3: string | null;
+            first_seen: number | null;
+            last_seen: number | null;
+            frequency: number | null;
+          } | null;
+          if (duplicate) {
+            moveOccurrencesStmt.run(duplicate.id, row.id);
+            deleteOccurrencesStmt.run(row.id);
+            mergeWordStmt.run(
+              row.frequency ?? 0,
+              chooseMergedPartOfSpeech(duplicate.part_of_speech, resolvedPos),
+              normalizePosField(duplicate.pos1) || resolvedPos.pos1,
+              normalizePosField(duplicate.pos2) || resolvedPos.pos2,
+              normalizePosField(duplicate.pos3) || resolvedPos.pos3,
+              row.first_seen ?? duplicate.first_seen ?? 0,
+              row.first_seen ?? duplicate.first_seen ?? 0,
+              row.last_seen ?? duplicate.last_seen ?? 0,
+              row.last_seen ?? duplicate.last_seen ?? 0,
+              duplicate.id,
+            );
+            syncWordVisibility(duplicate.id);
+            deleteStmt.run(row.id);
+            repaired += 1;
+            deleted += 1;
+            continue;
+          }
+
+          updateStmt.run(
+            resolvedPos.headword,
+            resolvedPos.reading,
+            resolvedPos.partOfSpeech,
+            resolvedPos.pos1,
+            resolvedPos.pos2,
+            resolvedPos.pos3,
+            row.id,
+          );
+          syncWordVisibility(row.id);
+          repaired += 1;
+        }
+
+        const effectiveRow = {
+          ...row,
+          headword: resolvedPos?.headword ?? row.headword,
+          reading: resolvedPos?.reading ?? row.reading,
+          part_of_speech: resolvedPos?.hasPosMetadata
+            ? resolvedPos.partOfSpeech
+            : row.part_of_speech,
+          pos1: resolvedPos?.pos1 ?? row.pos1,
+          pos2: resolvedPos?.pos2 ?? row.pos2,
+          pos3: resolvedPos?.pos3 ?? row.pos3,
+        };
+        const missingPos =
+          !normalizePosField(effectiveRow.part_of_speech) &&
+          !normalizePosField(effectiveRow.pos1) &&
+          !normalizePosField(effectiveRow.pos2) &&
+          !normalizePosField(effectiveRow.pos3);
+        if (
+          missingPos ||
+          shouldExcludeTokenFromVocabularyPersistence(toStoredWordToken(effectiveRow))
+        ) {
+          deleteStmt.run(row.id);
+          deleted += 1;
+          continue;
+        }
+        kept += 1;
       }
-
-      updateStmt.run(
-        resolvedPos.headword,
-        resolvedPos.reading,
-        resolvedPos.partOfSpeech,
-        resolvedPos.pos1,
-        resolvedPos.pos2,
-        resolvedPos.pos3,
-        row.id,
-      );
-      syncWordVisibility(row.id);
-      repaired += 1;
-    }
-
-    const effectiveRow = {
-      ...row,
-      headword: resolvedPos?.headword ?? row.headword,
-      reading: resolvedPos?.reading ?? row.reading,
-      part_of_speech: resolvedPos?.hasPosMetadata ? resolvedPos.partOfSpeech : row.part_of_speech,
-      pos1: resolvedPos?.pos1 ?? row.pos1,
-      pos2: resolvedPos?.pos2 ?? row.pos2,
-      pos3: resolvedPos?.pos3 ?? row.pos3,
-    };
-    const missingPos =
-      !normalizePosField(effectiveRow.part_of_speech) &&
-      !normalizePosField(effectiveRow.pos1) &&
-      !normalizePosField(effectiveRow.pos2) &&
-      !normalizePosField(effectiveRow.pos3);
-    if (
-      missingPos ||
-      shouldExcludeTokenFromVocabularyPersistence(toStoredWordToken(effectiveRow))
-    ) {
-      deleteStmt.run(row.id);
-      deleted += 1;
-      continue;
-    }
-    kept += 1;
+    });
   }
 
   return {
@@ -465,12 +480,20 @@ export function updateAnimeAnilistInfo(
     exactTitleMatch?: boolean;
   },
 ): void {
+  immediateTransaction(db, () => updateAnimeAnilistInfoInTransaction(db, videoId, info));
+}
+
+export function updateAnimeAnilistInfoInTransaction(
+  db: DatabaseSync,
+  videoId: number,
+  info: Parameters<typeof updateAnimeAnilistInfo>[2],
+): void {
   const row = db.prepare('SELECT anime_id FROM imm_videos WHERE video_id = ?').get(videoId) as {
     anime_id: number | null;
   } | null;
   if (!row?.anime_id) return;
 
-  const repair = resolveAnimeAnilistConflict(db, row.anime_id, info.anilistId, {
+  const repair = resolveAnimeAnilistConflictInTransaction(db, row.anime_id, info.anilistId, {
     matchConfidence:
       info.exactTitleMatch === true ? 'exact' : info.exactTitleMatch === false ? 'weak' : undefined,
   });
@@ -504,7 +527,7 @@ export function updateAnimeAnilistInfo(
     targetRow.anime_id,
   );
   if (shouldBackfillLifetimeSummaries(db)) {
-    repairLifetimeSummariesFromMedia(db);
+    repairLifetimeSummariesInTransaction(db);
   } else {
     const affectedAnimeIds = new Set(repair.affectedAnimeIds);
     affectedAnimeIds.add(row.anime_id);
