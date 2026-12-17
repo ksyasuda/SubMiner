@@ -12,7 +12,7 @@ import {
 import { finalizeSessionRecord, startSessionRecord } from './session';
 import { storeJellyfinMetadata, type JellyfinMetadata } from './jellyfin-metadata';
 import { holdPlaybackOwner } from './session-owner';
-import { getRollupGroupsForSessions, refreshRollupsForGroupsInTransaction } from './maintenance';
+import { refreshSessionRollups } from './maintenance';
 import { nowMs } from './time';
 import {
   Database,
@@ -97,7 +97,20 @@ export function recoverForSync(source: string, destination = source): void {
 // SQLite's column affinity doesn't reject text in integer columns. Check
 // the persisted counters before allowing a recovery record into a transaction.
 function validatePendingPlayback(session: FinishedPlayback): void {
-  const { state, durationMs, writes } = session;
+  const { state, durationMs, writes, jellyfin } = session;
+  if (
+    jellyfin !== undefined &&
+    (!jellyfin ||
+      typeof jellyfin !== 'object' ||
+      Array.isArray(jellyfin) ||
+      typeof jellyfin.itemId !== 'string' ||
+      typeof jellyfin.itemTitle !== 'string' ||
+      typeof jellyfin.displayTitle !== 'string' ||
+      (jellyfin.seriesTitle != null && typeof jellyfin.seriesTitle !== 'string') ||
+      (jellyfin.seasonNumber != null && !Number.isSafeInteger(jellyfin.seasonNumber)) ||
+      (jellyfin.episodeNumber != null && !Number.isSafeInteger(jellyfin.episodeNumber)))
+  )
+    throw new Error('Invalid Jellyfin metadata');
   if (
     typeof session.title !== 'string' ||
     (durationMs !== undefined && (!Number.isFinite(durationMs) || durationMs < 0))
@@ -123,7 +136,28 @@ function validatePendingPlayback(session: FinishedPlayback): void {
     } else if (write.kind === 'word' || write.kind === 'kanji' || write.kind === 'subtitleLine') {
       if (!Number.isFinite(write.firstSeen) || !Number.isFinite(write.lastSeen))
         throw new Error('Invalid occurrence time');
+      if (
+        write.kind === 'word' &&
+        write.frequencyRank != null &&
+        !Number.isFinite(write.frequencyRank)
+      )
+        throw new Error('Invalid frequency rank');
       if (write.kind === 'subtitleLine') {
+        if (
+          !Number.isSafeInteger(write.lineIndex) ||
+          write.lineIndex < 0 ||
+          (write.segmentStartMs != null && !Number.isFinite(write.segmentStartMs)) ||
+          (write.segmentEndMs != null && !Number.isFinite(write.segmentEndMs)) ||
+          typeof write.text !== 'string' ||
+          (write.secondaryText != null && typeof write.secondaryText !== 'string') ||
+          !Array.isArray(write.wordOccurrences) ||
+          !Array.isArray(write.kanjiOccurrences)
+        )
+          throw new Error('Invalid subtitle line');
+        for (const word of write.wordOccurrences) {
+          if (word.frequencyRank != null && !Number.isFinite(word.frequencyRank))
+            throw new Error('Invalid frequency rank');
+        }
         for (const occurrence of [...write.wordOccurrences, ...write.kanjiOccurrences]) {
           if (!Number.isSafeInteger(occurrence.occurrenceCount) || occurrence.occurrenceCount <= 0)
             throw new Error('Invalid occurrence count');
@@ -203,11 +237,6 @@ function recoverPendingPlayback(
             session,
             session.writes,
             session.endedAt,
-          );
-          // Late samples can predate the incremental maintenance watermark.
-          refreshRollupsForGroupsInTransaction(
-            db,
-            getRollupGroupsForSessions(db, [result.sessionId]),
           );
           // A headless migration may replay before the app can parse titles.
           db.prepare(
@@ -301,6 +330,9 @@ function writePlayback(
   if (endedAt !== undefined) {
     finalizeSessionRecord(db, result, endedAt);
     applySessionLifetimeSummary(db, result, endedAt);
+    // Both a delayed live flush and disk replay can arrive behind the
+    // incremental maintenance watermark. Refresh only this video's groups.
+    refreshSessionRollups(db, [sessionId]);
     db.prepare('DELETE FROM imm_rollup_state WHERE state_key=?').run('active_owner:' + sessionId);
   }
   return result;

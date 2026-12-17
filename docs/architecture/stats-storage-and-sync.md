@@ -58,8 +58,10 @@ until legacy lookup rows are gone so it cannot bypass batched deletion on startu
 Playback, dashboard edits, local sync and shutdown can terminate the child during a
 vacuum. The [playback writer](../../src/core/services/immersion-tracker/playback-writer.ts)
 buffers each session until its transaction succeeds. Final events, counters and
-lifetime summaries commit together. If shutdown cannot flush, the next startup or
-maintenance run replays private files in `<db>.pending/` by session UUID before
+lifetime summaries commit together with the affected daily and monthly totals.
+Monthly totals include retained daily history after raw sessions expire.
+If shutdown cannot flush, tracker startup, CLI migration or a compaction run
+replays private files in `<db>.pending/` by session UUID before
 reconciling interrupted sessions. After detecting a dead owner, reconciliation
 checks for newly published files under the writer lock. Replay commits each
 session with its Jellyfin metadata and refreshes the affected days and months,
@@ -69,7 +71,12 @@ on the copy, and merges replay local activity before importing a peer's sessions
 Recovered videos awaiting metadata are recorded in `imm_rollup_state` so the
 tracker can link them even if a headless process performed recovery. Later syncs
 fill missing library links and rebuild the affected series or channel totals
-without replacing local assignments.
+without replacing local assignments. When a video is identified after playback,
+its subtitle lines and lifetime totals follow the new series or channel.
+
+Startup installs vocabulary trend triggers in one transaction. A missing trigger
+invalidates the rollup version so the background rebuild includes missed words
+and kanji.
 
 Each tracker holds a unique [SQLite owner lock](../../src/core/services/immersion-tracker/session-owner.ts)
 during playback. The OS releases the lock on exit. Reconciliation and cascading

@@ -55,11 +55,9 @@ import {
 import {
   rebuildLifetimeSummaries as rebuildLifetimeSummaryTables,
   rebuildLifetimeSummariesInTransaction,
-  recomputeLifetimeAnimeCompleted,
   recomputeLifetimeAnimeFromMedia,
   recomputeLifetimeGlobalFromSummaries,
   repairLifetimeSummariesFromMedia,
-  repairLifetimeSummariesInTransaction,
   shouldBackfillLifetimeSummaries,
 } from './immersion-tracker/lifetime';
 import {
@@ -1624,21 +1622,7 @@ export class ImmersionTrackerService {
         }
         await this.waitForWriter(() => {
           upsertYoutubeVideoMetadata(this.db, videoId, metadata);
-          const previous = this.db
-            .prepare('SELECT anime_id FROM imm_videos WHERE video_id=?')
-            .get(videoId) as { anime_id: number | null } | undefined;
-          const animeId = linkYoutubeVideoToAnimeRecord(this.db, videoId, metadata);
-          if (
-            animeId &&
-            previous?.anime_id !== animeId &&
-            this.db.prepare('SELECT 1 FROM imm_lifetime_media WHERE video_id=?').get(videoId)
-          ) {
-            recomputeLifetimeAnimeFromMedia(
-              this.db,
-              previous?.anime_id ? [previous.anime_id, animeId] : [animeId],
-            );
-            recomputeLifetimeAnimeCompleted(this.db);
-          }
+          linkYoutubeVideoToAnimeRecord(this.db, videoId, metadata);
           if (metadata.videoTitle?.trim()) {
             updateVideoTitleRecord(this.db, videoId, metadata.videoTitle.trim());
           }
@@ -1823,7 +1807,6 @@ export class ImmersionTrackerService {
           metadataJson: candidate.metadataJson,
         });
       }
-      repairLifetimeSummariesInTransaction(this.db);
     });
   }
 
@@ -2616,16 +2599,6 @@ export class ImmersionTrackerService {
           parserConfidence: parsed.parserConfidence,
           parseMetadataJson: parsed.parseMetadataJson,
         });
-        // A session that ended before this late link left its playback out of the
-        // anime summary, which the library requires, so rebuild it from the media ledger.
-        // That playback can also complete the anime, which the global count tracks.
-        if (
-          options.onlyIfUnlinked &&
-          this.db.prepare('SELECT 1 FROM imm_lifetime_media WHERE video_id = ?').get(videoId)
-        ) {
-          recomputeLifetimeAnimeFromMedia(this.db, [animeId]);
-          recomputeLifetimeAnimeCompleted(this.db);
-        }
       });
     })().catch((error: unknown) => {
       if (this.isDestroyed) return;

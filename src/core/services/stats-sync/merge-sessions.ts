@@ -1,3 +1,4 @@
+import { isFirstSessionForLocalDay } from '../immersion-tracker/lifetime';
 import { EVENT_LOOKUP } from '../immersion-tracker/types';
 import type { LexiconResolver } from './merge-catalog';
 import { selectAll, selectOne, type SqlRow, type SyncDb } from './libsql-driver';
@@ -209,6 +210,13 @@ function copySubtitleLines(
      WHERE session_id = ? ORDER BY line_id ASC`,
     [remoteSessionId],
   );
+  // Earlier trackers could persist lines before resolving the video's series.
+  // Prefer the destination's assignment, including a manual unlink.
+  const video = selectOne(
+    local,
+    'SELECT anime_id, anime_assignment_locked FROM imm_videos WHERE video_id=?',
+    [localVideoId],
+  );
   const wordOccurrences = remote.query(
     'SELECT word_id, occurrence_count FROM imm_word_line_occurrences WHERE line_id = ?',
   );
@@ -232,7 +240,10 @@ function copySubtitleLines(
     const localEventId =
       row.event_id === null ? null : (eventIdMap.get(Number(row.event_id)) ?? null);
     const localAnimeId =
-      row.anime_id === null ? null : (animeIdMap.get(Number(row.anime_id)) ?? null);
+      video?.anime_id ??
+      (video?.anime_assignment_locked || row.anime_id === null
+        ? null
+        : (animeIdMap.get(Number(row.anime_id)) ?? null));
     const localLineId = insertRow(
       local,
       'imm_subtitle_lines',
@@ -330,16 +341,10 @@ function applyMergedSessionLifetime(
   const isFirstCompletedSessionForVideoRun =
     watched > 0 && Number(mediaLifetime?.completed ?? 0) <= 0;
 
-  const hasOtherSessionOnDay = Boolean(
-    local
-      .query(
-        `SELECT 1 FROM imm_sessions
-         WHERE session_id != ?
-           AND CAST(julianday(CAST(started_at_ms AS REAL) / 1000, 'unixepoch', 'localtime') - 2440587.5 AS INTEGER)
-             = CAST(julianday(CAST(? AS REAL) / 1000, 'unixepoch', 'localtime') - 2440587.5 AS INTEGER)
-         LIMIT 1`,
-      )
-      .get(sessionId, session.started_at_ms),
+  const firstSessionOnDay = isFirstSessionForLocalDay(
+    { prepare: (sql) => local.query(sql) },
+    sessionId,
+    String(session.started_at_ms),
   );
 
   let animeCompletedDelta = 0;
@@ -383,7 +388,7 @@ function applyMergedSessionLifetime(
     .run(
       activeMs,
       cardsMined,
-      hasOtherSessionOnDay ? 0 : 1,
+      firstSessionOnDay ? 1 : 0,
       isFirstSessionForVideoRun ? 1 : 0,
       isFirstCompletedSessionForVideoRun ? 1 : 0,
       animeCompletedDelta,

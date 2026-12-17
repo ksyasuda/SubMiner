@@ -5,6 +5,7 @@ import { parseMediaInfo, parseMediaTitleInfo } from '../../../jimaku/utils';
 import { normalizeTitleIdentity } from '../../utils/title-normalization';
 import type { DatabaseSync } from './sqlite';
 import { nowMs } from './time';
+import { recomputeLifetimeAnimeCompleted, recomputeLifetimeAnimeFromMedia } from './lifetime';
 import { ensureLexicalDailyRollupTables, markLexicalDailyRollupsReady } from './lexical-rollups';
 import { isVocabularyStatsRowVisible, type VocabularyVisibilityRow } from './vocabulary-visibility';
 import { SCHEMA_VERSION } from './types';
@@ -683,6 +684,27 @@ export function linkVideoToAnimeRecord(
   videoId: number,
   input: VideoAnimeLinkInput,
 ): void {
+  const previous = db
+    .prepare('SELECT anime_id, anime_assignment_locked FROM imm_videos WHERE video_id=?')
+    .get(videoId) as { anime_id: number | null; anime_assignment_locked: number } | undefined;
+  if (!previous) return;
+  writeVideoAnimeLink(db, videoId, input);
+  if (previous.anime_assignment_locked || previous.anime_id === input.animeId) return;
+
+  // Metadata can arrive after subtitles or even the entire session. Keep
+  // their series assignment and totals in the same transaction as the link.
+  db.prepare(
+    `UPDATE imm_subtitle_lines SET anime_id=?, LAST_UPDATE_DATE=?
+    WHERE video_id=? AND anime_id IS NOT ?`,
+  ).run(input.animeId, toDbTimestamp(nowMs()), videoId, input.animeId);
+  if (db.prepare('SELECT 1 FROM imm_lifetime_media WHERE video_id=?').get(videoId)) {
+    const affected = [previous.anime_id, input.animeId].filter((id) => id !== null);
+    recomputeLifetimeAnimeFromMedia(db, affected);
+    recomputeLifetimeAnimeCompleted(db);
+  }
+}
+
+function writeVideoAnimeLink(db: DatabaseSync, videoId: number, input: VideoAnimeLinkInput): void {
   db.prepare(
     `
       UPDATE imm_videos
@@ -888,7 +910,8 @@ function migrateLegacyAnimeMetadata(db: DatabaseSync): void {
       titleNative: null,
       metadataJson: parsed.metadataJson,
     });
-    linkVideoToAnimeRecord(db, row.video_id, {
+    // Legacy migration runs before the lifetime tables exist.
+    writeVideoAnimeLink(db, row.video_id, {
       animeId,
       parsedBasename: parsed.basename,
       parsedTitle: parsed.title,

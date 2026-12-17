@@ -157,7 +157,7 @@ Set `immersionTracking.retention.vacuumIntervalDays` to the minimum days between
 
 If another process is writing to the database, SubMiner retries tracker startup in the background and picks up the current video when the database becomes available. Once tracking starts, SubMiner buffers playback activity across episode changes while writes are blocked. If you quit during that time, SubMiner saves the outstanding activity in a private folder beside the database (for example, `immersion.sqlite.pending/`) and imports it on the next startup. Keep that folder with the database if you move it before recovery.
 
-Sync includes pending activity even before you reopen SubMiner. If an episode synced before SubMiner identified its series or channel, the next sync after identification fills in the missing library entry. If a recovery file contains an invalid session, SubMiner imports the valid sessions and keeps the original file with a `.bad` suffix for inspection.
+Sync includes pending activity even before you reopen SubMiner. If an episode synced before SubMiner identified its series or channel, the next sync after identification fills in the missing library entry. SubMiner also credits vocabulary and cards to the series or channel when identification finishes after playback. If a recovery file contains an invalid session, SubMiner imports the valid sessions and keeps the original file with a `.bad` suffix for inspection.
 
 ## Retention
 

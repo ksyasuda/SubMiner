@@ -70,12 +70,20 @@ test('sync imports lookup counters and user events while a peer still has legacy
     const local = buildDb(dir, 'local.sqlite', options);
     const remote = buildDb(dir, 'remote.sqlite', options);
     const peer = new Database(remote);
-    peer.exec(`UPDATE imm_sessions SET lookup_count=12,lookup_hits=5;
+    peer.exec(`UPDATE imm_subtitle_lines SET anime_id=NULL; UPDATE imm_sessions SET lookup_count=12,lookup_hits=5;
       INSERT INTO imm_session_events(session_id,ts_ms,event_type) VALUES(1,1000,3),(1,1001,9)`);
     peer.close();
     assert.equal(mergeSnapshotIntoDb(local, remote).eventsAdded, 1);
     const db = new Database(local);
     try {
+      assert.ok(
+        db
+          .prepare(
+            `SELECT 1 FROM imm_subtitle_lines l JOIN imm_videos v USING(video_id)
+          WHERE v.video_key='video-remote.sqlite' AND l.anime_id=v.anime_id`,
+          )
+          .get(),
+      );
       assert.ok(
         db
           .prepare(

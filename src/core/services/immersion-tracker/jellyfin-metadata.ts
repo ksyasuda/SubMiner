@@ -1,5 +1,4 @@
 import { sanitizeMediaTitle } from '../../../shared/media-identity';
-import { recomputeLifetimeAnimeFromMedia, recomputeLifetimeGlobalFromSummaries } from './lifetime';
 import { buildVideoKey, deriveCanonicalTitle, normalizeText } from './reducer';
 import type { DatabaseSync } from './sqlite';
 import {
@@ -47,9 +46,6 @@ export function storeJellyfinMetadata(
     sourceUrl: normalizedPath,
     sourceType: SOURCE_TYPE_REMOTE,
   });
-  const previousLink = db
-    .prepare('SELECT anime_id AS animeId FROM imm_videos WHERE video_id = ?')
-    .get(videoId) as { animeId: number | null } | null;
   const metadataJson = JSON.stringify({
     source: 'jellyfin',
     itemId: normalizeText(metadata.itemId) || null,
@@ -81,16 +77,4 @@ export function storeJellyfinMetadata(
     parserConfidence: 1,
     parseMetadataJson: metadataJson,
   });
-
-  const hasLifetimeMedia = Boolean(
-    db.prepare('SELECT 1 FROM imm_lifetime_media WHERE video_id = ?').get(videoId),
-  );
-  if (hasLifetimeMedia || (previousLink && previousLink.animeId !== animeId)) {
-    // Playback-time relink: only the old and new anime are affected, so
-    // recompute just those from the media ledger instead of a full repair.
-    const affectedAnimeIds = new Set<number>([animeId]);
-    if (previousLink?.animeId) affectedAnimeIds.add(previousLink.animeId);
-    recomputeLifetimeAnimeFromMedia(db, [...affectedAnimeIds]);
-    recomputeLifetimeGlobalFromSummaries(db);
-  }
 }

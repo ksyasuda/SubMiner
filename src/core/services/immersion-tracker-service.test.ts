@@ -896,11 +896,18 @@ test('startup finalizes stale active sessions and applies lifetime summaries', a
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `,
     ).run(1, toDbTimestamp(sampleMs), 5000, 4000, 12, 120, 2, 5, 3, 1, 250, 1, 0, 0);
+    db.exec(
+      "INSERT OR REPLACE INTO imm_rollup_state(state_key,state_value) VALUES('last_rollup_sample_ms','9999999999999')",
+    );
 
     tracker.destroy();
     tracker = new Ctor({ dbPath });
 
     const restartedApi = tracker as unknown as { db: DatabaseSync };
+    assert.ok(restartedApi.db.prepare('SELECT 1 FROM imm_daily_rollups WHERE total_cards=2').get());
+    assert.ok(
+      restartedApi.db.prepare('SELECT 1 FROM imm_monthly_rollups WHERE total_cards=2').get(),
+    );
     const sessionRow = restartedApi.db
       .prepare(
         `
@@ -5815,6 +5822,111 @@ test('shutdown drains an ended session if the writer was released before the ret
   }
 });
 
+test('a local episode ending before title parsing still contributes cards and vocabulary', async () => {
+  const dbPath = makeDbPath();
+  const Tracker = await loadTrackerCtor();
+  const tracker = new Tracker({ dbPath });
+  const db = new Database(dbPath);
+  try {
+    tracker.handleMediaChange('/tmp/Little Witch Academia S02E05.mkv', 'Episode 5');
+    const linked = waitForPendingAnimeMetadata(tracker);
+    tracker.recordSubtitleLine('猫', 0, 1, [
+      makeMergedToken({
+        surface: '猫',
+        headword: '猫',
+        reading: 'ねこ',
+        partOfSpeech: PartOfSpeech.noun,
+        pos1: '名詞',
+        pos2: '一般',
+      }),
+    ]);
+    tracker.recordCardsMined(3);
+    tracker.handleMediaChange(null, null);
+    await linked;
+    assert.deepEqual(db.prepare('SELECT total_cards FROM imm_lifetime_anime').all(), [
+      { total_cards: 3 },
+    ]);
+    assert.equal((await tracker.getAnimeWords(1)).length, 1);
+    assert.equal((await tracker.getWordAnimeAppearances(1)).length, 1);
+  } finally {
+    tracker.destroy();
+    db.close();
+    cleanupDbPath(dbPath);
+  }
+});
+
+test('buffered playback finishing after a later session refreshes trends and counts one active day', async () => {
+  const dbPath = makeDbPath();
+  const Tracker = await loadTrackerCtor();
+  const tracker = new Tracker({ dbPath });
+  const other = new Tracker({ dbPath });
+  const db = new Database(dbPath);
+  const previous = globalThis.__subminerTestNowMs;
+  try {
+    globalThis.__subminerTestNowMs = Date.UTC(2026, 0, 12, 12);
+    db.exec('BEGIN IMMEDIATE');
+    tracker.handleMediaChange('/earlier.mkv', 'Earlier');
+    tracker.recordCardsMined(5);
+    tracker.handleMediaChange(null, null);
+    db.exec('ROLLBACK');
+    globalThis.__subminerTestNowMs += 60000;
+    other.handleMediaChange('/later.mkv', 'Later');
+    other.recordCardsMined(2);
+    other.handleMediaChange(null, null);
+    db.exec(
+      "INSERT OR REPLACE INTO imm_rollup_state(state_key,state_value) VALUES('last_rollup_sample_ms','9999999999999')",
+    );
+    await waitForCondition(
+      () => !!db.prepare('SELECT 1 FROM imm_lifetime_global WHERE total_sessions=2').get(),
+      3000,
+    );
+    assert.ok(
+      db.prepare('SELECT 1 FROM imm_lifetime_global WHERE active_days=1 AND total_cards=7').get(),
+    );
+    assert.deepEqual(db.prepare('SELECT SUM(total_cards) AS cards FROM imm_daily_rollups').all(), [
+      { cards: 7 },
+    ]);
+    assert.deepEqual(
+      db.prepare('SELECT SUM(total_cards) AS cards FROM imm_monthly_rollups').all(),
+      [{ cards: 7 }],
+    );
+  } finally {
+    globalThis.__subminerTestNowMs = previous;
+    db.close();
+    tracker.destroy();
+    other.destroy();
+    cleanupDbPath(dbPath);
+  }
+});
+
+test('monthly totals retain earlier days after the underlying sessions expire', async () => {
+  const dbPath = makeDbPath();
+  const Tracker = await loadTrackerCtor();
+  const tracker = new Tracker({ dbPath });
+  const db = new Database(dbPath);
+  const previous = globalThis.__subminerTestNowMs;
+  try {
+    globalThis.__subminerTestNowMs = Date.UTC(2026, 0, 5, 12);
+    tracker.handleMediaChange('/same.mkv', 'Same');
+    tracker.recordCardsMined(3);
+    tracker.handleMediaChange(null, null);
+    db.exec('PRAGMA foreign_keys=ON; DELETE FROM imm_sessions');
+    globalThis.__subminerTestNowMs = Date.UTC(2026, 0, 12, 12);
+    tracker.handleMediaChange('/same.mkv', 'Same');
+    tracker.recordCardsMined(5);
+    tracker.handleMediaChange(null, null);
+    assert.deepEqual(
+      db.prepare('SELECT total_sessions,total_cards FROM imm_monthly_rollups').all(),
+      [{ total_sessions: 2, total_cards: 8 }],
+    );
+  } finally {
+    globalThis.__subminerTestNowMs = previous;
+    tracker.destroy();
+    db.close();
+    cleanupDbPath(dbPath);
+  }
+});
+
 test('recovery isolates invalid entries, restores library links and includes pending activity in a snapshot', async () => {
   const dbPath = makeDbPath();
   const Tracker = await loadTrackerCtor();
@@ -5823,6 +5935,16 @@ test('recovery isolates invalid entries, restores library links and includes pen
   try {
     db.exec('BEGIN IMMEDIATE');
     tracker.handleMediaChange('/tmp/Little Witch Academia S02E05.mkv', 'Episode 5');
+    tracker.recordSubtitleLine('猫', 0, 1, [
+      makeMergedToken({
+        surface: '猫',
+        headword: '猫',
+        reading: 'ねこ',
+        partOfSpeech: PartOfSpeech.noun,
+        pos1: '名詞',
+        pos2: '一般',
+      }),
+    ]);
     tracker.recordCardsMined(4);
     tracker.destroy();
     db.exec('ROLLBACK');
@@ -5842,11 +5964,23 @@ test('recovery isolates invalid entries, restores library links and includes pen
     new Tracker({ dbPath: peer }).destroy();
     mergeSnapshotIntoDb(peer, snapshot);
     const [good] = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const line = good.writes.find((row: { kind: string }) => row.kind === 'subtitleLine');
+    assert.ok(line?.wordOccurrences.length);
     const bad = { ...good, uuid: 'invalid', writes: [{ kind: 'telemetry', sessionId: 0 }] };
     fs.writeFileSync(
       file,
       JSON.stringify([
         bad,
+        { ...good, uuid: 'bad-index', writes: [{ ...line, lineIndex: 'bad' }] },
+        { ...good, uuid: 'bad-segment', writes: [{ ...line, segmentStartMs: 'x' }] },
+        {
+          ...good,
+          uuid: 'bad-rank',
+          writes: [
+            { ...line, wordOccurrences: [{ ...line.wordOccurrences[0], frequencyRank: 'x' }] },
+          ],
+        },
+        { ...good, uuid: 'bad-jellyfin', jellyfin: true },
         { ...good, uuid: 'bad-count', state: { ...good.state, totalWatchedMs: 'bad' } },
         { ...good, uuid: 'bad-duration', durationMs: 'bad' },
         { ...good, uuid: 'bad-event', writes: [{ kind: 'bogus', sessionId: 0 }] },
@@ -5865,12 +5999,16 @@ test('recovery isolates invalid entries, restores library links and includes pen
       4000,
     );
     assert.equal((await tracker.getAnimeLibrary()).length, 1);
+    assert.equal((await tracker.getAnimeWords(1)).length, 1);
     tracker.destroy();
     createDbSnapshot(dbPath, snapshot + '.linked');
     mergeSnapshotIntoDb(peer, snapshot + '.linked');
     mergeSnapshotIntoDb(peer, snapshot + '.linked');
     const peerDb = new Database(peer);
     try {
+      assert.ok(
+        peerDb.prepare('SELECT 1 FROM imm_subtitle_lines WHERE anime_id IS NOT NULL').get(),
+      );
       assert.deepEqual(
         peerDb
           .prepare(

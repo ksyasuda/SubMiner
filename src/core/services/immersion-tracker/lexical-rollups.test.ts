@@ -25,6 +25,27 @@ function makeDbPath(): string {
   return path.join(dir, 'immersion.sqlite');
 }
 
+test('startup repairs a missing trigger and requests a rebuild for missed words', () => {
+  const dbPath = makeDbPath();
+  const db = new Database(dbPath);
+  try {
+    ensureSchema(db);
+    db.exec(`DROP TRIGGER imm_words_lexical_rollup_insert;
+      INSERT INTO imm_words(headword, word, reading, first_seen, last_seen, frequency)
+      VALUES ('猫', '猫', 'ねこ', 1700000000, 1700000000, 1)`);
+    ensureSchema(db);
+    assert.equal(areLexicalDailyRollupsReady(db), false);
+    rebuildLexicalDailyRollups(db);
+    assert.equal(getLexicalDailyRollups(db)[0]?.wordCount, 1);
+    db.exec(`INSERT INTO imm_words(headword, word, reading, first_seen, last_seen, frequency)
+      VALUES ('犬', '犬', 'いぬ', 1700000000, 1700000000, 1)`);
+    assert.equal(getLexicalDailyRollups(db)[0]?.wordCount, 2);
+  } finally {
+    db.close();
+    fs.rmSync(path.dirname(dbPath), { recursive: true, force: true });
+  }
+});
+
 test('lexical daily rollups follow first-seen corrections and deletions', () => {
   const dbPath = makeDbPath();
   const db = new Database(dbPath);

@@ -1,3 +1,4 @@
+import { refreshSessionRollups } from './maintenance';
 import { hasLiveOwner } from './session-owner';
 import { immediateTransaction, type DatabaseSync } from './sqlite';
 import { finalizeSessionRecord } from './session';
@@ -115,42 +116,25 @@ function hasRetainedPriorSession(
   return Boolean(row);
 }
 
-function isFirstSessionForLocalDay(
-  db: DatabaseSync,
+// Playback can finish out of order. Only sessions already counted in the
+// lifetime ledger contribute a day, regardless of which one started first.
+export function isFirstSessionForLocalDay(
+  db: Pick<DatabaseSync, 'prepare'>,
   currentSessionId: number,
-  startedAtMs: number,
+  startedAtMs: number | string,
 ): boolean {
-  const row = db
+  return !db
     .prepare(
       `
-      SELECT 1 AS found
-      FROM imm_sessions
-      WHERE session_id != ?
-        AND CAST(
-          julianday(CAST(started_at_ms AS REAL) / 1000, 'unixepoch', 'localtime') - 2440587.5
-          AS INTEGER
-        ) = CAST(
-          julianday(CAST(? AS REAL) / 1000, 'unixepoch', 'localtime') - 2440587.5
-          AS INTEGER
-        )
-        AND (
-          CAST(started_at_ms AS REAL) < CAST(? AS REAL)
-          OR (
-            CAST(started_at_ms AS REAL) = CAST(? AS REAL)
-            AND session_id < ?
-          )
-        )
+      SELECT 1 FROM imm_sessions s
+      JOIN imm_lifetime_applied_sessions a ON a.session_id=s.session_id
+      WHERE s.session_id != ?
+        AND CAST(julianday(CAST(s.started_at_ms AS REAL) / 1000, 'unixepoch', 'localtime') - 2440587.5 AS INTEGER)
+          = CAST(julianday(CAST(? AS REAL) / 1000, 'unixepoch', 'localtime') - 2440587.5 AS INTEGER)
       LIMIT 1
     `,
     )
-    .get(
-      currentSessionId,
-      toDbTimestamp(startedAtMs),
-      toDbTimestamp(startedAtMs),
-      toDbTimestamp(startedAtMs),
-      currentSessionId,
-    ) as { found: number } | null;
-  return !row;
+    .get(currentSessionId, toDbTimestamp(startedAtMs));
 }
 
 function resetLifetimeSummaries(db: DatabaseSync, nowMs: number): void {
@@ -1227,6 +1211,10 @@ export function reconcileStaleActiveSessions(
         'active_owner:' + state.sessionId,
       );
     }
+    refreshSessionRollups(
+      db,
+      sessions.map((session) => session.sessionId),
+    );
     db.exec('COMMIT');
     return sessions.length;
   } catch (error) {
