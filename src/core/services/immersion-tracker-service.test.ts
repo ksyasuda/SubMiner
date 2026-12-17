@@ -3503,6 +3503,8 @@ test('applies configurable queue, flush, and retention policy', async () => {
       dailyRollupRetentionMs: number;
       monthlyRollupRetentionMs: number;
       vacuumIntervalMs: number;
+      runMaintenance: () => void;
+      db: DatabaseSync;
     };
 
     assert.equal(privateApi.batchSize, 10);
@@ -3516,6 +3518,12 @@ test('applies configurable queue, flush, and retention policy', async () => {
     assert.equal(privateApi.dailyRollupRetentionMs, 730 * 86_400_000);
     assert.equal(privateApi.monthlyRollupRetentionMs, 3650 * 86_400_000);
     assert.equal(privateApi.vacuumIntervalMs, 14 * 86_400_000);
+    const vacuum = privateApi.db.prepare(
+      "SELECT state_value FROM imm_rollup_state WHERE state_key='last_vacuum_ms'",
+    );
+    assert.ok(!vacuum.get());
+    privateApi.runMaintenance();
+    assert.ok(vacuum.get());
   } finally {
     tracker?.destroy();
     cleanupDbPath(dbPath);
@@ -3551,7 +3559,6 @@ test('zero retention days disables prune checks while preserving rollups', async
       dailyRollupRetentionMs: number;
       monthlyRollupRetentionMs: number;
       vacuumIntervalMs: number;
-      lastVacuumMs: number;
     };
 
     assert.equal(privateApi.eventsRetentionMs, Number.POSITIVE_INFINITY);
@@ -3560,7 +3567,12 @@ test('zero retention days disables prune checks while preserving rollups', async
     assert.equal(privateApi.dailyRollupRetentionMs, Number.POSITIVE_INFINITY);
     assert.equal(privateApi.monthlyRollupRetentionMs, Number.POSITIVE_INFINITY);
     assert.equal(privateApi.vacuumIntervalMs, Number.POSITIVE_INFINITY);
-    assert.equal(privateApi.lastVacuumMs, 0);
+    privateApi.runMaintenance();
+    assert.ok(
+      !privateApi.db
+        .prepare("SELECT 1 FROM imm_rollup_state WHERE state_key='last_vacuum_ms'")
+        .get(),
+    );
 
     const nowMs = trackerNowMs();
     const oldMs = nowMs - 40 * 86_400_000;

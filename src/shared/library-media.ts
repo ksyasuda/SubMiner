@@ -12,7 +12,7 @@ export function numberedRelease(stem: string) {
 
 // Keep release years in catalog keys, but compare them separately during lookup.
 export function lookupTitle(title: string) {
-  const match = /^(.+?)\s+\(?((?:19|20)\d{2})\)?$/.exec(title.trim());
+  const match = /^(.+?)\s+[\[(]((?:19|20)\d{2})[\])]$/.exec(title.trim());
   return match && !match[1]!.endsWith('-')
     ? { title: match[1]!.trim(), year: Number(match[2]) }
     : { title, year: null };
@@ -40,7 +40,12 @@ export function libraryCategory(name: string, season?: number | null): LibraryCa
   )
     return 'credits';
   if (release && season !== 0 && !/\bSpecials?$/i.test(release.title)) return 'episode';
-  if (season == null && !marker && filmTitle(stem)) return 'movie';
+  if (
+    season == null &&
+    !marker &&
+    (filmTitle(stem) || /\s(?:19|20)\d{2}[ ._]+(?:1080p|720p|2160p|BluRay|WEBRip)\b/i.test(stem))
+  )
+    return 'movie';
   if (
     /(?:^|[ ._-])(?:movie|gekijouban|trilogy)(?:$|[ ._-])|劇場版/i.test(name) ||
     (!season && /[ ._]I{1,3}[ ._]+-[ ._]+(?=[^ ._\d])/.test(name))
@@ -55,6 +60,7 @@ export function cleanReleaseTitle(title: string) {
   return (
     title
       .replace(/^(?:\s*\[[^\]]+\]\s*)+/, '')
+      .replace(/\s*\[((?:19|20)\d{2})\]/g, ' ($1)')
       .replace(/\s*\[[^\]]*\]/g, ' ')
       .replace(/[._]+/g, ' ')
       .replace(

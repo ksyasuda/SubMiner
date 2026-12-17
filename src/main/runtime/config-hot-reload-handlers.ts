@@ -162,7 +162,9 @@ function hasAnnotationRuntimeHotReload(diff: ConfigHotReloadDiff): boolean {
 
 export function createConfigHotReloadAppliedHandler(deps: ConfigHotReloadAppliedDeps) {
   return (diff: ConfigHotReloadDiff, config: ResolvedConfig): void => {
-    deps.refreshJellyfin?.();
+    if (hasAnyHotReloadField(diff, ['jellyfin.enabled', 'jellyfin.serverUrl'])) {
+      deps.refreshJellyfin?.();
+    }
     const payload = buildConfigHotReloadPayload(config);
     deps.setKeybindings(payload.keybindings);
     deps.setSessionBindings(payload.sessionBindings, payload.sessionBindingWarnings);

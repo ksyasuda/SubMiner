@@ -104,6 +104,20 @@ test('createHostDerivedJellyfinDeviceId and resolveJellyfinRemoteDeviceName fall
   assert.equal(resolveJellyfinRemoteDeviceName({ hostName: '' }), 'device');
 });
 
+test('legacy Jellyfin sessions accept equivalent host names and default ports', () => {
+  const config = {
+    ...DEFAULT_CONFIG.jellyfin,
+    serverUrl: 'https://example.org/media',
+    recentServers: ['https://EXAMPLE.org:443/media/'],
+  };
+  const getConfig = createGetResolvedJellyfinConfigHandler({
+    getResolvedConfig: () => ({ jellyfin: config }),
+    loadStoredSession: () => ({ userId: 'me', accessToken: 'saved' }),
+    getEnv: () => undefined,
+  });
+  assert.equal(getConfig().accessToken, 'saved');
+});
+
 test('switching Jellyfin servers cannot carry over a saved login', () => {
   const oldServer = 'https://example.org/first';
   const config = {

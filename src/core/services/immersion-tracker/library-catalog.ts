@@ -145,8 +145,8 @@ function bind(db: DatabaseSync, row: Watched, manual = false, reindex = false) {
   ) {
     key = 'stats:' + row.id;
   }
-  const seasonChanged = old?.key === key && old.season !== season;
-  if (old && old.key !== key) {
+  const seasonChanged = !!old && old.season !== season;
+  if (old && !seasonChanged && old.key !== key) {
     const prior =
       old.season > 1 ? getSeason(db, old.key, old.season) : getInfo(db, old.key)?.remote;
     if (prior && !row.description) row.description = prior.description;
@@ -318,7 +318,7 @@ export function publishHome(
   const bindings = db.prepare('SELECT * FROM library_bindings WHERE key=?').all(key) as Binding[];
   for (const b of bindings)
     apply(db, b, info, resetSeason === b.season, selectedSeason === b.season);
-  if (bindings.length) catalogChanged(db);
+  catalogChanged(db);
 }
 
 // Called inside the Stats reassignment transaction, or after a completed
@@ -364,6 +364,7 @@ export function publishStats(
     name: row.name,
     providerId: row.anilist ?? row.tmdb ?? undefined,
     kind,
+    year: fallback?.year,
     format: row.format ?? format ?? fallback?.format ?? null,
     episodesTotal: row.total,
     description: row.description ?? fallback?.description ?? null,
@@ -419,9 +420,9 @@ export function bindWatched(db: DatabaseSync, id: number) {
     apply(db, b, info, true);
     return;
   }
-  if (b.seasonChanged && info) {
+  if (b.seasonChanged) {
     // A corrected season uses its own match, never the previous season's ID.
-    apply(db, b, info, true);
+    apply(db, b, info ?? { local: {}, remote: null, retryAt: null }, true);
     catalogChanged(db);
     return;
   }
@@ -445,7 +446,10 @@ export function bindWatched(db: DatabaseSync, id: number) {
   if (
     !saved?.manual &&
     ((!saved && (row.description || (row.poster && !row.poster.startsWith('local:')))) ||
-      ((row.anilist || row.tmdb) && (b.manual || saved?.providerId !== (row.anilist ?? row.tmdb))))
+      ((row.anilist || row.tmdb) &&
+        (b.manual ||
+          saved?.kind !== (row.tmdb ? 'live_action' : 'anime') ||
+          saved?.providerId !== (row.anilist ?? row.tmdb))))
   ) {
     publishStats(db, id, !!b.manual);
   } else if (

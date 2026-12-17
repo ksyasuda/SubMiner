@@ -13,7 +13,45 @@ import {
   reconcileLibrary,
   storePoster,
 } from './library-catalog';
-import { upsertCoverArt } from './query-maintenance';
+import { deleteAnime, upsertCoverArt } from './query-maintenance';
+
+test('deleting Stats entries prunes unowned matches and retains indexed matches and release years', () => {
+  const db = new Database(':memory:');
+  try {
+    ensureSchema(db);
+    db.exec(`INSERT INTO imm_anime(anime_id,normalized_title_key,canonical_title,anilist_id) VALUES
+      (1,'one','One',100),(2,'two','Two',200);
+      INSERT INTO imm_videos(video_id,video_key,anime_id,canonical_title,source_type,source_path,duration_ms)
+        VALUES (1,'a',1,'One',1,'/one',100),(2,'b',2,'Two',1,'/two',100);
+      INSERT INTO home_files(key,title,path) VALUES('two','Two','/two');
+      INSERT INTO library_titles(key,data,local) VALUES('two','{"kind":"anime","providerId":200,"year":2022}','{}');`);
+    upsertCoverArt(db, 1, {
+      anilistId: 100,
+      coverUrl: 'https://example.org/one.jpg',
+      coverBlob: Buffer.from([1, 2]),
+      titleEnglish: 'One',
+      titleRomaji: null,
+      episodesTotal: 1,
+    });
+    publishStats(db, 1, true);
+    publishStats(db, 2, true);
+    assert.ok(db.prepare('SELECT 1 FROM library_posters').get());
+    deleteAnime(db, 1);
+    deleteAnime(db, 2);
+    assert.ok(!db.prepare("SELECT 1 FROM library_titles WHERE key='one'").get());
+    assert.ok(!db.prepare('SELECT 1 FROM library_posters').get());
+    assert.ok(!db.prepare('SELECT 1 FROM imm_cover_art_blobs').get());
+    assert.ok(
+      db
+        .prepare(
+          "SELECT 1 FROM library_titles WHERE key='two' AND json_extract(data,'$.year')=2022",
+        )
+        .get(),
+    );
+  } finally {
+    db.close();
+  }
+});
 
 test('a conflicting Home match does not block upgrade or take an existing Stats ID', () => {
   const db = new Database(':memory:');
@@ -84,12 +122,14 @@ test('reconciliation follows season edits and merges preserve catalog descriptio
         VALUES (1,'a',1,'A',1,'/a',100),(2,'b',2,'B',1,'/b',100);
       INSERT INTO home_files(key,title,path,season,episode) VALUES('a','A','/a',1,1);`);
     reconcileLibrary(db);
-    db.exec('UPDATE home_files SET season=2');
+    db.exec("UPDATE home_files SET key='renamed', season=2");
     reconcileLibrary(db);
     assert.ok(
-      db.prepare("SELECT 1 FROM library_bindings WHERE anime_id=1 AND key='a' AND season=2").get(),
+      db
+        .prepare("SELECT 1 FROM library_bindings WHERE anime_id=1 AND key='renamed' AND season=2")
+        .get(),
     );
-    assert.equal(getSeason(db, 'a', 2), null);
+    assert.equal(getSeason(db, 'renamed', 2), null);
     assert.ok(db.prepare('SELECT 1 FROM imm_anime WHERE anime_id=1 AND anilist_id IS NULL').get());
     mergeAnimeRecords(db, 1, [2]);
     assert.ok(
@@ -168,11 +208,14 @@ test('failed v28 commit leaves the old Home cache and unversioned catalog retrya
   const db = new Database(':memory:');
   try {
     const home = new Database(file);
-    home.exec(`CREATE TABLE metadata(key TEXT PRIMARY KEY,data TEXT,expires INTEGER);
-      INSERT INTO metadata VALUES('other','{"manual":true,"providerId":99}',0);`);
+    home.exec(`CREATE TABLE metadata(key TEXT PRIMARY KEY,data TEXT,expires INTEGER,local TEXT);
+      INSERT INTO metadata VALUES('other','{"manual":true,"providerId":99}',0,NULL),('empty','{"providerId":42}',0,'{"name":"Name"}');`);
     home.close();
     ensureSchema(db);
-    db.exec(`UPDATE imm_schema_version SET schema_version=27;
+    db.exec(`UPDATE imm_schema_version SET schema_version=1;
+      ALTER TABLE imm_videos ADD COLUMN created_at_ms INTEGER;
+      ALTER TABLE imm_sessions ADD COLUMN created_at_ms INTEGER;
+      INSERT INTO library_titles(key,data,local) VALUES('empty','null','{}');
       INSERT INTO library_titles(key,data) VALUES('show','{"manual":true,"providerId":11}');
       CREATE TRIGGER fail_upgrade BEFORE INSERT ON imm_schema_version WHEN NEW.schema_version=28
         BEGIN SELECT RAISE(ABORT,'interrupted upgrade'); END;`);
@@ -190,7 +233,7 @@ test('failed v28 commit leaves the old Home cache and unversioned catalog retrya
       .all() as { id: number }[];
     assert.deepEqual(
       choices.map((row) => row.id),
-      [99, 11],
+      [42, 99, 11],
     );
     assert.ok(db.prepare('SELECT 1 FROM imm_schema_version WHERE schema_version=28').get());
   } finally {

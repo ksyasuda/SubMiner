@@ -46,7 +46,8 @@ function importHome(db: DatabaseSync, source: DatabaseSync, fields: Set<string>)
 
   const put = db.prepare(`INSERT INTO library_titles(key,data,retryAt,local) VALUES(?,?,?,?)
     ON CONFLICT(key) DO UPDATE SET data=excluded.data,retryAt=excluded.retryAt,local=excluded.local
-    WHERE json_extract(excluded.data,'$.manual') AND NOT COALESCE(json_extract(library_titles.data,'$.manual'),0)`);
+    WHERE (COALESCE(library_titles.data,'null')='null' AND COALESCE(library_titles.local,'{}')='{}')
+       OR (json_extract(excluded.data,'$.manual') AND NOT COALESCE(json_extract(library_titles.data,'$.manual'),0))`);
   const retry = fields.has('retryAt') ? 'retryAt' : "CASE WHEN data='null' THEN expires END";
   const rows = source
     .prepare(

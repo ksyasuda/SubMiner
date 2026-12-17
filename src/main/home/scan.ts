@@ -76,7 +76,9 @@ export async function scanFolders(options: {
       const file = path.join(dir, entry.name);
       if (
         entry.isDirectory() &&
-        !/^(extras|trailers|featurettes|deleted scenes|behind the scenes)$/i.test(entry.name)
+        !/^(extras|trailers|featurettes|deleted scenes|behind the scenes|interviews)$/i.test(
+          entry.name,
+        )
       )
         children.push(file);
       if (!entry.isFile()) continue;
@@ -93,7 +95,15 @@ export async function scanFolders(options: {
       if (number && /\d/.test(name)) numbered.add(number);
     }
     const current = { files, nfo, poster, numbered };
-    for (const child of children) dirs.push({ dir: child, parent: current });
+    for (const child of children) {
+      // These names are also common top-level collection folders.
+      if (
+        (videos.length || nfo.series || numbered.size) &&
+        /^(scenes|samples|shorts|clips|other)$/i.test(path.basename(child))
+      )
+        continue;
+      dirs.push({ dir: child, parent: current });
+    }
     if (!videos.length) continue;
     const seasonInfo = await readNfo(files.get('season.nfo'));
     const folder = path.basename(dir);
@@ -126,9 +136,26 @@ export async function scanFolders(options: {
         ...(number === 0 ? ['season-specials-poster'] : []),
       ]);
     }
+    // A lone unpadded number in a collection can belong to the title (Apollo 13).
+    // Treat it as an episode only with evidence from another release of that series.
+    const numberedTitles = new Map<string, number>();
+    if (collection)
+      for (const file of videos) {
+        const name = cleanReleaseTitle(path.parse(file).name);
+        const prefix = numberedRelease(name)?.title ?? /^(.+?)\s+\d{1,3}$/i.exec(name)?.[1];
+        if (prefix) numberedTitles.set(prefix, (numberedTitles.get(prefix) ?? 0) + 1);
+      }
     const rows: { row: FileRow; local: LocalDetails; poster?: string; companion: boolean }[] = [];
     const context = createHash('sha256')
-      .update(JSON.stringify([series, season, collection, 8]))
+      .update(
+        JSON.stringify([
+          series,
+          season,
+          collection,
+          [...numberedTitles.keys()].filter((title) => numberedTitles.get(title)! > 1).sort(),
+          9,
+        ]),
+      )
       .digest('hex')
       .slice(0, 16);
     for (let offset = 0; offset < videos.length; offset += 64) {
@@ -185,6 +212,16 @@ export async function scanFolders(options: {
             !declaredSeries &&
             !entry?.label &&
             !(season && parsed.episode !== null);
+          const cleaned = cleanReleaseTitle(path.parse(file).name);
+          const standalone =
+            collection &&
+            !entry &&
+            !release &&
+            kind === 'episode' &&
+            parsed.season === null &&
+            /^.+\s+[1-9]\d{1,2}$/.test(cleaned) &&
+            numberedTitles.get(parsed.title) === 1 &&
+            series !== parsed.title;
           const fileTitle =
             release && parsed.season === null
               ? release.title
@@ -192,14 +229,17 @@ export async function scanFolders(options: {
                 ? parsed.title
                 : null;
           const movieTitle = movie
-            ? cleanReleaseTitle(path.parse(file).name.replace(/^.*[\t\x00-\x1f]/, '')).replace(
-                /\s*[-–]\s*$/,
-                '',
-              )
+            ? /^movie$/i.test(stem)
+              ? (series ?? folderName(dir))
+              : cleanReleaseTitle(path.parse(file).name.replace(/^.*[\t\x00-\x1f]/, '')).replace(
+                  /\s*[-–]\s*$/,
+                  '',
+                )
             : null;
           const title =
             entry?.details.name ||
             movieTitle ||
+            (standalone && cleaned) ||
             (separate && entry?.season != null
               ? entry.series || parent?.nfo.series || folderName(path.dirname(dir))
               : null) ||
@@ -220,7 +260,7 @@ export async function scanFolders(options: {
             season: entry?.season ?? parsed.season,
             episode:
               entry?.episode ??
-              (movie || libraryCategory(path.basename(file), season) === 'credits'
+              (standalone || movie || libraryCategory(path.basename(file), season) === 'credits'
                 ? null
                 : parsed.episode),
             label: entry?.label ?? parsed.label ?? null,
@@ -244,6 +284,8 @@ export async function scanFolders(options: {
     const [only] = titles.values();
     const mixed = titles.size > 1;
     for (const item of rows) {
+      if (mixed && item.companion && libraryCategory(path.basename(item.row.path)) === 'credits')
+        continue;
       const title = item.companion ? (!mixed && only) || series : null;
       const row =
         title && title !== item.row.title
@@ -252,7 +294,7 @@ export async function scanFolders(options: {
       options.add(
         row,
         item.local,
-        item.poster ?? (mixed ? undefined : art),
+        (row.episode === null ? item.poster : undefined) ?? (mixed ? undefined : art),
         mixed ? undefined : seasonArt(row.season),
       );
     }

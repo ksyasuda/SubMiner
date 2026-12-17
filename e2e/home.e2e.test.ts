@@ -74,10 +74,10 @@ test(
     assert.ok(address && typeof address !== 'string');
     const serverUrl = 'http://127.0.0.1:' + address.port + '/media/';
     const session = await startE2eSession({
-      files: {
-        'jellyfin-token-store.json': JSON.stringify({
-          plaintextSession: { userId: 'fixture-user', accessToken: 'fixture-app' },
-        }),
+      // Keep this web login independent of OS keychain prompts and profile migration.
+      env: {
+        SUBMINER_JELLYFIN_USER_ID: 'fixture-user',
+        SUBMINER_JELLYFIN_ACCESS_TOKEN: 'fixture-app',
       },
       config: {
         tmdb: { apiKey: 'fixture-tmdb' },
@@ -173,7 +173,10 @@ test(
       });
       await home.evaluate('jellyfinTab.click()');
       const web = await session.openPage(serverUrl + 'web/');
-      assert.equal(await web.evaluate('document.title'), 'Jellyfin fixture');
+      assert.equal(authorizations, 1);
+      await web.waitFor("document.title === 'Jellyfin fixture'", {
+        description: 'Jellyfin reads the Quick Connect session on initial load',
+      });
       assert.equal(await web.evaluate('typeof window.require'), 'undefined');
       const homeWindow =
         "process.mainModule.require('electron').BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('home/index.html'))";
@@ -183,7 +186,7 @@ test(
       const headerHeight = await main.evaluate(`${views}[0].getBounds().y`);
       assert.ok(Number(headerHeight) > 0);
       await web.send('Runtime.evaluate', {
-        expression: 'document.documentElement.requestFullscreen()',
+        expression: 'void document.documentElement.requestFullscreen()',
         userGesture: true,
         awaitPromise: true,
       });
@@ -193,7 +196,10 @@ test(
       await web.waitFor('Boolean(document.fullscreenElement)', {
         description: 'Jellyfin entered fullscreen',
       });
-      await web.evaluate('document.exitFullscreen()');
+      await web.evaluate('void document.exitFullscreen()');
+      await web.waitFor('!document.fullscreenElement', {
+        description: 'Jellyfin exited fullscreen',
+      });
       await main.waitFor(`${views}[0].getBounds().y === ${headerHeight}`, {
         description: 'header restored after fullscreen',
       });

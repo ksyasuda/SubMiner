@@ -60,7 +60,8 @@ async function findSeries(client: EpisodeClient, show: Show, signal: AbortSignal
     (hit) =>
       (!expectedYear || !hit.year || hit.year === expectedYear) &&
       [hit.title, hit.originalTitle].some(
-        (title) => normalizeTitleIdentity(title.replace(/×/g, 'x')) === normalized,
+        (title) =>
+          normalizeTitleIdentity(lookupTitle(title).title.replace(/×/g, 'x')) === normalized,
       ),
   );
   const animated = hits.filter((hit) => hit.isAnimation);

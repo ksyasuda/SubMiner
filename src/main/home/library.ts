@@ -45,7 +45,7 @@ function category(row: FileRow, format?: string | null) {
 function merge(show: Show, info: Info) {
   const season = show.episodes[0]?.season;
   const cardSeason =
-    season && season > 1 && show.episodes.every((ep) => ep.season === season) ? season : 1;
+    season != null && show.episodes.every((ep) => ep.season === season) ? season : 1;
   const soleSeason = show.seasons?.[cardSeason];
   const series = displayDetails(show.title, info);
   show.seriesDetails = soleSeason ? series : undefined;
@@ -649,8 +649,10 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
     hasFile: (file: string) =>
       (files.has(file) || Boolean(staging?.has(file))) &&
       [...folders].some((dir) => inside(dir, file)),
-    poster(key: string, season = 1) {
+    poster(key: string, season?: number) {
       const show = shows.get(key);
+      if (season === undefined)
+        return show?.details?.poster ? store.poster(show.details.poster) : null;
       const scoped = season === 1 ? show?.details : show?.seasons?.[season];
       const url =
         (scoped?.manual && scoped.poster) ||

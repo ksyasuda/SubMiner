@@ -81,6 +81,38 @@ test('sync keeps a local catalog description ahead of remote Stats metadata', ()
   }
 });
 
+test('a Home-only manual match invalidates an older scan before the first watch', () => {
+  const store = openLibraryStore(':memory:');
+  try {
+    const version = store.version();
+    const info = { local: {}, remote: null, retryAt: null };
+    store.saveInfo(
+      'show',
+      {
+        ...info,
+        remote: {
+          kind: 'anime',
+          name: 'Selected',
+          providerId: 42,
+          manual: true,
+          format: 'TV',
+          poster: null,
+          description: null,
+        },
+      },
+      version,
+      true,
+    );
+    assert.equal(
+      store.commit(new Map(), new Map(), new Map([['show', info]]), version, new Set()),
+      null,
+    );
+    assert.equal(store.metadata().get('show')?.remote?.providerId, 42);
+  } finally {
+    store.close();
+  }
+});
+
 test('sync publishes a newly matched title to an existing Home binding and keeps the plot on rescan', () => {
   const dir = mkdtempSync(join(tmpdir(), 'home-match-'));
   const local = device(join(dir, 'local.sqlite'), '/Show/01.mkv');

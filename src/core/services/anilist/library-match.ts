@@ -1,4 +1,5 @@
 import { normalizeTitleIdentity } from '../../utils/title-normalization';
+import { lookupTitle } from '../../../shared/library-media';
 import type { AnilistSeasonMedia } from './season-resolver';
 
 export type LibraryFormat = 'movie' | 'series';
@@ -55,7 +56,9 @@ export function libraryAnchor(
       ];
       const score = titles.reduce<number>(
         (best, name) =>
-          name ? Math.max(best, similarity(target, normalizeTitleIdentity(name))) : best,
+          name
+            ? Math.max(best, similarity(target, normalizeTitleIdentity(lookupTitle(name).title)))
+            : best,
         0,
       );
       return { media, score };
@@ -66,8 +69,16 @@ export function libraryAnchor(
   if (best.score < 0.9) {
     // Stats users often omit the subtitle. Require a single compatible result
     // and a complete title before the colon, never a partial word or sequel.
-    if (!options.allowSubtitle || ranked.length !== 1 || target.length < 6) return null;
-    const { english, romaji, native } = best.media.title ?? {};
+    if (!options.allowSubtitle || target.length < 6) return null;
+    const prefixes = ranked.filter(({ media }) =>
+      Object.values(media.title ?? {}).some((name) => {
+        const parts = name?.split(/[:：]/, 2);
+        return parts?.[1] && normalizeTitleIdentity(parts[0]!) === target;
+      }),
+    );
+    if (prefixes.length !== 1) return null;
+    const { media } = prefixes[0]!;
+    const { english, romaji, native } = media.title ?? {};
     return [english, romaji, native].some((name) => {
       const parts = name?.split(/[:：]/, 2);
       return (
@@ -76,7 +87,7 @@ export function libraryAnchor(
         !/\d|\b(?:season|part|cour|II|III|IV)\b/i.test(parts[1])
       );
     })
-      ? best.media
+      ? media
       : null;
   }
   const second = ranked[1];

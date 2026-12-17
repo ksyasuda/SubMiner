@@ -9,6 +9,7 @@ import { mkdirSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { applyPragmas, ensureSchema } from '../../core/services/immersion-tracker/storage';
 import {
+  pruneLibrary,
   catalogChanged,
   catalogVersion,
 } from '../../core/services/immersion-tracker/library-schema';
@@ -84,28 +85,7 @@ export function openLibraryStore(dbPath: string, legacyPath?: string) {
     }, expected);
   }
   function prune() {
-    const tracked = !!db.prepare("SELECT 1 FROM sqlite_master WHERE name='imm_media_art'").get();
-    write(() => {
-      db.exec(`DELETE FROM library_titles WHERE key NOT IN (SELECT key FROM home_files UNION SELECT key FROM library_bindings);
-        DELETE FROM library_seasons WHERE key NOT IN (SELECT key FROM library_titles);
-        DELETE FROM library_episode_titles AS t WHERE NOT EXISTS (
-          SELECT 1 FROM home_files f WHERE f.key=t.key AND COALESCE(f.season,1)=t.season
-        );`);
-      const unused = db
-        .prepare(
-          `DELETE FROM library_posters WHERE url NOT IN (
-        SELECT json_extract(data,'$.poster') FROM library_titles WHERE json_extract(data,'$.poster') IS NOT NULL
-        UNION SELECT json_extract(local,'$.poster') FROM library_titles WHERE json_extract(local,'$.poster') IS NOT NULL
-        UNION SELECT value FROM library_titles,json_each(local,'$.seasonPosters') WHERE value IS NOT NULL
-        UNION SELECT json_extract(data,'$.poster') FROM library_seasons WHERE json_extract(data,'$.poster') IS NOT NULL
-      ) RETURNING hash`,
-        )
-        .all() as { hash: string }[];
-      const remove = db.prepare(`DELETE FROM imm_cover_art_blobs WHERE blob_hash=?
-        AND NOT EXISTS (SELECT 1 FROM library_posters WHERE hash=blob_hash)
-        ${tracked ? 'AND NOT EXISTS (SELECT 1 FROM imm_media_art WHERE cover_blob_hash=blob_hash)' : ''}`);
-      for (const { hash } of unused) remove.run(hash);
-    });
+    write(() => pruneLibrary(db));
     db.exec('PRAGMA incremental_vacuum');
   }
   const dataVersion = db.prepare('PRAGMA data_version');
@@ -276,7 +256,6 @@ export function openLibraryStore(dbPath: string, legacyPath?: string) {
       write(() => {
         setSeason(db, key, season, details);
         publishHome(db, key, info, details ? undefined : season, season);
-        catalogChanged(db);
       });
     },
     folders: new Set(

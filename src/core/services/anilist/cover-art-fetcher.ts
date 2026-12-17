@@ -41,16 +41,19 @@ import type { TmdbTitleDetails } from '../tmdb/tmdb-client';
 async function localMetadata(file: string) {
   const { dir, name } = path.parse(file);
   const season = seasonNumber(path.basename(dir)) !== null;
+  let episodeSeason: number | undefined;
   for (const source of [
     path.join(dir, name + '.nfo'),
     path.join(dir, 'movie.nfo'),
     path.join(dir, 'tvshow.nfo'),
     ...(season ? [path.join(path.dirname(dir), 'tvshow.nfo')] : []),
   ]) {
-    const { details } = await readNfo(source);
-    if (details.format) return { ...details, directory: path.dirname(source) };
+    const entry = await readNfo(source);
+    episodeSeason ??= entry.season ?? undefined;
+    if (entry.details.format)
+      return { ...entry.details, episodeSeason, directory: path.dirname(source) };
   }
-  return null;
+  return episodeSeason == null ? null : { episodeSeason, directory: dir };
 }
 
 const NO_MATCH_RETRY_MS = 5 * 60 * 1000;
@@ -211,7 +214,11 @@ export function createCoverArtFetcher(
     videoId: number,
     details: TmdbTitleDetails,
     local: ReturnType<typeof getCoverArt>,
+    unchanged: () => boolean,
   ): Promise<boolean> => {
+    const coverBlob =
+      local?.coverBlob ?? (details.posterUrl ? await downloadCoverImage(details.posterUrl) : null);
+    if (!unchanged()) return false;
     const row = db
       .prepare(
         `SELECT v.anime_id AS animeId, a.anilist_id AS anilistId
@@ -230,8 +237,6 @@ export function createCoverArtFetcher(
         );
       }
     }
-    const coverBlob =
-      local?.coverBlob ?? (details.posterUrl ? await downloadCoverImage(details.posterUrl) : null);
     upsertCoverArt(db, videoId, {
       anilistId: null,
       coverUrl: local?.coverUrl ?? details.posterUrl,
@@ -309,6 +314,41 @@ export function createCoverArtFetcher(
       if (miss && miss.fetchedAt === local?.fetchedAtMs && miss.until > Date.now()) return false;
       localMisses.get(db)?.delete(videoId);
       if (!local && reuseAnimeCoverArt(db, videoId, existing)) return true;
+      const identity = () =>
+        db
+          .prepare(
+            `SELECT v.source_path AS file, a.anime_id AS animeId, a.tmdb_type AS tmdbType, a.anilist_id AS id, a.tmdb_id AS tmdb,
+              CASE WHEN f.path IS NULL THEN v.parsed_season ELSE f.season END AS season,
+              COALESCE(f.title,v.parsed_title) AS title, f.title AS indexedTitle, f.episode AS indexedEpisode
+             FROM imm_videos v LEFT JOIN imm_anime a ON a.anime_id=v.anime_id
+             LEFT JOIN home_files f ON f.path=v.source_path WHERE v.video_id=?`,
+          )
+          .get(videoId) as
+          | {
+              animeId: number | null;
+              tmdbType: string | null;
+              file: string | null;
+              id: number | null;
+              tmdb: number | null;
+              season: number | null;
+              title: string | null;
+              indexedTitle: string | null;
+              indexedEpisode: number | null;
+            }
+          | undefined;
+      const original = identity();
+      const unchanged = () => {
+        const current = identity();
+        return (
+          !!current &&
+          current.animeId === original?.animeId &&
+          current.tmdbType === original?.tmdbType &&
+          current.id === original?.id &&
+          current.tmdb === original?.tmdb &&
+          current.season === original?.season &&
+          current.title === original?.title
+        );
+      };
       // A Jellyfin sibling may be the newest video before it has its own art row.
       const sibling =
         !existing?.coverUrl &&
@@ -325,6 +365,7 @@ export function createCoverArtFetcher(
       const retry = sibling ? getCoverArt(db, sibling.id) : existing;
       if (retry?.coverUrl && !retry.coverUrl.startsWith('local:')) {
         const coverBlob = await downloadCoverImage(retry.coverUrl);
+        if (!unchanged()) return false;
         if (coverBlob) {
           upsertCoverArt(db, videoId, {
             anilistId: retry.anilistId,
@@ -353,33 +394,13 @@ export function createCoverArtFetcher(
 
       // A live-action entry already knows its TMDB title; AniList has nothing
       // to add and would only produce a spurious anime match.
-      const identity = () =>
-        db
-          .prepare(
-            `SELECT v.source_path AS file, a.anilist_id AS id, a.tmdb_id AS tmdb,
-              CASE WHEN f.path IS NULL THEN v.parsed_season ELSE f.season END AS season,
-              COALESCE(f.title,v.parsed_title) AS title, f.title AS indexedTitle, f.episode AS indexedEpisode
-             FROM imm_videos v LEFT JOIN imm_anime a ON a.anime_id=v.anime_id
-             LEFT JOIN home_files f ON f.path=v.source_path WHERE v.video_id=?`,
-          )
-          .get(videoId) as
-          | {
-              file: string | null;
-              id: number | null;
-              tmdb: number | null;
-              season: number | null;
-              title: string | null;
-              indexedTitle: string | null;
-              indexedEpisode: number | null;
-            }
-          | undefined;
-      const original = identity();
       const hasAnilistLink = Boolean(original?.id);
       const tmdbLink = getVideoTmdbLink(db, videoId);
       if (tmdbLink && !hasAnilistLink) {
         const details = await options.liveAction?.resolveById(tmdbLink.tmdbType, tmdbLink.tmdbId);
+        if (!unchanged()) return false;
         if (details) {
-          return storeLiveActionArt(db, videoId, details, local);
+          return storeLiveActionArt(db, videoId, details, local, unchanged);
         }
         cacheNoMatch(db, videoId, local);
         return false;
@@ -390,7 +411,9 @@ export function createCoverArtFetcher(
       const file = original?.file;
       const nfo = file && path.isAbsolute(file) ? await localMetadata(file) : null;
       const knownSeason =
-        original?.season ?? (file ? seasonNumber(path.basename(path.dirname(file))) : null);
+        nfo?.episodeSeason ??
+        original?.season ??
+        (file ? seasonNumber(path.basename(path.dirname(file))) : null);
       const parsedInfo = original?.indexedTitle
         ? {
             title: original.indexedTitle,
@@ -505,16 +528,6 @@ export function createCoverArtFetcher(
         return false;
       }
 
-      const unchanged = () => {
-        const current = identity();
-        return (
-          current &&
-          current.id === original?.id &&
-          current.tmdb === original?.tmdb &&
-          current.season === original?.season &&
-          current.title === original?.title
-        );
-      };
       if (!unchanged()) return false;
       if (resolution && !resolution.seasonResolved) {
         // Only the season 1 entry was found. Storing its artwork would leave a cover with
@@ -538,7 +551,7 @@ export function createCoverArtFetcher(
             const details = await options.liveAction.resolveByTitle(searchTitle, format);
             if (!unchanged()) return false;
             if (details) {
-              return storeLiveActionArt(db, videoId, details, local);
+              return storeLiveActionArt(db, videoId, details, local, unchanged);
             }
           }
         }

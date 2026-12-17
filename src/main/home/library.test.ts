@@ -54,6 +54,14 @@ test('mixed folders, numeric roots and fractional recaps preserve distinct playb
   });
   try {
     for (const name of [
+      'Movies/Ghost in the Shell SAC_2045',
+      'Movies/Apollo 13',
+      'Movies/Mob Psycho 100',
+      'Movies/Interviews/Cast talk',
+      'Movies/NCOP1',
+      'Spirited Away (2001)/Movie',
+      'Princess Mononoke (1997)/Movie',
+      'Bonus/Specials/Feature',
       'Movies/Your Name (2016)',
       'Movies/Your Name (2016) - Trailer',
       'Movies/extras/Production',
@@ -83,6 +91,8 @@ test('mixed folders, numeric roots and fractional recaps preserve distinct playb
       await writeFile(file, '');
     }
     for (const [name, id] of [
+      ['Bonus/Specials/poster', 4],
+      ['Flat/Flat S01E01-poster', 5],
       ['Flat/poster', 1],
       ['Flat/season01-poster', 2],
       ['Shows/folder', 3],
@@ -100,6 +110,18 @@ test('mixed folders, numeric roots and fractional recaps preserve distinct playb
         .get(name)
         ?.episodes.map((ep) => ep.episode)
         .sort();
+    for (const title of [
+      'Ghost in the Shell SAC 2045',
+      'Apollo 13',
+      'Mob Psycho 100',
+      'Spirited Away (2001)',
+      'Princess Mononoke (1997)',
+    ])
+      assert.deepEqual(numbers(title), [null], title);
+    assert.equal(shows.has('Interviews'), false);
+    assert.equal(shows.has('Movies'), false);
+    assert.equal(home.poster('bonus'), 'data:image/jpeg;base64,/9j/BA==');
+    assert.equal(home.poster('flat'), 'data:image/jpeg;base64,/9j/AQ==');
     assert.equal(shows.has('Your Name'), false);
     assert.equal(shows.has('Production'), false);
     assert.equal(shows.get('Sousou no Frieren')?.episodes.length, 3);
@@ -121,7 +143,7 @@ test('mixed folders, numeric roots and fractional recaps preserve distinct playb
       'special',
     );
     const movies = [...shows.values()].filter((show) => show.episodes[0]?.category === 'movie');
-    assert.equal(movies.length, 3);
+    assert.equal(movies.length, 5);
     assert.ok(
       movies.every((show) => show.episodes.length === 1 && show.episodes[0]?.episode === null),
     );

@@ -472,7 +472,6 @@ export class ImmersionTrackerService {
   private flushScheduled = false;
   private droppedWriteCount = 0;
   private preserveWriteQueueUntilDrained = false;
-  private lastVacuumMs = 0;
   private isDestroyed = false;
   private sessionState: SessionState | null = null;
   private currentVideoKey = '';
@@ -2369,13 +2368,16 @@ export class ImmersionTrackerService {
         });
       }
 
-      if (
-        this.vacuumIntervalMs > 0 &&
-        maintenanceNowMs - this.lastVacuumMs >= this.vacuumIntervalMs &&
-        !this.writeLock.locked
-      ) {
-        this.db.exec('VACUUM');
-        this.lastVacuumMs = maintenanceNowMs;
+      if (!startup && Number.isFinite(this.vacuumIntervalMs) && !this.writeLock.locked) {
+        const last = this.db
+          .prepare("SELECT state_value FROM imm_rollup_state WHERE state_key='last_vacuum_ms'")
+          .get() as { state_value: string } | undefined;
+        if (maintenanceNowMs - Number(last?.state_value ?? 0) >= this.vacuumIntervalMs) {
+          this.db.exec('VACUUM');
+          this.db
+            .prepare("INSERT OR REPLACE INTO imm_rollup_state VALUES ('last_vacuum_ms', ?)")
+            .run(maintenanceNowMs);
+        }
       }
       runOptimizeMaintenance(this.db);
     } catch (error) {

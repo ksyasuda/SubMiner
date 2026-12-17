@@ -95,6 +95,8 @@ function explicit(file: string, series: string | null, season: number | null): P
     const film = season === null && filmTitle(stem);
     if (film) return { title: film, season, episode: null };
     const cleaned = cleanReleaseTitle(stem);
+    // GuessIt otherwise turns title numbers such as SAC_2045 into S20E45.
+    if (/^.+\s(?:19|20)\d{2}$/.test(cleaned)) return { title: cleaned, season, episode: null };
     const title = cleanReleaseTitle(series ?? folderName(path.dirname(file)));
     if (cleaned.toLowerCase().startsWith(title.toLowerCase() + ' ')) {
       const suffix = cleaned.slice(title.length).trim();

@@ -99,7 +99,7 @@ window.addEventListener('DOMContentLoaded', () => {
           .invoke(
             'home:poster',
             wrap.getAttribute('data-key'),
-            Number(wrap.getAttribute('data-season') ?? 1),
+            wrap.hasAttribute('data-season') ? Number(wrap.getAttribute('data-season')) : undefined,
           )
           .then((url: string | null) => {
             if (!url || !wrap.isConnected) return;
@@ -113,13 +113,16 @@ window.addEventListener('DOMContentLoaded', () => {
     },
     { rootMargin: '200px' },
   );
-  function poster(show: Show, season = 1) {
+  function poster(show: Show, season?: number) {
     const wrap = node('div', Array.from(show.title)[0] ?? '▶');
     wrap.className = 'poster';
     wrap.setAttribute('aria-hidden', 'true');
-    if (show.seasonPosters?.[season] || show.seasons?.[season]?.poster || show.details?.poster) {
+    if (
+      show.details?.poster ||
+      (season !== undefined && (show.seasonPosters?.[season] || show.seasons?.[season]?.poster))
+    ) {
       wrap.dataset.key = show.key;
-      wrap.dataset.season = String(season);
+      if (season !== undefined) wrap.dataset.season = String(season);
       posters.observe(wrap);
     }
     return wrap;

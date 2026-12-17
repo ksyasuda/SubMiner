@@ -1308,22 +1308,25 @@ export function ensureSchema(db: DatabaseSync, legacyHomePath?: string): void {
     addColumnIfMissing(db, 'imm_monthly_rollups', 'LAST_UPDATE_DATE', 'TEXT');
 
     const migratedAtMs = toDbTimestamp(nowMs());
-    db.prepare(
-      `
+    // A later catalog import can fail after the legacy columns have been dropped.
+    if (hasColumn(db, 'imm_videos', 'created_at_ms'))
+      db.prepare(
+        `
         UPDATE imm_videos
         SET
           CREATED_DATE = COALESCE(CREATED_DATE, created_at_ms),
           LAST_UPDATE_DATE = COALESCE(LAST_UPDATE_DATE, created_at_ms)
       `,
-    ).run();
-    db.prepare(
-      `
+      ).run();
+    if (hasColumn(db, 'imm_sessions', 'created_at_ms'))
+      db.prepare(
+        `
         UPDATE imm_sessions
         SET
           CREATED_DATE = COALESCE(CREATED_DATE, started_at_ms),
           LAST_UPDATE_DATE = COALESCE(LAST_UPDATE_DATE, created_at_ms)
       `,
-    ).run();
+      ).run();
     db.prepare(
       `
         UPDATE imm_session_telemetry

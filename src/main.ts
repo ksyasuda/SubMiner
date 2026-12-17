@@ -945,7 +945,11 @@ const settings = createSettingsAssembly({
   showMpvOsd: (message) => showMpvOsd(message),
   showDesktopNotification: (title, options) => showDesktopNotification(title, options),
   hotReloadApplied: {
-    refreshJellyfin: desktopHome.refreshJellyfin,
+    refreshJellyfin: () => {
+      jellyfin.stopJellyfinRemoteSession();
+      desktopHome.refreshJellyfin();
+      void jellyfin.startJellyfinRemoteSession();
+    },
     setKeybindings: (keybindings) => {
       appState.keybindings = keybindings;
     },

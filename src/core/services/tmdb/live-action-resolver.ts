@@ -30,7 +30,7 @@ export function titlesMatch(candidate: string, knownTitles: Iterable<string>): b
   const key = normalizeTitleIdentity(candidate);
   if (!key) return false;
   for (const known of knownTitles) {
-    if (normalizeTitleIdentity(known) === key) return true;
+    if (normalizeTitleIdentity(lookupTitle(known).title) === key) return true;
   }
   return false;
 }

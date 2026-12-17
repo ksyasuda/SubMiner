@@ -22,7 +22,9 @@ type JellyfinSession = {
 const MAX_RECENT_JELLYFIN_SERVERS = 5;
 
 export function normalizeJellyfinServerUrl(value: string): string {
-  return value.trim().replace(/\/+$/, '');
+  const trimmed = value.trim();
+  const normalized = URL.canParse(trimmed) ? new URL(trimmed).href : trimmed;
+  return normalized.replace(/\/+$/, '');
 }
 
 export function normalizeJellyfinRecentServers(values: unknown[]): string[] {

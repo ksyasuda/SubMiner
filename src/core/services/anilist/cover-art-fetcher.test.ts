@@ -736,6 +736,8 @@ test('fetchIfMissing skips AniList for an entry already linked to TMDB', async (
           },
           async resolveById(tmdbType, tmdbId) {
             byIdCalls.push([tmdbType, tmdbId]);
+            if (byIdCalls.length === 1)
+              db.prepare('UPDATE imm_anime SET tmdb_id=61223 WHERE anime_id=?').run(animeId);
             return {
               tmdbId,
               tmdbType,
@@ -754,8 +756,13 @@ test('fetchIfMissing skips AniList for an entry already linked to TMDB', async (
       },
     );
 
+    assert.equal(await fetcher.fetchIfMissing(db, videoId, 'Hanzawa Naoki - 02.mkv'), false);
+    assert.ok(!getCoverArt(db, videoId));
     assert.equal(await fetcher.fetchIfMissing(db, videoId, 'Hanzawa Naoki - 02.mkv'), true);
-    assert.deepEqual(byIdCalls, [['tv', 61222]]);
+    assert.deepEqual(byIdCalls, [
+      ['tv', 61222],
+      ['tv', 61223],
+    ]);
     assert.equal(getCoverArt(db, videoId)?.coverBlob?.length, 1);
   } finally {
     globalThis.fetch = originalFetch;
@@ -828,6 +835,20 @@ test('Stats uses the explicit AniList ID in the parent NFO instead of searching 
     });
     await fetcher.fetchIfMissing(db, nextId, '01.mkv');
     assert.equal(getCoverArt(db, nextId)?.anilistId, 124);
+
+    const flat = path.join(root, '03.mkv');
+    fs.writeFileSync(
+      path.join(root, '03.nfo'),
+      '<episodedetails><season>2</season></episodedetails>',
+    );
+    const flatId = getOrCreateVideoRecord(db, 'local:' + flat, {
+      canonicalTitle: '03.mkv',
+      sourcePath: flat,
+      sourceUrl: null,
+      sourceType: SOURCE_TYPE_LOCAL,
+    });
+    await fetcher.fetchIfMissing(db, flatId, '03.mkv');
+    assert.equal(getCoverArt(db, flatId)?.anilistId, 124);
 
     const folder = path.join(root, 'Show Season 2');
     fs.mkdirSync(folder);

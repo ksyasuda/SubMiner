@@ -32,6 +32,7 @@ test('library matching rejects unrelated hits, ambiguous aliases and close fuzzy
   assert.equal(libraryAnchor('Littl', [tv], {}), null);
   const series = { id: 3, format: 'TV', title: { english: "Frieren: Beyond Journey's End" } };
   const sequel = { id: 4, format: 'TV', title: { english: 'Frieren: Season 2' } };
+  assert.equal(libraryAnchor('Frieren', [tv, series], { allowSubtitle: true }), series);
   assert.equal(libraryAnchor('Frieren', [series], {}), null);
   assert.equal(libraryAnchor('Frieren', [series], { allowSubtitle: true }), series);
   assert.equal(libraryAnchor('Frieren', [series, sequel], { allowSubtitle: true }), null);
@@ -66,6 +67,26 @@ test('library matching rejects unrelated hits, ambiguous aliases and close fuzzy
     },
   );
   assert.equal(remake?.id, 22);
+  for (const [title, search, year] of [
+    ['Urusei Yatsura (2022)', 'Urusei Yatsura', 2022],
+    ['Bubblegum Crisis Tokyo 2040', 'Bubblegum Crisis Tokyo 2040', 1998],
+  ] as const) {
+    const result = await resolveAnilistSeasonMedia(
+      { title },
+      {
+        library: { format: 'series' },
+        execute: async <T>(_query: string, variables: Record<string, unknown>) => {
+          assert.equal(variables.search, search);
+          return {
+            Page: {
+              media: [{ id: 44, format: 'TV', title: { english: title }, seasonYear: year }],
+            },
+          } as T;
+        },
+      },
+    );
+    assert.equal(result?.id, 44);
+  }
 });
 test('release tags, numbered films, TV episode titles and credits are distinguished', () => {
   assert.equal(cleanReleaseTitle('Show - 1080p Bluray 10bit x265 AAC'), 'Show');
