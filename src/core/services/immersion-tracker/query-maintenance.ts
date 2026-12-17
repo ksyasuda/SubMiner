@@ -45,7 +45,7 @@ type ResolvedVocabularyPos = {
 };
 
 type CleanupVocabularyStatsOptions = {
-  write?: (work: () => void) => Promise<void>;
+  write?: <T>(work: () => T) => Promise<T>;
   resolveLegacyPos?: (row: CleanupVocabularyRow) => Promise<{
     headword: string;
     reading: string;
@@ -202,12 +202,10 @@ export async function cleanupVocabularyStats(
   db: DatabaseSync,
   options: CleanupVocabularyStatsOptions = {},
 ): Promise<{ scanned: number; kept: number; deleted: number; repaired: number }> {
-  const rows = db
-    .prepare(
-      `SELECT id, word, headword, reading, part_of_speech, pos1, pos2, pos3, first_seen, last_seen, frequency
-       FROM imm_words`,
-    )
-    .all() as CleanupVocabularyRow[];
+  const selectWords = `SELECT id, word, headword, reading, part_of_speech, pos1, pos2, pos3, first_seen, last_seen, frequency
+       FROM imm_words`;
+  const rows = db.prepare(selectWords).all() as CleanupVocabularyRow[];
+  const readCurrent = db.prepare(selectWords + ' WHERE id = ?');
   const findDuplicateStmt = db.prepare(
     `SELECT id, part_of_speech, pos1, pos2, pos3, first_seen, last_seen, frequency
      FROM imm_words
@@ -261,20 +259,36 @@ export async function cleanupVocabularyStats(
     const visible = isVocabularyStatsRowVisible(stored) ? 1 : 0;
     updateVisibilityStmt.run(visible, wordId, visible);
   };
-  let kept = 0;
-  let deleted = 0;
-  let repaired = 0;
+  const summary = { scanned: rows.length, kept: 0, deleted: 0, repaired: 0 };
 
   // Tokenization may take seconds. Only hold the writer during each short
   // batch of database changes, including merges and occurrence updates.
-  const write = options.write ?? (async (work: () => void) => immediateTransaction(db, work));
+  const write = options.write ?? (async <T>(work: () => T) => immediateTransaction(db, work));
   for (let start = 0; start < rows.length; start += 100) {
     const batch: { row: CleanupVocabularyRow; resolvedPos: ResolvedVocabularyPos | null }[] = [];
     for (const row of rows.slice(start, start + 100)) {
       batch.push({ row, resolvedPos: await maybeResolveLegacyVocabularyPos(row, options) });
     }
-    await write(() => {
-      for (const { row, resolvedPos } of batch) {
+    const committed = await write(() => {
+      let kept = 0;
+      let deleted = 0;
+      let repaired = 0;
+      for (const { row: scanned, resolvedPos } of batch) {
+        const row = readCurrent.get(scanned.id) as CleanupVocabularyRow | undefined;
+        if (!row) continue;
+        // Don't apply a tokenizer result to a replaced or reclassified word.
+        if (
+          row.word !== scanned.word ||
+          row.headword !== scanned.headword ||
+          row.reading !== scanned.reading ||
+          row.part_of_speech !== scanned.part_of_speech ||
+          row.pos1 !== scanned.pos1 ||
+          row.pos2 !== scanned.pos2 ||
+          row.pos3 !== scanned.pos3
+        ) {
+          kept++;
+          continue;
+        }
         const shouldRepair = Boolean(
           resolvedPos && shouldUpdateStoredVocabularyPos(row, resolvedPos),
         );
@@ -355,15 +369,13 @@ export async function cleanupVocabularyStats(
         }
         kept += 1;
       }
+      return { kept, deleted, repaired };
     });
+    summary.kept += committed.kept;
+    summary.deleted += committed.deleted;
+    summary.repaired += committed.repaired;
   }
-
-  return {
-    scanned: rows.length,
-    kept,
-    deleted,
-    repaired,
-  };
+  return summary;
 }
 
 /**

@@ -131,6 +131,9 @@ function planLexicalRemovalsForDelete(
   return combined;
 }
 
+export const LIVE_SESSION_DELETE_ERROR =
+  'Cannot delete a session that is playing in another tracker';
+
 export function deleteMaintenanceBatch(
   db: DatabaseSync,
   operations: DeleteMaintenanceOperation[],
@@ -176,8 +179,7 @@ export function deleteMaintenanceBatch(
       .all() as { id: number; owner: string }[];
     for (const { id, owner } of owners) {
       if (!sessionIds.has(id)) continue;
-      if (hasLiveOwner(db, owner))
-        throw new Error('Cannot delete a session that is playing in another tracker');
+      if (hasLiveOwner(db, owner)) throw new Error(LIVE_SESSION_DELETE_ERROR);
       db.prepare('DELETE FROM imm_rollup_state WHERE state_key=?').run('active_owner:' + id);
     }
     const sessionIdList = [...sessionIds];

@@ -46,7 +46,6 @@ import {
   findManualDirectoryAnimeAssignment,
   getManualAnimeAssignment,
   getOrCreateAnimeRecord,
-  getOrCreateVideoRecord,
   linkVideoToAnimeRecord,
   linkYoutubeVideoToAnimeRecord,
   updateVideoMetadataRecord,
@@ -147,6 +146,10 @@ import {
   type DuplicateSubtitleLineCleanupOptions,
   type DuplicateSubtitleLineCleanupSummary,
 } from './immersion-tracker/duplicate-line-cleanup';
+import {
+  storeJellyfinMetadata,
+  type JellyfinMetadata,
+} from './immersion-tracker/jellyfin-metadata';
 import { repairJellyfinStreamVideoLinks } from './immersion-tracker/jellyfin-link-repair';
 import {
   dismissAnimeMergeRecommendation,
@@ -169,7 +172,6 @@ import {
 import {
   buildVideoKey,
   createInitialSessionState,
-  deriveCanonicalTitle,
   isKanji,
   isRemoteSource,
   normalizeMediaPath,
@@ -376,18 +378,8 @@ export type {
   VocabularyStatsRow,
 } from './immersion-tracker/types';
 
-export interface JellyfinPlaybackMetadataInput {
+export interface JellyfinPlaybackMetadataInput extends JellyfinMetadata {
   mediaPath: string;
-  displayTitle: string;
-  itemTitle: string;
-  seriesTitle: string | null;
-  seasonNumber: number | null;
-  episodeNumber: number | null;
-  itemId: string;
-}
-
-function normalizeMetadataInt(value: number | null | undefined): number | null {
-  return typeof value === 'number' && Number.isSafeInteger(value) ? value : null;
 }
 
 function buildJellyfinStatsMediaPath(mediaPath: string, itemId: string): string {
@@ -484,6 +476,7 @@ export class ImmersionTrackerService {
   private readonly pendingYoutubeMetadataFetches = new Map<number, Promise<void>>();
   private readonly recordedSubtitleKeys = new Set<string>();
   private readonly pendingAnimeMetadataUpdates = new Map<number, Promise<void>>();
+  private readonly pendingJellyfin = new Map<string, JellyfinMetadata>();
   private readonly mediaPathAliases = new Map<string, string>();
   private readonly resolveLegacyVocabularyPos:
     | ((row: LegacyVocabularyPosRow) => Promise<LegacyVocabularyPosResolution | null>)
@@ -850,7 +843,7 @@ export class ImmersionTrackerService {
     options: DuplicateSubtitleLineCleanupOptions = {},
   ): Promise<DuplicateSubtitleLineCleanupSummary> {
     return this.retryTransaction(() => {
-      this.drainQueue();
+      this.requireWriteQueueDrained('cleaning up duplicate subtitle lines');
       return cleanupDuplicateSubtitleLines(this.db, options);
     });
   }
@@ -1076,9 +1069,13 @@ export class ImmersionTrackerService {
       return Promise.reject(new Error('Immersion tracker is shutting down'));
     }
     return this.retryTransaction(() => {
-      if (!this.writeLock.locked && !tryImmediateWrite(this.db))
-        throw new Error('Stats database is locked');
-      return this.deleteMaintenanceScheduler.enqueue(resolveTask);
+      return this.deleteMaintenanceScheduler.enqueue(async () => {
+        const task = await resolveTask();
+        // A media change during this batch can leave a locally owned row
+        // active until the scheduler unlocks playback. Retry after it drains.
+        if (this.finished.length) throw new Error('Stats database is locked');
+        return task;
+      });
     });
   }
 
@@ -1140,9 +1137,12 @@ export class ImmersionTrackerService {
   }
 
   private requireWriteQueueDrained(context: string): void {
+    // Avoid queuing a fresh telemetry sample on every retry while a
+    // maintenance worker or another process prevents flushing.
+    if (this.writeLock.locked || !tryImmediateWrite(this.db))
+      throw new Error('Stats database is locked');
     if (!this.drainWriteQueue(context)) {
-      if (!this.writeLock.locked && !tryImmediateWrite(this.db))
-        throw new Error('Stats database is locked');
+      if (!tryImmediateWrite(this.db)) throw new Error('Stats database is locked');
       throw new Error(`Immersion tracker queue did not drain before ${context}`);
     }
   }
@@ -1156,7 +1156,12 @@ export class ImmersionTrackerService {
     else this.writeLock.reasons.delete(reason);
     this.writeLock.locked = this.writeLock.reasons.size > 0;
     if (!this.isDestroyed && !this.writeLock.locked && reason !== 'flush') {
-      if (this.finished.length || this.queue.length || this.sessionState?.pendingTelemetry)
+      if (
+        this.finished.length ||
+        this.queue.length ||
+        this.sessionState?.pendingTelemetry ||
+        this.playback?.jellyfin
+      )
         this.scheduleFlush(0);
       if (!this.sessionState) this.compaction.schedule();
     }
@@ -1619,7 +1624,21 @@ export class ImmersionTrackerService {
         }
         await this.waitForWriter(() => {
           upsertYoutubeVideoMetadata(this.db, videoId, metadata);
-          linkYoutubeVideoToAnimeRecord(this.db, videoId, metadata);
+          const previous = this.db
+            .prepare('SELECT anime_id FROM imm_videos WHERE video_id=?')
+            .get(videoId) as { anime_id: number | null } | undefined;
+          const animeId = linkYoutubeVideoToAnimeRecord(this.db, videoId, metadata);
+          if (
+            animeId &&
+            previous?.anime_id !== animeId &&
+            this.db.prepare('SELECT 1 FROM imm_lifetime_media WHERE video_id=?').get(videoId)
+          ) {
+            recomputeLifetimeAnimeFromMedia(
+              this.db,
+              previous?.anime_id ? [previous.anime_id, animeId] : [animeId],
+            );
+            recomputeLifetimeAnimeCompleted(this.db);
+          }
           if (metadata.videoTitle?.trim()) {
             updateVideoTitleRecord(this.db, videoId, metadata.videoTitle.trim());
           }
@@ -1819,84 +1838,29 @@ export class ImmersionTrackerService {
     }
 
     if (this.isDestroyed) return;
-    void this.waitForWriter(() => this.storeJellyfinMetadata(metadata, normalizedPath)).catch(
-      (error) => this.logger.warn('Deferred Jellyfin metadata update skipped', error),
-    );
-  }
-
-  private storeJellyfinMetadata(
-    metadata: JellyfinPlaybackMetadataInput,
-    normalizedPath: string,
-  ): void {
-    const displayTitle =
-      normalizeText(sanitizeMediaTitle(metadata.displayTitle)) ||
-      normalizeText(sanitizeMediaTitle(metadata.itemTitle)) ||
-      deriveCanonicalTitle(normalizedPath);
-    const itemTitle = normalizeText(sanitizeMediaTitle(metadata.itemTitle)) || displayTitle;
-    const seriesTitle = normalizeText(sanitizeMediaTitle(metadata.seriesTitle));
-    const libraryTitle = seriesTitle || itemTitle;
-    const seasonNumber = normalizeMetadataInt(metadata.seasonNumber);
-    const episodeNumber = normalizeMetadataInt(metadata.episodeNumber);
-    if (!libraryTitle) {
+    // Keep only catalog fields. The stream URL can contain credentials.
+    const { itemId, displayTitle, itemTitle, seriesTitle, seasonNumber, episodeNumber } = metadata;
+    const details = { itemId, displayTitle, itemTitle, seriesTitle, seasonNumber, episodeNumber };
+    const playback =
+      this.playback?.path === normalizedPath
+        ? this.playback
+        : this.finished
+            .slice()
+            .reverse()
+            .find((entry) => entry.path === normalizedPath);
+    if (playback) {
+      playback.jellyfin = details;
+      this.flushNow();
       return;
     }
-
-    const videoId = getOrCreateVideoRecord(
-      this.db,
-      buildVideoKey(normalizedPath, SOURCE_TYPE_REMOTE),
-      {
-        canonicalTitle: displayTitle,
-        sourcePath: null,
-        sourceUrl: normalizedPath,
-        sourceType: SOURCE_TYPE_REMOTE,
-      },
-    );
-    const previousLink = this.db
-      .prepare('SELECT anime_id AS animeId FROM imm_videos WHERE video_id = ?')
-      .get(videoId) as { animeId: number | null } | null;
-    const metadataJson = JSON.stringify({
-      source: 'jellyfin',
-      itemId: normalizeText(metadata.itemId) || null,
-      itemTitle,
-      seriesTitle: seriesTitle || null,
-      displayTitle,
-      seasonNumber,
-      episodeNumber,
-    });
-    const animeId =
-      getManualAnimeAssignment(this.db, videoId) ??
-      getOrCreateAnimeRecord(this.db, {
-        parsedTitle: libraryTitle,
-        canonicalTitle: libraryTitle,
-        seasonScope: seasonNumber,
-        anilistId: null,
-        titleRomaji: null,
-        titleEnglish: null,
-        titleNative: null,
-        metadataJson,
-      });
-    linkVideoToAnimeRecord(this.db, videoId, {
-      animeId,
-      parsedBasename: null,
-      parsedTitle: libraryTitle,
-      parsedSeason: seasonNumber,
-      parsedEpisode: episodeNumber,
-      parserSource: 'jellyfin',
-      parserConfidence: 1,
-      parseMetadataJson: metadataJson,
-    });
-
-    const hasLifetimeMedia = Boolean(
-      this.db.prepare('SELECT 1 FROM imm_lifetime_media WHERE video_id = ?').get(videoId),
-    );
-    if (hasLifetimeMedia || (previousLink && previousLink.animeId !== animeId)) {
-      // Playback-time relink: only the old and new anime are affected, so
-      // recompute just those from the media ledger instead of a full repair.
-      const affectedAnimeIds = new Set<number>([animeId]);
-      if (previousLink?.animeId) affectedAnimeIds.add(previousLink.animeId);
-      recomputeLifetimeAnimeFromMedia(this.db, [...affectedAnimeIds]);
-      recomputeLifetimeGlobalFromSummaries(this.db);
-    }
+    // Jellyfin usually reports the item before mpv reports the media path.
+    // If the writer is busy, hand the update to that playback on arrival.
+    this.pendingJellyfin.set(normalizedPath, details);
+    void this.retryTransaction(() => {
+      if (this.pendingJellyfin.get(normalizedPath) !== details) return;
+      immediateTransaction(this.db, () => storeJellyfinMetadata(this.db, details, normalizedPath));
+      this.pendingJellyfin.delete(normalizedPath);
+    }).catch((error) => this.logger.warn('Deferred Jellyfin metadata update skipped', error));
   }
 
   private hasJellyfinMetadata(videoId: number): boolean {
@@ -1943,7 +1907,14 @@ export class ImmersionTrackerService {
     this.currentMediaPathOrUrl = normalizedPath;
     this.currentVideoKey = normalizedTitle;
     const state = createInitialSessionState(0, 0, nowMs());
-    this.playback = { uuid: randomUUID(), path: normalizedPath, title: normalizedTitle, state };
+    this.playback = {
+      uuid: randomUUID(),
+      path: normalizedPath,
+      title: normalizedTitle,
+      state,
+      jellyfin: this.pendingJellyfin.get(normalizedPath),
+    };
+    this.pendingJellyfin.delete(normalizedPath);
     this.activateSession(state);
     this.flushNow();
     // A queued delete checks the active video even before the session can be inserted.
@@ -2421,6 +2392,7 @@ export class ImmersionTrackerService {
       if (
         !starting &&
         !this.queue.length &&
+        !playback?.jellyfin &&
         !playback?.rename &&
         !playback?.watched &&
         playback?.durationMs === undefined
@@ -2440,6 +2412,7 @@ export class ImmersionTrackerService {
       if (
         this.finished.length ||
         this.queue.length ||
+        this.playback?.jellyfin ||
         this.playback?.rename ||
         this.playback?.watched ||
         this.playback?.durationMs !== undefined
@@ -2451,24 +2424,6 @@ export class ImmersionTrackerService {
       }
     }
     if (started) this.captureSessionMetadata(started);
-  }
-
-  /**
-   * Write out everything queued, not just the next batch.
-   *
-   * `flushNow` writes at most `batchSize` entries and does nothing at all while the write
-   * lock is held, so a maintenance pass that runs straight after it can still be reading
-   * a database that is missing rows. Each pass has to shrink the queue to continue: a
-   * failed flush leaves its batch queued, and looping on that would never finish.
-   */
-  private drainQueue(): void {
-    while (this.queue.length > 0) {
-      const pendingBefore = this.queue.length;
-      this.flushNow();
-      if (this.queue.length >= pendingBefore) {
-        return;
-      }
-    }
   }
 
   private scheduleMaintenance(): void {
@@ -2628,7 +2583,7 @@ export class ImmersionTrackerService {
       }
       await this.waitForWriter(() => {
         // A link made while the parse ran (a Jellyfin playback of the same item) wins.
-        if (options.onlyIfUnlinked && isLinked()) return;
+        if (this.hasJellyfinMetadata(videoId) || (options.onlyIfUnlinked && isLinked())) return;
 
         const animeId =
           getManualAnimeAssignment(this.db, videoId) ??
@@ -2707,7 +2662,7 @@ export class ImmersionTrackerService {
     if (!this.sessionState) return;
     // Jellyfin's title is authoritative. mpv's media-title can still name the previous playlist
     // entry while it switches files, so it must not overwrite a Jellyfin video's title.
-    if (this.hasJellyfinMetadata(this.sessionState.videoId)) return;
+    if (this.playback?.jellyfin || this.hasJellyfinMetadata(this.sessionState.videoId)) return;
     if (!this.playback) return;
     this.playback.title = canonicalTitle;
     this.playback.rename = true;

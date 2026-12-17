@@ -955,7 +955,7 @@ export function applyLifetimeRemovals(db: DatabaseSync, plan: LifetimeRemovalPla
  * after merges, moves, and deletes. Anime with no media rows left are dropped.
  */
 export function recomputeLifetimeAnimeFromMedia(
-  db: DatabaseSync,
+  db: Pick<DatabaseSync, 'prepare'>,
   animeIds: number[],
   updatedAtMs = toDbTimestamp(nowMs()),
 ): void {
@@ -1146,7 +1146,7 @@ export function recomputeLifetimeAnimeAggregatesInTransaction(db: DatabaseSync):
  * history that may outlive the raw sessions and media rows available for aggregation.
  */
 export function recomputeLifetimeAnimeCompleted(
-  db: DatabaseSync,
+  db: Pick<DatabaseSync, 'prepare'>,
   updatedAtMs = toDbTimestamp(nowMs()),
 ): void {
   db.prepare(
@@ -1208,10 +1208,17 @@ export function repairLifetimeSummariesInTransaction(db: DatabaseSync): Lifetime
   return { recomputedAnime: animeIds.size, repairedAtMs };
 }
 
-export function reconcileStaleActiveSessions(db: DatabaseSync): number {
+export function reconcileStaleActiveSessions(
+  db: DatabaseSync,
+  canFinalize: () => boolean = () => true,
+): number {
   db.exec('BEGIN IMMEDIATE');
   try {
     const sessions = getRetainedStaleActiveSessions(db);
+    if (sessions.length && !canFinalize()) {
+      db.exec('ROLLBACK');
+      return 0;
+    }
     for (const session of sessions) {
       const state = toRebuildSessionState(session);
       finalizeSessionRecord(db, state, session.endedAtMs);

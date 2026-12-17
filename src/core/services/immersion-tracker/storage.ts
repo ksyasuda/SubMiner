@@ -1994,6 +1994,7 @@ export function executeQueuedWrite(write: QueuedWrite, stmts: TrackerPreparedSta
     return;
   }
 
+  if (write.kind !== 'event') throw new Error('Unknown playback write kind');
   stmts.eventInsertStmt.run(
     write.sessionId,
     write.sampleMs === undefined ? currentMs : toDbTimestamp(write.sampleMs),

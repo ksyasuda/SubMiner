@@ -8,6 +8,8 @@ import { toDbTimestamp } from './immersion-tracker/query-shared';
 import { repairJellyfinStreamVideoLinks } from './immersion-tracker/jellyfin-link-repair';
 import { createCoverArtFetcher } from './anilist/cover-art-fetcher';
 import { upsertCoverArt } from './immersion-tracker/query-maintenance';
+import { recoverPlayback } from './immersion-tracker/playback-writer';
+import { mergeSnapshotIntoDb } from './stats-sync/merge';
 import { createDbSnapshot } from './stats-sync/shared';
 import { executeDeleteMaintenanceTask } from './immersion-tracker/delete-maintenance';
 import { Database, type DatabaseSync } from './immersion-tracker/sqlite';
@@ -714,7 +716,9 @@ test('tracker queues playback writes until lexical rollup backfill settles', asy
       0,
     );
 
+    const deletion = tracker.deleteSession(999);
     releaseBackfill();
+    await deletion;
     await waitForCondition(() => privateApi.queue.length === 0, 5_000);
     assert.equal(
       (
@@ -1656,8 +1660,9 @@ test('deleteSession yields the main event loop while delete maintenance is pendi
     assert.ok(privateApi.queue.length > 0, 'tracking writes should wait for delete maintenance');
 
     assert.ok(deleteGate.release);
+    const rebuild = createdTracker.rebuildLifetimeSummaries();
     deleteGate.release();
-    await deletePromise;
+    await Promise.all([deletePromise, rebuild]);
   } finally {
     deleteGate.release?.();
     tracker?.destroy();
@@ -3079,6 +3084,34 @@ test('a stale mpv title on the first media change keeps the Jellyfin video title
   }
 });
 
+test('Jellyfin metadata arriving during title parsing wins over the guessed episode', async () => {
+  const dbPath = makeDbPath();
+  const Tracker = await loadTrackerCtor();
+  const tracker = new Tracker({ dbPath });
+  const db = new Database(dbPath);
+  try {
+    tracker.handleMediaChange('jellyfin://jellyfin.test/item/123', 'Wrong Series S01E09');
+    tracker.recordJellyfinPlaybackMetadata({
+      mediaPath: 'https://jellyfin.test/Videos/123/stream',
+      itemId: '123',
+      displayTitle: 'Real Series S03E04',
+      itemTitle: 'The Episode',
+      seriesTitle: 'Real Series',
+      seasonNumber: 3,
+      episodeNumber: 4,
+    });
+    await waitForPendingAnimeMetadata(tracker);
+    assert.deepEqual(
+      db.prepare('SELECT parsed_title,parsed_episode,parser_source FROM imm_videos').all(),
+      [{ parsed_title: 'Real Series', parsed_episode: 4, parser_source: 'jellyfin' }],
+    );
+  } finally {
+    tracker.destroy();
+    db.close();
+    cleanupDbPath(dbPath);
+  }
+});
+
 test('startup repairs existing Jellyfin stream video links to metadata rows', async () => {
   const dbPath = makeDbPath();
   let tracker: ImmersionTrackerService | null = null;
@@ -4422,8 +4455,11 @@ printf '%s\n' '${ytDlpOutput}'
 
     const Ctor = await loadTrackerCtor();
     tracker = new Ctor({ dbPath });
-    tracker.handleMediaChange('https://www.youtube.com/watch?v=abc123', 'Player Title');
     const privateApi = tracker as unknown as { db: DatabaseSync };
+    // Finish before the channel metadata can arrive.
+    tracker.handleMediaChange('https://www.youtube.com/watch?v=abc123', 'Player Title');
+    tracker.recordCardsMined(2);
+    tracker.handleMediaChange(null, null);
     await waitForCondition(() => {
       const stored = privateApi.db
         .prepare("SELECT 1 AS ready FROM imm_youtube_videos WHERE youtube_video_id = 'abc123'")
@@ -4505,6 +4541,7 @@ printf '%s\n' '${ytDlpOutput}'
     assert.equal(animeRow?.canonicalTitle, 'Creator Name');
     assert.equal(animeRow?.parsedTitle, 'Creator Name');
     assert.equal(animeRow?.parserSource, 'youtube');
+    assert.ok(privateApi.db.prepare('SELECT 1 FROM imm_lifetime_anime WHERE total_cards=2').get());
   } finally {
     process.env.PATH = originalPath;
     globalThis.fetch = originalFetch;
@@ -5706,8 +5743,14 @@ test('delete waits for a writer and checks live session ownership after expandin
     tracker.handleMediaChange('/old.mkv', 'Old');
     tracker.handleMediaChange('/live.mkv', 'Live');
     peer = new Tracker({ dbPath }, deps);
-    await assert.rejects(peer.deleteVideo(2), /playing in another tracker/);
-    await assert.rejects(peer.deleteSession(2), /playing in another tracker/);
+    tracker.handleMediaChange('/unused.mkv', 'Unused');
+    tracker.handleMediaChange('/live.mkv', 'Live');
+    await Promise.all([
+      assert.rejects(peer.deleteVideo(2), /playing in another tracker/),
+      peer.deleteVideo(3),
+    ]);
+    assert.equal(db.prepare('SELECT 1 FROM imm_videos WHERE video_id=3').get(), undefined);
+    await assert.rejects(peer.deleteSession(4), /playing in another tracker/);
     db.exec('BEGIN IMMEDIATE');
     tracker.recordCardsMined(3);
     const deletion = tracker.deleteSession(1);
@@ -5716,7 +5759,8 @@ test('delete waits for a writer and checks live session ownership after expandin
     await deletion;
     tracker.handleMediaChange(null, null);
     assert.deepEqual(db.prepare('SELECT session_id,cards_mined FROM imm_sessions').all(), [
-      { session_id: 2, cards_mined: 3 },
+      { session_id: 2, cards_mined: 0 },
+      { session_id: 4, cards_mined: 3 },
     ]);
   } finally {
     peer?.destroy();
@@ -5734,6 +5778,8 @@ test('an external session deletion cannot block later episodes', async () => {
   try {
     tracker.handleMediaChange('/gone.mkv', 'Gone');
     db.exec('PRAGMA foreign_keys=ON; DELETE FROM imm_sessions');
+    tracker.handleMediaTitleUpdate('New title');
+    assert.equal((tracker as unknown as { flushScheduled: boolean }).flushScheduled, false);
     tracker.recordCardsMined(3);
     tracker.handleMediaChange('/after.mkv', 'After');
     tracker.recordCardsMined(2);
@@ -5792,17 +5838,50 @@ test('recovery isolates invalid entries, restores library links and includes pen
     } finally {
       copy.close();
     }
+    const peer = dbPath + '.peer';
+    new Tracker({ dbPath: peer }).destroy();
+    mergeSnapshotIntoDb(peer, snapshot);
     const [good] = JSON.parse(fs.readFileSync(file, 'utf8'));
     const bad = { ...good, uuid: 'invalid', writes: [{ kind: 'telemetry', sessionId: 0 }] };
-    fs.writeFileSync(file, JSON.stringify([bad, good]));
+    fs.writeFileSync(
+      file,
+      JSON.stringify([
+        bad,
+        { ...good, uuid: 'bad-count', state: { ...good.state, totalWatchedMs: 'bad' } },
+        { ...good, uuid: 'bad-duration', durationMs: 'bad' },
+        { ...good, uuid: 'bad-event', writes: [{ kind: 'bogus', sessionId: 0 }] },
+        good,
+      ]),
+    );
+    db.exec(
+      "INSERT OR REPLACE INTO imm_rollup_state(state_key,state_value) VALUES('last_rollup_sample_ms','9999999999999')",
+    );
     tracker = new Tracker({ dbPath });
     assert.ok(fs.existsSync(file + '.bad'));
+    assert.ok(db.prepare('SELECT 1 FROM imm_daily_rollups WHERE total_cards=4').get());
+    assert.ok(db.prepare('SELECT 1 FROM imm_monthly_rollups WHERE total_cards=4').get());
     await waitForCondition(
       () => !!db.prepare('SELECT 1 FROM imm_videos WHERE anime_id IS NOT NULL').get(),
       4000,
     );
     assert.equal((await tracker.getAnimeLibrary()).length, 1);
     tracker.destroy();
+    createDbSnapshot(dbPath, snapshot + '.linked');
+    mergeSnapshotIntoDb(peer, snapshot + '.linked');
+    mergeSnapshotIntoDb(peer, snapshot + '.linked');
+    const peerDb = new Database(peer);
+    try {
+      assert.deepEqual(
+        peerDb
+          .prepare(
+            'SELECT parsed_episode, total_cards FROM imm_videos JOIN imm_lifetime_anime USING(anime_id)',
+          )
+          .all(),
+        [{ parsed_episode: 5, total_cards: 4 }],
+      );
+    } finally {
+      peerDb.close();
+    }
     tracker = new Tracker({ dbPath });
     assert.deepEqual(
       db.prepare('SELECT total_sessions,total_cards FROM imm_lifetime_global').all(),
@@ -5843,6 +5922,151 @@ test('tracker releases resources if backfill fails during startup', async () => 
     assert.ok(cleaned);
     db.exec('BEGIN IMMEDIATE; ROLLBACK');
   } finally {
+    db.close();
+    cleanupDbPath(dbPath);
+  }
+});
+
+test('recovery notices a shutdown published while waiting to reconcile a dead owner', async () => {
+  const dbPath = makeDbPath();
+  const Tracker = await loadTrackerCtor();
+  const tracker = new Tracker({ dbPath });
+  const db = new Database(dbPath);
+  try {
+    tracker.handleMediaChange('/tmp/race.mkv', 'Race');
+    db.exec('BEGIN IMMEDIATE');
+    tracker.recordCardsMined(7);
+    // Pause precisely between the initial directory listing and BEGIN.
+    let first = true;
+    const recovering: DatabaseSync = {
+      prepare: (sql) => db.prepare(sql),
+      close: () => db.close(),
+      exec(sql) {
+        if (first && sql === 'BEGIN IMMEDIATE') {
+          first = false;
+          tracker.destroy();
+          db.exec('ROLLBACK');
+        }
+        return db.exec(sql);
+      },
+    };
+    recoverPlayback(dbPath, recovering);
+    recoverPlayback(dbPath, db);
+    assert.deepEqual(db.prepare('SELECT status,cards_mined FROM imm_sessions').all(), [
+      { status: 2, cards_mined: 7 },
+    ]);
+    assert.deepEqual(db.prepare('SELECT total_cards FROM imm_lifetime_global').all(), [
+      { total_cards: 7 },
+    ]);
+  } finally {
+    tracker.destroy();
+    db.close();
+    cleanupDbPath(dbPath);
+  }
+});
+
+test('locked shutdown preserves authoritative Jellyfin metadata without storing stream credentials', async () => {
+  const dbPath = makeDbPath();
+  const Tracker = await loadTrackerCtor();
+  let tracker = new Tracker({ dbPath });
+  const db = new Database(dbPath);
+  const mediaPath = 'https://jellyfin.test/Videos/123/stream?api_key=private-token';
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    tracker.recordJellyfinPlaybackMetadata({
+      mediaPath,
+      itemId: '123',
+      displayTitle: 'Real Series S03E04',
+      itemTitle: 'The Episode',
+      seriesTitle: 'Real Series',
+      seasonNumber: 3,
+      episodeNumber: 4,
+    });
+    tracker.handleMediaChange(mediaPath, 'Wrong Title - 09');
+    tracker.handleMediaTitleUpdate('Stale Title - 10');
+    tracker.recordCardsMined(3);
+    tracker.destroy();
+    db.exec('ROLLBACK');
+    const dir = dbPath + '.pending';
+    assert.doesNotMatch(
+      fs.readFileSync(path.join(dir, fs.readdirSync(dir)[0]!), 'utf8'),
+      /private-token/,
+    );
+    tracker = new Tracker({ dbPath });
+    assert.deepEqual(
+      db
+        .prepare(
+          'SELECT parsed_title,parsed_season,parsed_episode,parser_source,total_cards FROM imm_videos JOIN imm_lifetime_anime USING(anime_id)',
+        )
+        .all(),
+      [
+        {
+          parsed_title: 'Real Series',
+          parsed_season: 3,
+          parsed_episode: 4,
+          parser_source: 'jellyfin',
+          total_cards: 3,
+        },
+      ],
+    );
+  } finally {
+    tracker.destroy();
+    db.close();
+    cleanupDbPath(dbPath);
+  }
+});
+
+test('subtitle cleanup waits until a buffered episode is persisted', async () => {
+  const dbPath = makeDbPath();
+  const Tracker = await loadTrackerCtor();
+  const tracker = new Tracker({ dbPath });
+  const db = new Database(dbPath);
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    tracker.handleMediaChange('/tmp/karaoke.mkv', 'Karaoke');
+    for (let n = 0; n < 12; n++) tracker.recordSubtitleLine('飛び上がる', n * 0.04, (n + 1) * 0.04);
+    tracker.handleMediaChange(null, null);
+    const cleanup = tracker.cleanupDuplicateSubtitleLines();
+    db.exec('ROLLBACK');
+    assert.equal((await cleanup).removedLines, 11);
+  } finally {
+    tracker.destroy();
+    db.close();
+    cleanupDbPath(dbPath);
+  }
+});
+
+test('a second delete waits for local playback to finish during maintenance', async () => {
+  const dbPath = makeDbPath();
+  const Tracker = await loadTrackerCtor();
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let busy = false;
+  const tracker = new Tracker(
+    { dbPath },
+    {
+      runDeleteMaintenanceTask: async (file, task) => {
+        busy = true;
+        await gate;
+        executeDeleteMaintenanceTask(file, task);
+      },
+    },
+  );
+  const db = new Database(dbPath);
+  try {
+    tracker.handleMediaChange('/tmp/playing.mkv', 'Playing');
+    const first = tracker.deleteSession(999);
+    await waitForCondition(() => busy);
+    tracker.handleMediaChange(null, null);
+    const second = tracker.deleteVideo(1);
+    release();
+    await Promise.all([first, second]);
+    assert.equal(db.prepare('SELECT 1 FROM imm_videos').get(), undefined);
+  } finally {
+    release();
+    tracker.destroy();
     db.close();
     cleanupDbPath(dbPath);
   }

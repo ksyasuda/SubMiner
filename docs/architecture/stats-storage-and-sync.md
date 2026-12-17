@@ -60,11 +60,16 @@ vacuum. The [playback writer](../../src/core/services/immersion-tracker/playback
 buffers each session until its transaction succeeds. Final events, counters and
 lifetime summaries commit together. If shutdown cannot flush, the next startup or
 maintenance run replays private files in `<db>.pending/` by session UUID before
-reconciling interrupted sessions. Each session replays in its own transaction.
-Invalid files are retained with a `.bad` suffix. Snapshots replay pending activity
+reconciling interrupted sessions. After detecting a dead owner, reconciliation
+checks for newly published files under the writer lock. Replay commits each
+session with its Jellyfin metadata and refreshes the affected days and months,
+even for samples older than the last rollup. Invalid entries are isolated and
+the original file is kept with a `.bad` suffix. Snapshots replay pending activity
 on the copy, and merges replay local activity before importing a peer's sessions.
 Recovered videos awaiting metadata are recorded in `imm_rollup_state` so the
-tracker can link them even if a headless process performed recovery.
+tracker can link them even if a headless process performed recovery. Later syncs
+fill missing library links and rebuild the affected series or channel totals
+without replacing local assignments.
 
 Each tracker holds a unique [SQLite owner lock](../../src/core/services/immersion-tracker/session-owner.ts)
 during playback. The OS releases the lock on exit. Reconciliation and cascading

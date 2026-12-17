@@ -3,9 +3,16 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { createLogger } from '../../../logger';
 import { applySessionLifetimeSummary, reconcileStaleActiveSessions } from './lifetime';
-import { buildVideoKey, deriveCanonicalTitle, isRemoteSource } from './reducer';
+import {
+  buildVideoKey,
+  createInitialSessionState,
+  deriveCanonicalTitle,
+  isRemoteSource,
+} from './reducer';
 import { finalizeSessionRecord, startSessionRecord } from './session';
+import { storeJellyfinMetadata, type JellyfinMetadata } from './jellyfin-metadata';
 import { holdPlaybackOwner } from './session-owner';
+import { getRollupGroupsForSessions, refreshRollupsForGroupsInTransaction } from './maintenance';
 import { nowMs } from './time';
 import {
   Database,
@@ -36,6 +43,7 @@ export interface Playback {
   path: string;
   title: string;
   state: SessionState;
+  jellyfin?: JellyfinMetadata;
   durationMs?: number;
   rename?: boolean;
   watched?: boolean;
@@ -59,8 +67,18 @@ export function savePendingPlayback(dbPath: string, sessions: FinishedPlayback[]
 }
 
 export function recoverPlayback(dbPath: string, db: DatabaseSync): number {
-  recoverPendingPlayback(dbPath, db);
-  return reconcileStaleActiveSessions(db);
+  const processed = new Set<string>();
+  for (;;) {
+    recoverPendingPlayback(dbPath, db, false, processed);
+    // An owner publishes its file before releasing its lock. Check again
+    // after observing dead owners, while holding the database writer.
+    let retry = false;
+    const count = reconcileStaleActiveSessions(db, () => {
+      retry = pendingFiles(dbPath).some((file) => !processed.has(file));
+      return !retry;
+    });
+    if (!retry) return count;
+  }
 }
 
 // A snapshot must include a locked shutdown even before the next desktop
@@ -76,13 +94,67 @@ export function recoverForSync(source: string, destination = source): void {
   }
 }
 
-function recoverPendingPlayback(dbPath: string, db: DatabaseSync, copyOnly = false): void {
-  if (dbPath === ':memory:') return;
+// SQLite's column affinity doesn't reject text in integer columns. Check
+// the persisted counters before allowing a recovery record into a transaction.
+function validatePendingPlayback(session: FinishedPlayback): void {
+  const { state, durationMs, writes } = session;
+  if (
+    typeof session.title !== 'string' ||
+    (durationMs !== undefined && (!Number.isFinite(durationMs) || durationMs < 0))
+  ) {
+    throw new Error('Invalid pending video');
+  }
+  for (const [key, initial] of Object.entries(createInitialSessionState(0, 0, 0))) {
+    const value = state[key as keyof SessionState];
+    if (
+      typeof initial === 'boolean'
+        ? typeof value !== 'boolean'
+        : !(initial === null && value === null) && !Number.isFinite(value)
+    ) {
+      throw new Error('Invalid session field ' + key);
+    }
+  }
+  for (const write of writes) {
+    if (write.kind === 'event' || write.kind === 'telemetry') {
+      for (const [key, value] of Object.entries(write)) {
+        if (key === 'kind' || key === 'payloadJson' || value === null) continue;
+        if (!Number.isFinite(value)) throw new Error('Invalid write field ' + key);
+      }
+    } else if (write.kind === 'word' || write.kind === 'kanji' || write.kind === 'subtitleLine') {
+      if (!Number.isFinite(write.firstSeen) || !Number.isFinite(write.lastSeen))
+        throw new Error('Invalid occurrence time');
+      if (write.kind === 'subtitleLine') {
+        for (const occurrence of [...write.wordOccurrences, ...write.kanjiOccurrences]) {
+          if (!Number.isSafeInteger(occurrence.occurrenceCount) || occurrence.occurrenceCount <= 0)
+            throw new Error('Invalid occurrence count');
+        }
+      }
+    } else {
+      throw new Error('Unknown playback write kind');
+    }
+  }
+}
+
+function pendingFiles(dbPath: string): string[] {
+  if (dbPath === ':memory:') return [];
   const dir = fs.realpathSync(dbPath) + '.pending';
-  if (!fs.existsSync(dir)) return;
-  for (const name of fs.readdirSync(dir).sort()) {
-    if (!/^[a-f0-9-]{36}\.json$/.test(name)) continue;
-    const file = path.join(dir, name);
+  if (!fs.existsSync(dir)) return [];
+  return fs
+    .readdirSync(dir)
+    .filter((name) => /^[a-f0-9-]{36}\.json$/.test(name))
+    .sort()
+    .map((name) => path.join(dir, name));
+}
+
+function recoverPendingPlayback(
+  dbPath: string,
+  db: DatabaseSync,
+  copyOnly = false,
+  processed = new Set<string>(),
+): void {
+  for (const file of pendingFiles(dbPath)) {
+    if (processed.has(file)) continue;
+    processed.add(file);
     let contents: string;
     try {
       contents = fs.readFileSync(file, 'utf8');
@@ -113,6 +185,7 @@ function recoverPendingPlayback(dbPath: string, db: DatabaseSync, copyOnly = fal
           !Array.isArray(session.writes)
         )
           throw new Error('Invalid pending session');
+        validatePendingPlayback(session);
         immediateTransaction(db, () => {
           const existing = db
             .prepare(
@@ -130,6 +203,11 @@ function recoverPendingPlayback(dbPath: string, db: DatabaseSync, copyOnly = fal
             session,
             session.writes,
             session.endedAt,
+          );
+          // Late samples can predate the incremental maintenance watermark.
+          refreshRollupsForGroupsInTransaction(
+            db,
+            getRollupGroupsForSessions(db, [result.sessionId]),
           );
           // A headless migration may replay before the app can parse titles.
           db.prepare(
@@ -172,6 +250,7 @@ function writePlayback(
 ): SessionState {
   const { path: mediaPath, title, state } = playback;
   let { sessionId, videoId } = state;
+  if (playback.jellyfin) storeJellyfinMetadata(db, playback.jellyfin, mediaPath);
   if (!sessionId) {
     const remote = isRemoteSource(mediaPath);
     const sourceType = remote ? SOURCE_TYPE_REMOTE : SOURCE_TYPE_LOCAL;
@@ -195,7 +274,7 @@ function writePlayback(
         owner,
       );
     }
-  } else if (playback.rename) {
+  } else if (playback.rename && !playback.jellyfin) {
     updateVideoTitleRecord(db, videoId, title);
   }
   if (playback.durationMs !== undefined) {
@@ -207,7 +286,11 @@ function writePlayback(
   }
   if (playback.watched) markVideoWatched(db, videoId, true);
   for (const write of writes) {
-    if ('sessionId' in write && write.sessionId !== sessionId) {
+    if (
+      'sessionId' in write &&
+      (write.sessionId !== sessionId ||
+        (write.kind === 'subtitleLine' && write.videoId !== videoId))
+    ) {
       executeQueuedWrite(
         write.kind === 'subtitleLine' ? { ...write, sessionId, videoId } : { ...write, sessionId },
         statements,
@@ -282,8 +365,11 @@ export class PlaybackWriter {
           );
         } else for (const write of writes) executeQueuedWrite(write, this.statements);
       });
-      if (committed && playback && result) {
-        Object.assign(playback.state, result);
+      if (committed && playback) {
+        // A deleted session also consumes its queued flags. Otherwise the
+        // flush timer keeps probing the missing row every 100 ms.
+        if (result) Object.assign(playback.state, result);
+        playback.jellyfin = undefined;
         playback.rename = false;
         playback.watched = false;
         playback.durationMs = undefined;
