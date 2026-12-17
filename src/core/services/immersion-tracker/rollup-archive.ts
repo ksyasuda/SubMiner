@@ -2,11 +2,10 @@ import { immediateTransaction, type DatabaseSync } from './sqlite';
 
 export const SESSION_DAY_SQL = `CAST(julianday(CAST(s.started_at_ms AS REAL)/1000, 'unixepoch', 'localtime') - 2440587.5 AS INTEGER)`;
 
-// The last processed sample is inclusive. It can be the start sample of
-// the newest session.
-// Sessions from the next playback run have no saved contribution to subtract.
-// A zero watermark means unknown. Sync could refresh a specific period after
-// the watermark without advancing it, so also check the row's update time.
+// The last processed sample includes sessions starting at that instant.
+// Sync can refresh one day or month without advancing the global watermark.
+// For playback still in progress at that cutoff, legacy totals used the
+// highest counters sampled so far. Only those sessions need telemetry.
 function rolledSessions(period: 'day' | 'month'): string {
   const table = period === 'day' ? 'imm_daily_rollups' : 'imm_monthly_rollups';
   const key =
@@ -16,13 +15,25 @@ function rolledSessions(period: 'day' | 'month'): string {
   return `watermark AS (
     SELECT COALESCE(MAX(CAST(state_value AS INTEGER)),0) AS sample
     FROM imm_rollup_state WHERE state_key='last_rollup_sample_ms'
-  ), rolled AS (
-    SELECT s.session_id,s.video_id,s.started_at_ms,s.active_watched_ms,s.lines_seen,s.tokens_seen,s.cards_mined
+  ), session_cutoffs AS (
+    SELECT s.session_id,s.video_id,s.started_at_ms,s.ended_at_ms,
+      s.active_watched_ms,s.lines_seen,s.tokens_seen,s.cards_mined,w.sample,
+      MAX(w.sample,COALESCE(CAST(r.LAST_UPDATE_DATE AS INTEGER),0)) AS cutoff
     FROM imm_sessions s CROSS JOIN watermark w
-    WHERE w.sample=0 OR CAST(s.started_at_ms AS INTEGER)<=w.sample
-      OR EXISTS (SELECT 1 FROM ${table} r
-        WHERE r.video_id=s.video_id AND r.rollup_${period}=${key}
-          AND CAST(r.LAST_UPDATE_DATE AS INTEGER)>=CAST(s.started_at_ms AS INTEGER))
+    LEFT JOIN ${table} r ON r.video_id=s.video_id AND r.rollup_${period}=${key}
+  ), rolled AS (
+    SELECT s.session_id,s.video_id,s.started_at_ms,
+      COALESCE(MAX(t.active_watched_ms),s.active_watched_ms) AS active_watched_ms,
+      COALESCE(MAX(t.lines_seen),s.lines_seen) AS lines_seen,
+      COALESCE(MAX(t.tokens_seen),s.tokens_seen) AS tokens_seen,
+      COALESCE(MAX(t.cards_mined),s.cards_mined) AS cards_mined
+    FROM session_cutoffs s
+    LEFT JOIN imm_session_telemetry t ON t.session_id=CASE
+      WHEN s.cutoff>0 AND (s.ended_at_ms IS NULL OR CAST(s.ended_at_ms AS INTEGER)>s.cutoff)
+      THEN s.session_id END
+      AND CAST(t.sample_ms AS INTEGER)<=s.cutoff
+    WHERE s.sample=0 OR CAST(s.started_at_ms AS INTEGER)<=s.cutoff
+    GROUP BY s.session_id
   )`;
 }
 

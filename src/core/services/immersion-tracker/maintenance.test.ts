@@ -66,9 +66,22 @@ test('changing timezone moves a session across month boundaries without duplicat
   }
 });
 
+type LegacySample = [minutesSinceStart: number, cards: number];
+
 // Legacy rows know the calendar date but have no original timezone or
 // session IDs. A missing timestamp models a session removed by retention.
-type LegacyActivity = [date: string, cards: number, retainedAtUtc?: string];
+type LegacyActivity = [
+  date: string,
+  savedCards: number,
+  retainedAtUtc?: string,
+  samples?: LegacySample[],
+];
+
+const playbackSamples: LegacySample[] = [
+  [0, 0],
+  [30, 1],
+  [60, 3],
+];
 
 function checkLegacyUpgrade(options: {
   zone: string;
@@ -105,13 +118,26 @@ function checkLegacyUpgrade(options: {
       `INSERT INTO imm_sessions(session_uuid,video_id,started_at_ms,ended_at_ms,status,cards_mined)
        VALUES(?,1,?,?,2,?)`,
     );
-    function addSession(iso: string, cards: number) {
-      const stamp = String(Date.parse(iso));
-      insertSession.run(iso, stamp, stamp, cards);
+    const insertSample = db.prepare(
+      `INSERT INTO imm_session_telemetry(session_id,sample_ms,cards_mined)
+       VALUES(?,?,?)`,
+    );
+    function addSession(iso: string, cards: number, samples: LegacySample[] = []) {
+      const start = Date.parse(iso);
+      const [minutes, finalCards] = samples.at(-1) ?? [0, cards];
+      const { lastInsertRowid } = insertSession.run(
+        iso,
+        String(start),
+        String(start + minutes * 60000),
+        finalCards,
+      );
+      for (const [offset, count] of samples) {
+        insertSample.run(lastInsertRowid, String(start + offset * 60000), count);
+      }
     }
     for (const [iso, cards] of options.unrolled ?? []) addSession(iso, cards);
-    for (const [date, cards, retained] of options.history) {
-      if (retained) addSession(retained, cards);
+    for (const [date, cards, retained, samples] of options.history) {
+      if (retained) addSession(retained, cards, samples);
       if (!options.monthlyOnly) {
         db.prepare(
           `INSERT INTO imm_daily_rollups(rollup_day,video_id,total_sessions,total_cards)
@@ -126,6 +152,7 @@ function checkLegacyUpgrade(options: {
     // Keep each metric distinct so a correct session count cannot hide a
     // duplicate or missing contribution to the other trend totals.
     db.exec(`UPDATE imm_sessions SET active_watched_ms=cards_mined*120000,lines_seen=cards_mined*3,tokens_seen=cards_mined*11;
+      UPDATE imm_session_telemetry SET active_watched_ms=cards_mined*120000,lines_seen=cards_mined*3,tokens_seen=cards_mined*11;
       UPDATE imm_daily_rollups SET total_active_min=total_cards*2,total_lines_seen=total_cards*3,total_tokens_seen=total_cards*11;
       UPDATE imm_monthly_rollups SET total_active_min=total_cards*2,total_lines_seen=total_cards*3,total_tokens_seen=total_cards*11;`);
     execFileSync(
@@ -330,13 +357,28 @@ test('a session starting at the last processed sample is already in the saved to
     lastRollup: start,
     history: [
       ['2026-01-05', 7],
-      ['2026-01-05', 3, start],
+      ['2026-01-05', 0, start, playbackSamples],
     ],
     expected: [
       ['2026-01-05', 1, 7],
       ['2026-01-06', 1, 3],
     ],
   });
+});
+
+test('legacy totals retain expired metrics when maintenance ran during playback', () => {
+  for (const [minutes, savedCards] of playbackSamples) {
+    const start = '2026-01-05T12:00Z';
+    checkLegacyUpgrade({
+      zone: 'UTC',
+      lastRollup: new Date(Date.parse(start) + minutes * 60000).toISOString(),
+      history: [
+        ['2026-01-05', 7],
+        ['2026-01-05', savedCards, start, playbackSamples],
+      ],
+      expected: [['2026-01-05', 2, 10]],
+    });
+  }
 });
 
 test('matching empty sessions alone cannot move expired history to a neighbouring day', () => {
@@ -394,7 +436,7 @@ test('a shifted session contributes its metrics only once on a partly expired da
     lastRollup: '2026-01-31T20:00Z',
     history: [
       ['2026-01-01', 7],
-      ['2026-01-31', 3, '2026-01-31T20:00Z'],
+      ['2026-01-31', 0, '2026-01-31T20:00Z', playbackSamples],
     ],
     expected: [['2026-02-01', 1, 3]],
     expectedMonths: [

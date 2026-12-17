@@ -67,8 +67,15 @@ history from saved totals and retained sessions. Older rollups lack a timezone.
 The last processed sample can be a session's start time, so the cutoff
 includes that session. Later sessions count toward the saved period only
 if it was refreshed at or after their start, as can happen during sync.
-A zero sample time means the cutoff is unknown.
-It then looks for dates with more retained sessions than the saved totals
+A zero sample time means the global cutoff is unknown.
+
+For sessions still playing at the later of the last sample and the period's
+refresh time, the upgrade subtracts the highest counters recorded by then.
+If those samples have expired, it falls back to the session counters, so
+the historical split can be approximate. The rebuild adds the full session
+once.
+
+The upgrade looks for dates with more retained sessions than the saved totals
 account for. It follows possible timezone shifts from those dates
 to nearby dates with a surplus. Consecutive shifts can leave a date in the
 middle with an unchanged count. The same check applies to months, where
@@ -84,7 +91,7 @@ An interrupted rebuild leaves the timezone marked `unknown` so the next
 cold launch retries even if compaction finished. Desktop and daemon launches
 use a cancellable child process for this work and later timezone changes.
 It revisits old months even if their daily rows have expired. Only active
-sessions need telemetry. The transaction updates the saved timezone after
+sessions need telemetry during the rebuild. The transaction updates the saved timezone after
 rebuilding and applying retention. New sessions update their own dates on
 finalization even while the rebuild is pending.
 

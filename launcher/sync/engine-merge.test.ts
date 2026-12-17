@@ -599,33 +599,38 @@ test('sync respects legacy daily and monthly totals refreshed after the last pro
       startedAtMs: start,
       cardsMined: 3,
     });
-    // Legacy sync refreshed this day and month without advancing the watermark.
-    // Both totals include the retained session and seven cards from expired history.
+    // A refresh during playback saw one of the three cards plus seven from
+    // expired history. It did not advance the maintenance watermark.
     withWritableDb(remotePath, (db) => {
       db.prepare(
         "UPDATE imm_rollup_state SET state_value=? WHERE state_key='last_rollup_sample_ms'",
       ).run(String(start - DAY_MS));
-      const refreshed = String(start + DAY_MS);
+      const refreshed = String(start + 600000);
+      db.prepare(
+        `INSERT INTO imm_session_telemetry(session_id,sample_ms,cards_mined)
+         SELECT session_id,?,1 FROM imm_sessions`,
+      ).run(refreshed);
       db.prepare(
         `INSERT INTO imm_daily_rollups(rollup_day,video_id,total_sessions,total_cards,LAST_UPDATE_DATE)
-         SELECT ?,video_id,2,10,? FROM imm_sessions`,
+         SELECT ?,video_id,2,8,? FROM imm_sessions`,
       ).run(Date.UTC(2026, 5, 15) / DAY_MS, refreshed);
       db.prepare(
         `INSERT INTO imm_monthly_rollups(rollup_month,video_id,total_sessions,total_cards,LAST_UPDATE_DATE)
-         SELECT 202606,video_id,2,10,? FROM imm_sessions`,
+         SELECT 202606,video_id,2,8,? FROM imm_sessions`,
       ).run(refreshed);
     });
 
-    assert.equal(mergeSnapshotIntoDb(localPath, remotePath).sessionsMerged, 1);
-    assert.equal(mergeSnapshotIntoDb(localPath, remotePath).sessionsMerged, 0);
-    for (const table of ['imm_daily_rollups', 'imm_monthly_rollups']) {
-      assert.deepEqual(
-        queryOne(
-          localPath,
-          `SELECT SUM(total_sessions) sessions,SUM(total_cards) cards FROM ${table}`,
-        ),
-        { sessions: 2, cards: 10 },
-      );
+    for (const expectedImports of [1, 0]) {
+      assert.equal(mergeSnapshotIntoDb(localPath, remotePath).sessionsMerged, expectedImports);
+      for (const table of ['imm_daily_rollups', 'imm_monthly_rollups']) {
+        assert.deepEqual(
+          queryOne(
+            localPath,
+            `SELECT SUM(total_sessions) sessions,SUM(total_cards) cards FROM ${table}`,
+          ),
+          { sessions: 2, cards: 10 },
+        );
+      }
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
