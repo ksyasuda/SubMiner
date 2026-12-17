@@ -3,7 +3,7 @@ import type { SetupBackend } from '../../core/services/tokenizer/anki-setup-back
 import type { SetupRequest } from '../../shared/anki-setup';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { BrowserWindow, BrowserWindowConstructorOptions } from 'electron';
+import type { BrowserWindow, BrowserWindowConstructorOptions, WebContents } from 'electron';
 import { AnkiConnectClient } from '../../anki-connect';
 import { DEFAULT_CONFIG } from '../../config/definitions';
 import type { ConfigService } from '../../config/service';
@@ -111,6 +111,30 @@ export function createSettingsAssembly(deps: SettingsAssemblyDeps) {
     },
   });
 
+  const preloadPath = path.join(deps.mainDirname, 'preload-settings.js');
+  const settingsHtmlPath = path.join(deps.mainDirname, 'settings', 'index.html');
+  let tabContents: WebContents | undefined;
+  const tab = {
+    preloadPath,
+    load(contents: WebContents) {
+      tabContents = contents;
+      contents.once('destroyed', () => {
+        if (tabContents === contents) tabContents = undefined;
+      });
+      contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      contents.on('will-navigate', (event) => event.preventDefault());
+      return contents.loadFile(settingsHtmlPath);
+    },
+  };
+
+  function isSettingsFrame(frame: unknown) {
+    return (
+      !!frame &&
+      (frame === appState.configSettingsWindow?.webContents.mainFrame ||
+        frame === tabContents?.mainFrame)
+    );
+  }
+
   const configSettingsRuntime = createConfigSettingsRuntime({
     fields: configSettingsFields,
     getConfigPath: () => configService.getConfigPath(),
@@ -128,9 +152,9 @@ export function createSettingsAssembly(deps: SettingsAssemblyDeps) {
     },
     createSettingsWindow: createCreateConfigSettingsWindowHandler({
       createBrowserWindow: (options) => deps.createBrowserWindow(options),
-      preloadPath: path.join(deps.mainDirname, 'preload-settings.js'),
+      preloadPath,
     }),
-    settingsHtmlPath: path.join(deps.mainDirname, 'settings', 'index.html'),
+    settingsHtmlPath,
     promoteSettingsWindowAboveOverlay: (window) =>
       promoteSettingsWindowAboveOverlay(window as BrowserWindow),
     openPath: (targetPath) => deps.openPath(targetPath),
@@ -153,13 +177,11 @@ export function createSettingsAssembly(deps: SettingsAssemblyDeps) {
     client: (url) => new AnkiConnectClient(url),
   });
   deps.ipcMain.handle(IPC_CHANNELS.request.ankiSetup, (event, request) => {
-    const window = appState.configSettingsWindow;
     if (
-      !window ||
       !event ||
       typeof event !== 'object' ||
       !('senderFrame' in event) ||
-      event.senderFrame !== window.webContents.mainFrame
+      !isSettingsFrame(event.senderFrame)
     )
       throw new Error('Open Anki setup in Settings.');
     return setup(request as SetupRequest);
@@ -177,6 +199,8 @@ export function createSettingsAssembly(deps: SettingsAssemblyDeps) {
   }
 
   return {
+    tab,
+    isSettingsFrame,
     openAnkiSetup,
     hotReload: configHotReloadRuntime,
     window: configSettingsRuntime,

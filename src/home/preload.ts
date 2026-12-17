@@ -695,7 +695,12 @@ window.addEventListener('DOMContentLoaded', () => {
     if (shows.size && !visible.length) byId('empty').textContent = 'No matching titles';
   }
   // The native child view stacks above DOM dialogs and playback notices.
-  const webNames = { jellyfin: 'Jellyfin', youtube: 'YouTube', stats: 'Stats' };
+  const webNames = {
+    jellyfin: 'Jellyfin',
+    youtube: 'YouTube',
+    stats: 'Stats',
+    settings: 'Settings',
+  };
   let webTab: WebTab | null = null;
   function syncWebTab() {
     const visible = !link.open && byId('feedback').hidden && byId('retry').hidden;
@@ -722,11 +727,12 @@ window.addEventListener('DOMContentLoaded', () => {
     window.scrollTo(0, 0);
     syncWebTab();
   }
-  byId('homeTab').onclick = () => tab('home');
+  byId('homeBrand').onclick = byId('homeTab').onclick = () => tab('home');
   byId('libraryTab').onclick = byId('browse').onclick = () => tab('library');
   byId('jellyfinTab').onclick = () => tab('jellyfin');
   byId('youtubeTab').onclick = () => tab('youtube');
   byId('statsTab').onclick = () => tab('stats');
+  byId('settingsTab').onclick = () => tab('settings');
   byId('retry').onclick = () => webTab && tab(webTab);
   byId('foldersButton').onclick = () => {
     const panel = byId('preferences');

@@ -10,7 +10,7 @@ outline: [2, 3]
 import { withBase } from 'vitepress';
 </script>
 
-Most SubMiner settings are available in the [Settings window](#settings) and saved in `config.jsonc`. Start with [common settings](/common-settings) for short examples. [Dictionary settings](/dictionaries) and [sync devices](/sync#sync-window) are managed separately.
+Most SubMiner settings are available in [Settings](#settings) and saved in `config.jsonc`. Start with [common settings](/common-settings) for short examples. [Dictionary settings](/dictionaries) and [sync devices](/sync#sync-window) are managed separately.
 
 ## Config file {#configuration-file}
 
@@ -39,9 +39,9 @@ If the target file exists, SubMiner asks before backing it up and overwriting it
 
 A syntax error in the file stops startup with a message that names the file. A valid file with a bad value logs a warning and uses the default for that key. On macOS, these warnings also open a dialog.
 
-## Settings window {#settings}
+## Settings {#settings}
 
-Open it from the tray menu, with `subminer settings`, or with the app's `--settings` flag. Options are grouped by task (Appearance, Behavior, Mining & Anki, Input, Integrations, Tracking & App, Advanced) rather than by config block, but each field saves to its normal `config.jsonc` path.
+Choose **Settings** in [Home](/usage#desktop-home) to open it in a tab. To open a separate window, use the tray menu, `subminer settings`, or the app's `--settings` flag. Options are grouped by task (Appearance, Behavior, Mining & Anki, Input, Integrations, Tracking & App, Advanced) and each field saves to its normal `config.jsonc` path.
 
 - Saving keeps your comments, trailing commas, and unrelated keys. Resetting a field removes its key so the default applies.
 - Each field is tagged **Live** or **Restart**. After saving, a banner lists any sections that need a restart.

@@ -1,6 +1,6 @@
 import type { MediaKind } from '../shared/media-kind';
 
-export type WebTab = 'jellyfin' | 'youtube' | 'stats';
+export type WebTab = 'jellyfin' | 'youtube' | 'stats' | 'settings';
 
 export interface Episode {
   path: string;
@@ -85,7 +85,6 @@ export type HomeAction =
   | 'scan'
   | 'open'
   | 'jellyfin'
-  | 'settings'
   | 'cancel-search'
   | { match: string; provider: Provider; query: string }
   | {

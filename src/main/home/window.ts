@@ -6,6 +6,7 @@ import { VIDEO_EXTENSIONS } from '../../shared/video-extensions';
 import { attachJellyfinTab } from './jellyfin';
 import { attachStatsTab } from './stats';
 import { createWebTab } from './web-tab';
+import type { SettingsAssembly } from '../assemblies/settings';
 import type { createYoutubeBrowserWindowRuntime } from '../runtime/youtube-browser-window';
 import { createLibrary } from './library';
 import type { createHomeLookup } from './metadata';
@@ -22,7 +23,7 @@ export function createDesktopHome(
     statsUrl: () => Promise<string | null>;
     jellyfin: () => void;
     jellyfinWebConfig: Parameters<typeof attachJellyfinTab>[1];
-    settings: () => void;
+    settings: () => SettingsAssembly['tab'];
   },
 ) {
   let window: BrowserWindow | undefined;
@@ -66,6 +67,7 @@ export function createDesktopHome(
     const jellyfinTab = attachJellyfinTab(view, deps.jellyfinWebConfig, emit);
     jellyfin = jellyfinTab;
     const statsTab = attachStatsTab(view, deps.statsUrl, emit);
+    let settingsTab: ReturnType<typeof createWebTab> | undefined;
     let youtube: ReturnType<typeof createWebTab> | undefined;
     let youtubeReady = false;
     let currentTab: WebTab | null = null;
@@ -73,6 +75,23 @@ export function createDesktopHome(
       currentTab = page;
       jellyfinTab.show(page === 'jellyfin');
       statsTab.show(page === 'stats');
+      if (page === 'settings' && !settingsTab) {
+        const settings = deps.settings();
+        const tab = createWebTab(view, {
+          preload: settings.preloadPath,
+          sandbox: true,
+          contextIsolation: true,
+          nodeIntegration: false,
+        });
+        settingsTab = tab;
+        void settings.load(tab.contents).catch(() => {
+          if (view.isDestroyed()) return;
+          tab.dispose();
+          settingsTab = undefined;
+          emit({ type: 'webFailed', tab: 'settings', message: 'Could not open Settings.' });
+        });
+      }
+      settingsTab?.show(page === 'settings');
       if (page === 'youtube' && !youtube) {
         const videoTab = createWebTab(view, deps.youtube.webPreferences);
         youtube = videoTab;
@@ -169,9 +188,6 @@ export function createDesktopHome(
           return;
         case 'jellyfin':
           deps.jellyfin();
-          return;
-        case 'settings':
-          deps.settings();
           return;
       }
       if ('importDismissals' in action) return library.importDismissals(action.importDismissals);

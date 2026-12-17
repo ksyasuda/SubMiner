@@ -31,6 +31,8 @@ Choose **Remove**, or **×** on a poster, to hide a show until you watch it agai
 
 Open **Stats** to use the [immersion dashboard](/immersion-tracking#open-the-dashboard) inside Home. Switching tabs keeps your place in the dashboard.
 
+Open [**Settings**](/configuration#settings) to edit your configuration inside Home. Switching tabs keeps unsaved edits until you close Home. Click the SubMiner logo or name in the top left to return to the **Home** tab.
+
 Use **Open video** or **Paste URL** to play something else. The [YouTube](/youtube-integration#browse-youtube-in-subminer) tab opens inside Home and plays videos in mpv.
 
 Choose **Set up Jellyfin** on Home to [connect your server](/jellyfin-integration#setup). Once configured, the **Jellyfin** tab opens your server’s web app inside Home.

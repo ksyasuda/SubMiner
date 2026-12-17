@@ -11,19 +11,21 @@
   </head>
   <body>
     <header>
-      <strong><img src="icon.png" alt="" /><span>SubMiner</span></strong>
+      <button id="homeBrand" aria-label="SubMiner home">
+        <img src="icon.png" alt="" /><span>SubMiner</span>
+      </button>
       <nav>
         <button id="homeTab" aria-current="page">Home</button
         ><button id="libraryTab">Library</button>
         <button id="jellyfinTab" hidden>Jellyfin</button>
         <button id="youtubeTab">YouTube</button>
         <button id="statsTab">Stats</button>
+        <button id="settingsTab">Settings</button>
       </nav>
       <div id="sources">
         <button data-action="open">Open video</button>
         <button data-action="paste">Paste URL</button>
       </div>
-      <button data-action="settings">Settings</button>
     </header>
     <main>
       <section id="home">

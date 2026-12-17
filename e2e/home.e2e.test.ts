@@ -302,7 +302,11 @@ test(
       await home.waitFor('!discover.hidden', {
         description: 'library reports an unstarted title',
       });
-      assert.equal(await home.evaluate('homeTab.click(); picks.childElementCount'), 1);
+      await home.evaluate("homeBrand.querySelector('img').click()");
+      assert.ok(
+        await home.evaluate("homeTab.ariaCurrent === 'page' && !home.hidden && library.hidden"),
+      );
+      assert.equal(await home.evaluate('picks.childElementCount'), 1);
       await home.evaluate('picks.firstChild.click()');
       assert.ok(
         await home.evaluate("!details.hidden && playShow.innerText.includes('Play S1 E1')"),
@@ -539,7 +543,7 @@ test(
 );
 
 test(
-  'Home opens the local Stats dashboard on demand and keeps the selected view',
+  'Home preserves unsaved Settings edits and the selected Stats view across tab switches',
   { timeout: 90000 },
   async () => {
     const probe = createServer();
@@ -578,6 +582,21 @@ test(
       assert.ok(
         !(await listCdpTargets(session.cdpPort)).some((target) => target.url.startsWith(url)),
       );
+      const main = await session.mainProcess();
+      const visibleTab = `process.mainModule.require('electron').BrowserWindow.getAllWindows()
+        .find(w=>w.webContents.getURL().includes('home/index.html'))
+        .contentView.children.filter(view=>view.getVisible()).map(view=>view.webContents.getURL()).join()`;
+      await home.evaluate('settingsTab.click()');
+      const settings = await session.openPage('settings/index.html');
+      await settings.waitFor("document.querySelectorAll('.category-button').length > 0", {
+        description: 'Settings loaded the configuration',
+      });
+      assert.equal(await main.evaluate(visibleTab), await settings.evaluate('location.href'));
+      assert.equal(await home.evaluate('settingsTab.ariaCurrent'), 'page');
+      await settings.evaluate("window.configSettingsAPI.ankiSetup({ action: 'discover' })");
+      await settings.evaluate(`searchInput.value = 'Pause Video On Hover - Subtitles';
+        searchInput.dispatchEvent(new Event('input'));
+        document.querySelector('.field-row input').click()`);
       await home.evaluate('statsTab.click()');
       const dashboard = await session.openPage(url);
       await dashboard.waitFor(
@@ -589,18 +608,20 @@ test(
         200,
       );
       await dashboard.evaluate("document.getElementById('tab-sessions').click()");
-      await home.evaluate('libraryTab.click();statsTab.click()');
+      await home.evaluate('settingsTab.click()');
+      await main.waitFor(`${visibleTab}.endsWith('/settings/index.html')`, {
+        description: 'Settings back in view',
+      });
+      assert.equal(await settings.evaluate('saveButton.textContent'), 'Save 1');
+      await home.evaluate('statsTab.click()');
       await dashboard.waitFor(
         "document.getElementById('tab-sessions')?.getAttribute('aria-selected') === 'true'",
         { description: 'Stats retained its selection' },
       );
-      const main = await session.mainProcess();
-      assert.equal(
-        await main.evaluate(`process.mainModule.require('electron').BrowserWindow
-      .getAllWindows().find(w=>w.webContents.getURL().includes('home/index.html'))
-      .contentView.children.filter(view=>view.getVisible()).map(view=>view.webContents.getURL()).join()`),
-        url + '/',
-      );
+      await main.waitFor(`${visibleTab} === '${url}/'`, { description: 'Stats back in view' });
+      await home.evaluate("homeBrand.querySelector('span').click()");
+      await main.waitFor(`${visibleTab} === ''`, { description: 'Home hides embedded tabs' });
+      assert.ok(await home.evaluate("homeTab.ariaCurrent === 'page' && !home.hidden"));
     } finally {
       await session.dispose();
     }

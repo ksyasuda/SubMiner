@@ -711,11 +711,7 @@ const firstRunSetup = createFirstRunSetupAssembly({
   requestAppQuit: () => requestAppQuit(),
 });
 ipcMain.handle(IPC_CHANNELS.request.openDictionarySetup, (event) => {
-  if (
-    event.sender !== appState.configSettingsWindow?.webContents ||
-    event.senderFrame !== event.sender.mainFrame
-  )
-    return false;
+  if (!settings.isSettingsFrame(event.senderFrame)) return false;
   firstRunSetup.openDictionarySetup();
   return true;
 });
@@ -790,7 +786,7 @@ const desktopHome = createDesktopHome({
   statsUrl: stats.getDashboardUrl,
   jellyfin: () => jellyfin.openJellyfinSetupWindow(),
   jellyfinWebConfig: () => jellyfin.getWebConfig(),
-  settings: () => settings.window.openWindow(),
+  settings: () => settings.tab,
   stream: async (url) => {
     if (process.platform !== 'win32' && !(await jellyfin.ensureMpvConnectedForPlayback())) {
       throw new Error('Could not connect to mpv.');
