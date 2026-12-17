@@ -76,6 +76,9 @@ function checkLegacyUpgrade(options: {
   expected: Array<[date: string, sessions: number, cards: number]>;
   lifetime?: [sessions: number, cards: number];
   monthlyOnly?: boolean;
+  expectedMonths?: Array<[month: string, sessions: number, cards: number]>;
+  lastRollup?: string;
+  unrolled?: Array<[startedAt: string, cards: number]>;
 }): void {
   const dbPath = makeDbPath();
   const db = new Database(dbPath);
@@ -93,14 +96,22 @@ function checkLegacyUpgrade(options: {
         'INSERT INTO imm_lifetime_media(video_id,total_sessions,total_cards) VALUES(1,?,?)',
       ).run(...options.lifetime);
     }
+    if (options.lastRollup) {
+      db.prepare(
+        "UPDATE imm_rollup_state SET state_value=? WHERE state_key='last_rollup_sample_ms'",
+      ).run(String(Date.parse(options.lastRollup)));
+    }
+    const insertSession = db.prepare(
+      `INSERT INTO imm_sessions(session_uuid,video_id,started_at_ms,ended_at_ms,status,cards_mined)
+       VALUES(?,1,?,?,2,?)`,
+    );
+    function addSession(iso: string, cards: number) {
+      const stamp = String(Date.parse(iso));
+      insertSession.run(iso, stamp, stamp, cards);
+    }
+    for (const [iso, cards] of options.unrolled ?? []) addSession(iso, cards);
     for (const [date, cards, retained] of options.history) {
-      if (retained) {
-        const stamp = String(Date.parse(retained));
-        db.prepare(
-          `INSERT INTO imm_sessions(session_uuid,video_id,started_at_ms,ended_at_ms,status,cards_mined)
-          VALUES(?,1,?,?,2,?)`,
-        ).run(retained, stamp, stamp, cards);
-      }
+      if (retained) addSession(retained, cards);
       if (!options.monthlyOnly) {
         db.prepare(
           `INSERT INTO imm_daily_rollups(rollup_day,video_id,total_sessions,total_cards)
@@ -112,6 +123,11 @@ function checkLegacyUpgrade(options: {
         VALUES(?,1,1,?) ON CONFLICT DO UPDATE SET total_sessions=total_sessions+1,total_cards=total_cards+excluded.total_cards`,
       ).run(toMonthKey(Date.parse(date)), cards);
     }
+    // Keep each metric distinct so a correct session count cannot hide a
+    // duplicate or missing contribution to the other trend totals.
+    db.exec(`UPDATE imm_sessions SET active_watched_ms=cards_mined*120000,lines_seen=cards_mined*3,tokens_seen=cards_mined*11;
+      UPDATE imm_daily_rollups SET total_active_min=total_cards*2,total_lines_seen=total_cards*3,total_tokens_seen=total_cards*11;
+      UPDATE imm_monthly_rollups SET total_active_min=total_cards*2,total_lines_seen=total_cards*3,total_tokens_seen=total_cards*11;`);
     execFileSync(
       process.execPath,
       [
@@ -128,6 +144,17 @@ function checkLegacyUpgrade(options: {
       ],
       { env: { ...process.env, TZ: options.zone } },
     );
+    for (const table of ['imm_daily_rollups', 'imm_monthly_rollups']) {
+      assert.deepEqual(
+        db
+          .prepare(
+            `SELECT * FROM ${table} WHERE total_active_min<>total_cards*2
+        OR total_lines_seen<>total_cards*3 OR total_tokens_seen<>total_cards*11`,
+          )
+          .all(),
+        [],
+      );
+    }
     const daily = options.expected.map(([date, sessions, cards]) => ({ date, sessions, cards }));
     const months = new Map<string, { sessions: number; cards: number }>();
     for (const { date, sessions, cards } of daily) {
@@ -153,7 +180,8 @@ function checkLegacyUpgrade(options: {
       total_sessions sessions,total_cards cards FROM imm_monthly_rollups ORDER BY rollup_month`,
         )
         .all(),
-      Array.from(months, ([month, totals]) => ({ month, ...totals })),
+      options.expectedMonths?.map(([month, sessions, cards]) => ({ month, sessions, cards })) ??
+        Array.from(months, ([month, totals]) => ({ month, ...totals })),
     );
   } finally {
     db.close();
@@ -260,6 +288,85 @@ test('upgrade moves sessions east or west even when the same video has expired h
     expected: [
       ['2025-12-01', 1, 5],
       ['2025-12-31', 1, 3],
+    ],
+  });
+});
+
+test('sessions after the last rollup cannot displace expired history', () => {
+  for (const lifetime of [[5, 9], undefined] as const) {
+    checkLegacyUpgrade({
+      zone: 'Asia/Tokyo',
+      lifetime: lifetime && [...lifetime],
+      lastRollup: '2026-01-04T12:00Z',
+      unrolled: [['2026-01-05T11:00Z', 1]],
+      history: [
+        ['2026-01-01', 5],
+        ['2026-01-02', 1, '2026-01-02T11:00Z'],
+        ['2026-01-03', 1, '2026-01-03T11:00Z'],
+        ['2026-01-04', 1, '2026-01-04T11:00Z'],
+      ],
+      expected: [
+        ['2026-01-01', 1, 5],
+        ['2026-01-02', 1, 1],
+        ['2026-01-03', 1, 1],
+        ['2026-01-04', 1, 1],
+        ['2026-01-05', 1, 1],
+      ],
+    });
+  }
+  checkLegacyUpgrade({
+    zone: 'UTC',
+    lastRollup: '2026-01-05T06:00Z',
+    unrolled: [['2026-01-05T11:00Z', 2]],
+    history: [['2026-01-05', 5]],
+    expected: [['2026-01-05', 2, 7]],
+  });
+});
+
+test('a shifted session contributes its metrics only once on a partly expired day or month', () => {
+  checkLegacyUpgrade({
+    zone: 'Asia/Tokyo',
+    lifetime: [3, 14],
+    lastRollup: '2026-02-01T00:00Z',
+    history: [
+      ['2026-01-05', 7],
+      ['2026-01-05', 3, '2026-01-05T20:00Z'],
+      ['2026-01-06', 4, '2026-01-06T20:00Z'],
+    ],
+    expected: [
+      ['2026-01-05', 1, 7],
+      ['2026-01-06', 1, 3],
+      ['2026-01-07', 1, 4],
+    ],
+  });
+  // The expired session can also fall on the later day. The old first
+  // day matches the first retained session exactly.
+  checkLegacyUpgrade({
+    zone: 'Asia/Tokyo',
+    lifetime: [3, 14],
+    lastRollup: '2026-02-01T00:00Z',
+    history: [
+      ['2026-01-05', 3, '2026-01-05T20:00Z'],
+      ['2026-01-06', 7],
+      ['2026-01-06', 4, '2026-01-06T20:00Z'],
+    ],
+    expected: [
+      ['2026-01-06', 2, 10],
+      ['2026-01-07', 1, 4],
+    ],
+  });
+  checkLegacyUpgrade({
+    zone: 'Asia/Tokyo',
+    lifetime: [2, 10],
+    monthlyOnly: true,
+    history: [
+      ['2026-01-01', 7],
+      ['2026-01-31', 3, '2026-01-31T20:00Z'],
+    ],
+    expected: [['2026-02-01', 1, 3]],
+    expectedMonths: [
+      ['202601', 1, 7],
+      ['202602', 1, 3],
     ],
   });
 });

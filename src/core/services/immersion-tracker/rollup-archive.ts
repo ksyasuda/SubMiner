@@ -2,6 +2,29 @@ import { immediateTransaction, type DatabaseSync } from './sqlite';
 
 export const SESSION_DAY_SQL = `CAST(julianday(CAST(s.started_at_ms AS REAL)/1000, 'unixepoch', 'localtime') - 2440587.5 AS INTEGER)`;
 
+// Legacy maintenance recorded the latest telemetry sample it processed.
+// Sessions from the next playback run have no saved contribution to subtract.
+// A zero watermark means unknown. Sync could refresh a specific period after
+// the watermark without advancing it, so also check the row's update time.
+function rolledSessions(period: 'day' | 'month'): string {
+  const table = period === 'day' ? 'imm_daily_rollups' : 'imm_monthly_rollups';
+  const key =
+    period === 'day'
+      ? SESSION_DAY_SQL
+      : "CAST(strftime('%Y%m',s.started_at_ms/1000,'unixepoch','localtime') AS INTEGER)";
+  return `watermark AS (
+    SELECT COALESCE(MAX(CAST(state_value AS INTEGER)),0) AS sample
+    FROM imm_rollup_state WHERE state_key='last_rollup_sample_ms'
+  ), rolled AS (
+    SELECT s.session_id,s.video_id,s.started_at_ms,s.active_watched_ms,s.lines_seen,s.tokens_seen,s.cards_mined
+    FROM imm_sessions s CROSS JOIN watermark w
+    WHERE w.sample=0 OR CAST(s.started_at_ms AS INTEGER)<w.sample
+      OR EXISTS (SELECT 1 FROM ${table} r
+        WHERE r.video_id=s.video_id AND r.rollup_${period}=${key}
+          AND CAST(r.LAST_UPDATE_DATE AS INTEGER)>=CAST(s.started_at_ms AS INTEGER))
+  )`;
+}
+
 // Legacy rollups did not record a timezone. UTC-12, UTC and UTC+14 span
 // every possible calendar date for a timestamp, including date-line moves.
 // Only a shortfall in the saved local total can explain an adjacent surplus.
@@ -21,12 +44,16 @@ function shiftedSessions(period: 'day' | 'month'): string {
       SELECT c.video_id,c.${period} AS local_period,c.sessions-COALESCE(r.total_sessions,0) AS missing
       FROM covered c LEFT JOIN ${table} r
         ON r.video_id=c.video_id AND r.rollup_${period}=c.${period}
-    ), candidates AS (
-      SELECT s.video_id,${key("'localtime'")} AS local_period,${key('zone')} AS bucket,
-        COUNT(DISTINCT s.session_id) AS sessions
-      FROM imm_sessions s CROSS JOIN offsets
+    ), possible AS (
+      SELECT DISTINCT s.session_id,s.video_id,${key("'localtime'")} AS local_period,${key('zone')} AS bucket,
+        s.active_watched_ms,s.lines_seen,s.tokens_seen,s.cards_mined
+      FROM rolled s CROSS JOIN offsets
       WHERE ${key('zone')}<>${key("'localtime'")}
-      GROUP BY 1,2,3
+    ), candidates AS (
+      SELECT video_id,local_period,bucket,COUNT(*) AS sessions,
+        SUM(active_watched_ms)/60000.0 AS minutes,SUM(lines_seen) AS lines,
+        SUM(tokens_seen) AS tokens,SUM(cards_mined) AS cards
+      FROM possible GROUP BY 1,2,3
     ), shortfalls(video_id,local_period,missing) AS (
       SELECT video_id,local_period,missing FROM balance WHERE missing>0
       UNION
@@ -35,12 +62,49 @@ function shiftedSessions(period: 'day' | 'month'): string {
       JOIN balance b ON b.video_id=x.video_id AND b.local_period=x.bucket
       WHERE b.missing=0
     ), shifted AS (
-      SELECT x.video_id,x.bucket,SUM(MIN(f.missing,x.sessions)) AS sessions
+      SELECT x.video_id,x.bucket,SUM(MIN(f.missing,x.sessions)) AS sessions,
+        SUM(x.minutes) FILTER (WHERE x.sessions<=f.missing) AS minutes,
+        SUM(x.lines) FILTER (WHERE x.sessions<=f.missing) AS lines,
+        SUM(x.tokens) FILTER (WHERE x.sessions<=f.missing) AS tokens,
+        SUM(x.cards) FILTER (WHERE x.sessions<=f.missing) AS cards
       FROM candidates x JOIN (
         SELECT video_id,local_period,MAX(missing) AS missing FROM shortfalls GROUP BY 1,2
       ) f USING(video_id,local_period)
       GROUP BY 1,2
+    ), matches AS (
+      -- A shift into a partly expired period can hide an outgoing shift.
+      -- Move the local group only when an unused neighbouring total matches
+      -- every metric, and neither side has another possible match.
+      SELECT a.video_id,a.local_period,a.bucket,
+        COUNT(*) OVER (PARTITION BY a.video_id,a.local_period) AS destinations,
+        COUNT(*) OVER (PARTITION BY a.video_id,a.bucket) AS sources
+      FROM candidates a
+      JOIN shifted x ON x.video_id=a.video_id AND x.bucket=a.local_period
+      JOIN balance b USING(video_id,local_period)
+      JOIN ${table} r ON r.video_id=a.video_id AND r.rollup_${period}=a.bucket
+      JOIN covered c ON c.video_id=a.video_id AND c.${period}=a.local_period
+      WHERE b.missing=-x.sessions AND a.sessions=c.sessions
+        AND r.total_sessions=a.sessions AND r.total_cards=a.cards
+        AND r.total_lines_seen=a.lines AND r.total_tokens_seen=a.tokens
+        AND ABS(r.total_active_min-a.minutes)<0.000001
+        AND NOT EXISTS (SELECT 1 FROM balance v WHERE v.video_id=a.video_id AND v.local_period=a.bucket)
+        AND NOT EXISTS (SELECT 1 FROM shifted v WHERE v.video_id=a.video_id AND v.bucket=a.bucket)
+    ), assigned AS (
+      SELECT c.*,CAST(COALESCE(m.bucket,c.${period}) AS INTEGER) AS original_period
+      FROM covered c LEFT JOIN matches m ON m.video_id=c.video_id AND m.local_period=c.${period}
+        AND m.destinations=1 AND m.sources=1
     )`;
+}
+
+// Counts and metrics must use the same remainder for both daily and
+// monthly history. When only part of a candidate group shifted, the old
+// aggregate cannot tell us which sessions supplied its metrics.
+function remainingTotals(saved: 'd' | 'm', covered: 'r' | 'c'): string {
+  return `${saved}.total_sessions-COALESCE(${covered}.sessions,0)-COALESCE(x.sessions,0) AS total_sessions,
+    MAX(0,${saved}.total_active_min-COALESCE(${covered}.minutes,0)-COALESCE(x.minutes,0)) AS total_active_min,
+    MAX(0,${saved}.total_lines_seen-COALESCE(${covered}.lines,0)-COALESCE(x.lines,0)) AS total_lines_seen,
+    MAX(0,${saved}.total_tokens_seen-COALESCE(${covered}.tokens,0)-COALESCE(x.tokens,0)) AS total_tokens_seen,
+    MAX(0,${saved}.total_cards-COALESCE(${covered}.cards,0)-COALESCE(x.cards,0)) AS total_cards`;
 }
 
 // The first upgrade and snapshots from older trackers have only combined
@@ -48,27 +112,23 @@ function shiftedSessions(period: 'day' | 'month'): string {
 // A rebuilt or missing lifetime ledger cannot prove that an older daily
 // row is empty. Use the retained date range as additional evidence.
 export const LEGACY_ARCHIVE_SQL = `
-  WITH RECURSIVE covered AS (
+  WITH RECURSIVE ${rolledSessions('day')}, covered AS (
     SELECT s.video_id,${SESSION_DAY_SQL} AS day,COUNT(*) AS sessions,
       SUM(s.active_watched_ms)/60000.0 AS minutes,SUM(s.lines_seen) AS lines,
       SUM(s.tokens_seen) AS tokens,SUM(s.cards_mined) AS cards
-    FROM imm_sessions s GROUP BY 1,2
+    FROM rolled s GROUP BY 1,2
   ), counts AS (
     SELECT video_id,SUM(sessions) AS sessions,MIN(day) AS first_day FROM covered GROUP BY video_id
   ), ${shiftedSessions('day')}
-  SELECT d.rollup_day,d.video_id,d.total_sessions-COALESCE(r.sessions,0) AS total_sessions,
-    MAX(0,d.total_active_min-COALESCE(r.minutes,0)) AS total_active_min,
-    MAX(0,d.total_lines_seen-COALESCE(r.lines,0)) AS total_lines_seen,
-    MAX(0,d.total_tokens_seen-COALESCE(r.tokens,0)) AS total_tokens_seen,
-    MAX(0,d.total_cards-COALESCE(r.cards,0)) AS total_cards,NULL AS lookups,NULL AS hits
+  SELECT d.rollup_day,d.video_id,${remainingTotals('d', 'r')},NULL AS lookups,NULL AS hits
   FROM imm_daily_rollups d JOIN imm_videos v ON v.video_id=d.video_id
   LEFT JOIN imm_lifetime_media m ON m.video_id=d.video_id
   LEFT JOIN counts c ON c.video_id=d.video_id
-  LEFT JOIN covered r ON r.video_id=d.video_id AND r.day=d.rollup_day
+  LEFT JOIN assigned r ON r.video_id=d.video_id AND r.original_period=d.rollup_day
   LEFT JOIN shifted x ON x.video_id=d.video_id AND x.bucket=d.rollup_day
   WHERE d.total_sessions>COALESCE(r.sessions,0)+COALESCE(x.sessions,0)
     AND (c.sessions IS NULL OR m.total_sessions>c.sessions
-         OR d.rollup_day<c.first_day OR r.sessions IS NOT NULL)`;
+         OR d.rollup_day<c.first_day OR r.sessions IS NOT NULL OR x.sessions IS NOT NULL)`;
 
 // A local epoch day already includes the timezone adjustment.
 const MONTH_SQL = "CAST(strftime('%Y%m',rollup_day*86400,'unixepoch') AS INTEGER)";
@@ -76,12 +136,12 @@ const MONTH_SQL = "CAST(strftime('%Y%m',rollup_day*86400,'unixepoch') AS INTEGER
 // Recover just the part of an older month's totals that is no longer
 // represented by either individual sessions or expired daily counters.
 export const LEGACY_MONTHS_SQL = `
-  WITH RECURSIVE detail AS (
+  WITH RECURSIVE ${rolledSessions('month')}, detail AS (
     SELECT rollup_day,video_id,total_sessions,total_active_min,total_lines_seen,total_tokens_seen,total_cards
     FROM imm_archived_daily
     UNION ALL
     SELECT ${SESSION_DAY_SQL},s.video_id,1,s.active_watched_ms/60000.0,s.lines_seen,s.tokens_seen,s.cards_mined
-    FROM imm_sessions s
+    FROM rolled s
   ), covered AS (
     SELECT ${MONTH_SQL} AS month,video_id,MIN(rollup_day) first_day,SUM(total_sessions) sessions,
       SUM(total_active_min) minutes,SUM(total_lines_seen) lines,SUM(total_tokens_seen) tokens,SUM(total_cards) cards
@@ -89,11 +149,9 @@ export const LEGACY_MONTHS_SQL = `
   ), ${shiftedSessions('month')}
   SELECT m.rollup_month,m.video_id,COALESCE(c.first_day-1,
     CAST(julianday(printf('%04d-%02d-01',m.rollup_month/100,m.rollup_month%100),'+1 month')-2440587.5 AS INTEGER)-1) AS through_day,
-    m.total_sessions-COALESCE(c.sessions,0) AS total_sessions,MAX(0,m.total_active_min-COALESCE(c.minutes,0)) AS total_active_min,
-    MAX(0,m.total_lines_seen-COALESCE(c.lines,0)) AS total_lines_seen,MAX(0,m.total_tokens_seen-COALESCE(c.tokens,0)) AS total_tokens_seen,
-    MAX(0,m.total_cards-COALESCE(c.cards,0)) AS total_cards
+    ${remainingTotals('m', 'c')}
   FROM imm_monthly_rollups m JOIN imm_videos v USING(video_id)
-  LEFT JOIN covered c ON c.video_id=m.video_id AND c.month=m.rollup_month
+  LEFT JOIN assigned c ON c.video_id=m.video_id AND c.original_period=m.rollup_month
   LEFT JOIN shifted x ON x.video_id=m.video_id AND x.bucket=m.rollup_month
   WHERE m.total_sessions>COALESCE(c.sessions,0)+COALESCE(x.sessions,0)`;
 
