@@ -67,13 +67,20 @@ export function catalogChanged(db: DatabaseSync) {
 
 // Run inside the writer transaction so a shared title or cover cannot be
 // removed between checking references and deleting its last owner.
-export function pruneLibrary(db: DatabaseSync) {
-  const tracked = !!db.prepare("SELECT 1 FROM sqlite_master WHERE name='imm_media_art'").get();
+export function pruneLibraryEntries(db: DatabaseSync) {
   db.exec(`DELETE FROM library_titles WHERE key NOT IN (SELECT key FROM home_files UNION SELECT key FROM library_bindings);
-        DELETE FROM library_seasons WHERE key NOT IN (SELECT key FROM library_titles);
+        DELETE FROM library_seasons AS s WHERE NOT EXISTS (
+          SELECT 1 FROM home_files f WHERE f.key=s.key AND f.season=s.season
+        ) AND NOT EXISTS (
+          SELECT 1 FROM library_bindings b WHERE b.key=s.key AND b.season=s.season
+        );
         DELETE FROM library_episode_titles AS t WHERE NOT EXISTS (
           SELECT 1 FROM home_files f WHERE f.key=t.key AND COALESCE(f.season,1)=t.season
         );`);
+}
+
+export function pruneLibraryPosters(db: DatabaseSync) {
+  const tracked = !!db.prepare("SELECT 1 FROM sqlite_master WHERE name='imm_media_art'").get();
   const unused = db
     .prepare(
       `DELETE FROM library_posters WHERE url NOT IN (
@@ -88,4 +95,9 @@ export function pruneLibrary(db: DatabaseSync) {
         AND NOT EXISTS (SELECT 1 FROM library_posters WHERE hash=blob_hash)
         ${tracked ? 'AND NOT EXISTS (SELECT 1 FROM imm_media_art WHERE cover_blob_hash=blob_hash)' : ''}`);
   for (const { hash } of unused) remove.run(hash);
+}
+
+export function pruneLibrary(db: DatabaseSync) {
+  pruneLibraryEntries(db);
+  pruneLibraryPosters(db);
 }

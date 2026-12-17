@@ -340,7 +340,12 @@ export function publishStats(
     return;
   }
   const kind = row.tmdb ? 'live_action' : row.anilist ? 'anime' : null;
-  const sameMatch = old?.kind === kind && old.providerId === (row.anilist ?? row.tmdb ?? undefined);
+  // Legacy AniList matches predate the provider discriminator. Upgrade them
+  // without dropping details, but never transfer them to a same-numbered TMDB ID.
+  const sameMatch =
+    old &&
+    (old.kind === kind || (old.kind == null && kind === 'anime')) &&
+    old.providerId === (row.anilist ?? row.tmdb ?? undefined);
   const fallback = sameMatch ? old : null;
   // A synced episode can supply a remote fallback while local artwork stays visible.
   if (row.poster?.startsWith('local:') && !providerPoster) {

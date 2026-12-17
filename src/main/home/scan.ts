@@ -118,7 +118,14 @@ export async function scanFolders(options: {
     const showDir = grouped ? path.dirname(dir) : dir;
     const show = grouped && parent ? parent : current;
     const declaredSeries = show.nfo.series || nfo.series || seasonInfo.series;
-    const collection = !declaredSeries && !grouped && !separate && videos.length > 1;
+    const movieFolder = !declaredSeries && !grouped && /^(movies|films)$/i.test(folder);
+    const episodeFolder = /^(?:tv|shows|episodes|series)$/i.test(folder);
+    const bareNumbers = videos.filter((file) => /^\d{1,4}$/.test(path.parse(file).name)).length;
+    const collection =
+      !declaredSeries &&
+      !grouped &&
+      !separate &&
+      (videos.length > 1 || movieFolder || episodeFolder);
     const series =
       declaredSeries ||
       (separate
@@ -152,8 +159,10 @@ export async function scanFolders(options: {
           series,
           season,
           collection,
+          bareNumbers === 1,
+          nfo.details.format,
           [...numberedTitles.keys()].filter((title) => numberedTitles.get(title)! > 1).sort(),
-          10,
+          11,
         ]),
       )
       .digest('hex')
@@ -195,9 +204,20 @@ export async function scanFolders(options: {
         if (options.cancelled()) break;
         const entry = sidecar ? await readNfo(sidecar) : null;
         const kind = libraryCategory(path.basename(file), season);
+        const film = entry?.details.format === 'MOVIE' || nfo.details.format === 'MOVIE';
+        const numericTitle =
+          bareNumbers === 1 &&
+          !declaredSeries &&
+          !grouped &&
+          entry?.episode == null &&
+          entry?.season == null &&
+          /^(19|20)\d\d$/.test(stem) &&
+          (collection || folder === stem || !parent);
         const release = collection ? numberedRelease(path.parse(file).name) : null;
         const companion =
           collection &&
+          !film &&
+          !numericTitle &&
           !release &&
           !entry?.series &&
           !entry?.details.name &&
@@ -208,10 +228,12 @@ export async function scanFolders(options: {
         if (!row) {
           const parsed = guesses!.get(file)!;
           const movie =
-            kind === 'movie' &&
-            !declaredSeries &&
-            !entry?.label &&
-            !(season && parsed.episode !== null);
+            film ||
+            numericTitle ||
+            (kind === 'movie' &&
+              !declaredSeries &&
+              !entry?.label &&
+              !(season && parsed.episode !== null));
           const cleaned = cleanReleaseTitle(path.parse(file).name);
           const standalone =
             collection &&
@@ -219,9 +241,10 @@ export async function scanFolders(options: {
             !release &&
             kind === 'episode' &&
             parsed.season === null &&
-            /^.+\s+[1-9]\d{1,2}$/.test(cleaned) &&
+            /^.+\s+(?:00|[1-9]\d{1,2})$/.test(cleaned) &&
             numberedTitles.get(parsed.title) === 1 &&
-            series !== parsed.title;
+            series !== parsed.title &&
+            !episodeFolder;
           const datedEpisode =
             !declaredSeries &&
             series &&
@@ -236,12 +259,13 @@ export async function scanFolders(options: {
                 ? parsed.title
                 : null;
           const movieTitle = movie
-            ? /^movie$/i.test(stem)
-              ? (series ?? folderName(dir))
-              : cleanReleaseTitle(path.parse(file).name.replace(/^.*[\t\x00-\x1f]/, '')).replace(
-                  /\s*[-–]\s*$/,
-                  '',
-                )
+            ? nfo.details.name ||
+              (/^movie$/i.test(stem)
+                ? (series ?? folderName(dir))
+                : cleanReleaseTitle(path.parse(file).name.replace(/^.*[\t\x00-\x1f]/, '')).replace(
+                    /\s*[-–]\s*$/,
+                    '',
+                  ))
             : null;
           const title =
             entry?.details.name ||
@@ -277,6 +301,7 @@ export async function scanFolders(options: {
             row.label = await embeddedTitle(file);
         }
         const local = { ...show.nfo.details, ...entry?.details };
+        if (numericTitle) local.format ??= 'MOVIE';
         rows.push({
           row,
           local,

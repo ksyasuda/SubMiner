@@ -24,7 +24,8 @@ test('deleting Stats entries prunes unowned matches and retains indexed matches 
       INSERT INTO imm_videos(video_id,video_key,anime_id,canonical_title,source_type,source_path,duration_ms)
         VALUES (1,'a',1,'One',1,'/one',100),(2,'b',2,'Two',1,'/two',100);
       INSERT INTO home_files(key,title,path) VALUES('two','Two','/two');
-      INSERT INTO library_titles(key,data,local) VALUES('two','{"kind":"anime","providerId":200,"year":2022}','{}');`);
+      INSERT INTO library_titles(key,data,local) VALUES('two','{"providerId":200,"year":2022,"description":"Legacy plot","format":"TV"}','{}');`);
+    reconcileLibrary(db);
     upsertCoverArt(db, 1, {
       anilistId: 100,
       coverUrl: 'https://example.org/one.jpg',
@@ -44,10 +45,35 @@ test('deleting Stats entries prunes unowned matches and retains indexed matches 
     assert.ok(
       db
         .prepare(
-          "SELECT 1 FROM library_titles WHERE key='two' AND json_extract(data,'$.year')=2022",
+          `SELECT 1 FROM library_titles WHERE key='two' AND json_extract(data,'$.year')=2022
+           AND json_extract(data,'$.description')='Legacy plot' AND json_extract(data,'$.format')='TV'
+           AND json_extract(data,'$.kind')='anime'`,
         )
         .get(),
     );
+  } finally {
+    db.close();
+  }
+});
+
+test('deleting the last owner of a season releases only that season and its cover', () => {
+  const db = new Database(':memory:');
+  try {
+    ensureSchema(db);
+    db.exec(`INSERT INTO imm_anime(anime_id,normalized_title_key,canonical_title,anilist_id)
+      VALUES (2,'show season 2','Show Season 2',202);
+      INSERT INTO imm_videos(video_id,video_key,anime_id,canonical_title,source_type,duration_ms)
+        VALUES (2,'v2',2,'Show',1,100);
+      INSERT INTO home_files(key,title,path,season) VALUES('show','Show','/one',1),('show','Show','/three',3);
+      INSERT INTO library_bindings VALUES(2,'show',2,0);
+      INSERT INTO library_titles(key,data,local) VALUES('show','null','{}');
+      INSERT INTO library_seasons VALUES ('show',2,'{"providerId":202,"poster":"two.jpg"}'),
+        ('show',3,'{"providerId":303}');`);
+    storePoster(db, 'two.jpg', Buffer.from([1, 2]));
+    deleteAnime(db, 2);
+    assert.equal(getSeason(db, 'show', 2), null);
+    assert.equal(getSeason(db, 'show', 3)?.providerId, 303);
+    assert.ok(!db.prepare('SELECT 1 FROM imm_cover_art_blobs').get());
   } finally {
     db.close();
   }

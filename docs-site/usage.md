@@ -49,6 +49,8 @@ Put release years in parentheses or brackets to distinguish remakes, for example
 
 In mixed folders, give each title its own poster named after the video, such as `Movie (2023)-poster.jpg`. Home skips trailers and featurettes marked with `-trailer` or `-featurette` and folders such as `extras` and `trailers`.
 
+For ambiguous numbers, use `Show - 12.mkv` or `Show S01E12.mkv` to identify an episode. Home treats a lone `Apollo 13.mkv` in a Movies or Films folder as a title. In a folder named Shows, TV, Episodes or Series, it treats a trailing number as an episode. A movie NFO takes precedence.
+
 Home reads local Jellyfin artwork such as `poster.jpg`, `folder.png` and season posters such as `season02-poster.jpg`, along with `tvshow.nfo`, `movie.nfo`, `season.nfo` and episode NFO files named after the video. Local details take precedence. A multi-season card uses the series poster, and selecting a season shows its own poster when available. Stats can still match a watched show to AniList or TMDB while keeping your local poster. Changes appear while Home is open. Use **Rescan** if a network folder misses a change.
 
 Home reads episode titles from matching NFO files first, then from filenames such as `Show - S01E01 - Pilot [1080p].mkv` or `Show - 01 - Pilot.mkv`. If only the number is known, Home shows **Episode 1**. If both are missing, it shows the filename. Hover over an episode to see its full path.

@@ -70,23 +70,18 @@ export function libraryAnchor(
     // Stats users often omit the subtitle. Require a single compatible result
     // and a complete title before the colon, never a partial word or sequel.
     if (!options.allowSubtitle || target.length < 6) return null;
-    const prefixes = ranked.filter(({ media }) =>
-      Object.values(media.title ?? {}).some((name) => {
+    const prefixes = ranked.flatMap(({ media }) => {
+      const subtitles = Object.values(media.title ?? {}).flatMap((name) => {
         const parts = name?.split(/[:：]/, 2);
-        return parts?.[1] && normalizeTitleIdentity(parts[0]!) === target;
-      }),
-    );
+        return parts?.[1] && normalizeTitleIdentity(lookupTitle(parts[0]!).title) === target
+          ? [parts[1]]
+          : [];
+      });
+      return subtitles.length ? [{ media, subtitles }] : [];
+    });
     if (prefixes.length !== 1) return null;
-    const { media } = prefixes[0]!;
-    const { english, romaji, native } = media.title ?? {};
-    return [english, romaji, native].some((name) => {
-      const parts = name?.split(/[:：]/, 2);
-      return (
-        parts?.[1] &&
-        normalizeTitleIdentity(parts[0]!) === target &&
-        !/\d|\b(?:season|part|cour|II|III|IV)\b/i.test(parts[1])
-      );
-    })
+    const { media, subtitles } = prefixes[0]!;
+    return subtitles.some((subtitle) => !/\d|\b(?:season|part|cour|II|III|IV)\b/i.test(subtitle))
       ? media
       : null;
   }

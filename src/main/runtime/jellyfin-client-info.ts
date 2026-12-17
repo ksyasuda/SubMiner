@@ -19,17 +19,24 @@ export function createGetResolvedJellyfinConfigHandler(deps: {
   getEnv: (name: string) => string | undefined;
 }) {
   return (): ResolvedJellyfinConfigWithSession => {
-    const jellyfin = deps.getResolvedConfig().jellyfin;
+    const configured = deps.getResolvedConfig().jellyfin;
+    const address = normalizeJellyfinServerUrl(configured.serverUrl ?? '');
 
     const envToken = deps.getEnv('SUBMINER_JELLYFIN_ACCESS_TOKEN')?.trim() ?? '';
     const envUserId = deps.getEnv('SUBMINER_JELLYFIN_USER_ID')?.trim() ?? '';
     const saved = deps.loadStoredSession();
     // Sessions saved before server binding used the most recent login as the first server.
     const server = normalizeJellyfinServerUrl(
-      saved?.serverUrl || jellyfin.recentServers?.[0] || '',
+      saved?.serverUrl || configured.recentServers?.[0] || '',
     );
-    const stored =
-      server && server === normalizeJellyfinServerUrl(jellyfin.serverUrl) ? saved : null;
+    // Accept a pasted web client URL only when its exact API base is the
+    // recorded server. Never broaden the scope of a saved server path.
+    const webBase = address.replace(/\/web(?:\/index\.html)?$/i, '');
+    const jellyfin =
+      server && server === webBase && address !== server
+        ? { ...configured, serverUrl: server }
+        : configured;
+    const stored = server && (server === address || server === webBase) ? saved : null;
     const storedToken = stored?.accessToken?.trim() ?? '';
     const storedUserId = stored?.userId?.trim() ?? '';
 

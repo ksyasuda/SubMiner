@@ -3503,6 +3503,7 @@ test('applies configurable queue, flush, and retention policy', async () => {
       dailyRollupRetentionMs: number;
       monthlyRollupRetentionMs: number;
       vacuumIntervalMs: number;
+      vacuumTimer: ReturnType<typeof setTimeout> | null;
       runMaintenance: () => void;
       db: DatabaseSync;
     };
@@ -3522,8 +3523,12 @@ test('applies configurable queue, flush, and retention policy', async () => {
       "SELECT state_value FROM imm_rollup_state WHERE state_key='last_vacuum_ms'",
     );
     assert.ok(!vacuum.get());
+    assert.ok(privateApi.vacuumTimer);
     privateApi.runMaintenance();
-    assert.ok(vacuum.get());
+    const last = vacuum.get() as { state_value: string };
+    assert.ok(last);
+    privateApi.runMaintenance();
+    assert.equal((vacuum.get() as typeof last).state_value, last.state_value);
   } finally {
     tracker?.destroy();
     cleanupDbPath(dbPath);

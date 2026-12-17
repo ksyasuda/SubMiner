@@ -292,6 +292,9 @@ window.addEventListener('DOMContentLoaded', () => {
 
   function renderPicks() {
     byId('discover').hidden = candidates.length === 0;
+    // A newly visible shelf can be used before Chromium delivers its first resize.
+    if (candidates.length && picks.clientWidth)
+      capacity = getComputedStyle(picks).gridTemplateColumns.split(' ').length;
     byId('shuffle').hidden = candidates.length <= capacity;
     const keys = candidates.slice(0, capacity).filter((key) => shows.has(key));
     for (const key of suggestions.keys()) {
@@ -315,12 +318,7 @@ window.addEventListener('DOMContentLoaded', () => {
     candidates = candidates.slice(capacity).concat(candidates.slice(0, capacity));
     renderPicks();
   };
-  new ResizeObserver(() => {
-    if (!picks.clientWidth) return;
-    // The computed grid includes empty auto-fill tracks.
-    capacity = getComputedStyle(picks).gridTemplateColumns.split(' ').length;
-    renderPicks();
-  }).observe(picks);
+  new ResizeObserver(renderPicks).observe(picks);
   const seasonPicker = document.querySelector<HTMLSelectElement>('#season')!;
   const picker = document.querySelector<HTMLDialogElement>('#picker')!;
   const query = document.querySelector<HTMLInputElement>('#matchQuery')!;
@@ -714,6 +712,7 @@ window.addEventListener('DOMContentLoaded', () => {
     byId('home').hidden = page !== 'home';
     byId('library').hidden = page !== 'library';
     byId('web').hidden = !webTab;
+    if (page === 'home') renderPicks();
     byId('webStatus').textContent = webTab ? 'Opening ' + webNames[webTab] + '…' : '';
     byId('retry').hidden = true;
     for (const item of document.querySelectorAll('nav button'))

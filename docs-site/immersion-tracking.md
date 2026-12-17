@@ -156,6 +156,8 @@ Leave out `--lookback-days` to scan all history. Word and kanji counts are corre
 
 The default `balanced` preset keeps everything. With `immersionTracking.retentionMode` set to `preset`, change `immersionTracking.retentionPreset` to `minimal` for 14 days of sessions or `deep-history` for 60. Explicit `immersionTracking.retention.*Days` values override the preset, including `0` (keep all). Remove explicit overrides to use the preset durations. [Back up your history](/backup) before shortening retention.
 
+When database compaction is enabled, SubMiner checks whether it is due one minute after tracking starts and during regular maintenance. The interval carries over between launches.
+
 Lifetime totals and vocabulary counts are stored separately and stay exact when old sessions are pruned.
 
 Deleting retained sessions preserves earlier word and kanji discovery dates from pruned history. New occurrences record observation time so deletion can update their dates exactly. Older history used write time, so an earlier discovery date is preserved when its origin cannot be determined.

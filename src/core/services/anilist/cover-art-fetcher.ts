@@ -40,16 +40,18 @@ import type { TmdbTitleDetails } from '../tmdb/tmdb-client';
 
 async function localMetadata(file: string) {
   const { dir, name } = path.parse(file);
-  const season = seasonNumber(path.basename(dir)) !== null;
-  let episodeSeason: number | undefined;
+  const sidecar = await readNfo(path.join(dir, name + '.nfo'));
+  if (sidecar.details.format)
+    return { ...sidecar.details, episodeSeason: sidecar.season, directory: dir };
+  const season = await readNfo(path.join(dir, 'season.nfo'));
+  const episodeSeason = sidecar.season ?? season.season;
+  const seasonFolder = season.season != null || seasonNumber(path.basename(dir)) !== null;
   for (const source of [
-    path.join(dir, name + '.nfo'),
     path.join(dir, 'movie.nfo'),
     path.join(dir, 'tvshow.nfo'),
-    ...(season ? [path.join(path.dirname(dir), 'tvshow.nfo')] : []),
+    ...(seasonFolder ? [path.join(path.dirname(dir), 'tvshow.nfo')] : []),
   ]) {
     const entry = await readNfo(source);
-    episodeSeason ??= entry.season ?? undefined;
     if (entry.details.format)
       return { ...entry.details, episodeSeason, directory: path.dirname(source) };
   }

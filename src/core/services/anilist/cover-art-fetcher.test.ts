@@ -870,6 +870,24 @@ test('Stats uses the explicit AniList ID in the parent NFO instead of searching 
     await fetcher.fetchIfMissing(db, flatId, '03.mkv');
     assert.equal(getCoverArt(db, flatId)?.anilistId, 124);
 
+    for (const directory of ['Arc Two', 'Season 1']) {
+      const dir = path.join(root, directory);
+      fs.mkdirSync(dir);
+      fs.writeFileSync(
+        path.join(dir, 'season.nfo'),
+        '<season><seasonnumber>2</seasonnumber></season>',
+      );
+      const video = path.join(dir, '04.mkv');
+      const id = getOrCreateVideoRecord(db, 'local:' + video, {
+        canonicalTitle: '04.mkv',
+        sourcePath: video,
+        sourceUrl: null,
+        sourceType: SOURCE_TYPE_LOCAL,
+      });
+      await fetcher.fetchIfMissing(db, id, '04.mkv');
+      assert.equal(getCoverArt(db, id)?.anilistId, 124);
+    }
+
     const folder = path.join(root, 'Show Season 2');
     fs.mkdirSync(folder);
     fs.copyFileSync(path.join(root, 'tvshow.nfo'), path.join(folder, 'tvshow.nfo'));

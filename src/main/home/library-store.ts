@@ -9,7 +9,8 @@ import { mkdirSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { applyPragmas, ensureSchema } from '../../core/services/immersion-tracker/storage';
 import {
-  pruneLibrary,
+  pruneLibraryEntries,
+  pruneLibraryPosters,
   catalogChanged,
   catalogVersion,
 } from '../../core/services/immersion-tracker/library-schema';
@@ -85,7 +86,7 @@ export function openLibraryStore(dbPath: string, legacyPath?: string) {
     }, expected);
   }
   function prune() {
-    write(() => pruneLibrary(db));
+    write(() => pruneLibraryPosters(db));
     db.exec('PRAGMA incremental_vacuum');
   }
   const dataVersion = db.prepare('PRAGMA data_version');
@@ -361,6 +362,7 @@ export function openLibraryStore(dbPath: string, legacyPath?: string) {
             publishHome(db, key, info, corrected.has(key) ? 1 : undefined);
           }
         reconcileLibrary(db);
+        pruneLibraryEntries(db);
       }, expected);
     },
     prune,

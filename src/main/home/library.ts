@@ -43,9 +43,9 @@ function category(row: FileRow, format?: string | null) {
 }
 
 function merge(show: Show, info: Info) {
-  const season = show.episodes[0]?.season;
-  const cardSeason =
-    season != null && show.episodes.every((ep) => ep.season === season) ? season : 1;
+  const regular = new Set(show.episodes.map((ep) => ep.season ?? 1));
+  if (regular.size > 1) regular.delete(0);
+  const cardSeason = regular.size === 1 ? [...regular][0]! : 1;
   const soleSeason = show.seasons?.[cardSeason];
   const series = displayDetails(show.title, info);
   show.seriesDetails = soleSeason ? series : undefined;
@@ -54,10 +54,9 @@ function merge(show: Show, info: Info) {
   const local = show.seasonPosters?.[cardSeason];
   show.details.poster =
     (show.details.manual && show.details.poster) ||
-    (cardSeason > 1 && local) ||
+    (regular.size === 1 && local) ||
     show.details.poster ||
     series.poster ||
-    (show.episodes.every((ep) => (ep.season ?? 1) === cardSeason) && local) ||
     null;
   show.details.description = libraryDescription(show.details.description);
 }

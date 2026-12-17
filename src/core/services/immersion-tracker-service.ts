@@ -469,6 +469,7 @@ export class ImmersionTrackerService {
   private readonly deleteMaintenanceScheduler: DeleteMaintenanceScheduler;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private maintenanceTimer: ReturnType<typeof setInterval> | null = null;
+  private vacuumTimer: ReturnType<typeof setTimeout> | null = null;
   private flushScheduled = false;
   private droppedWriteCount = 0;
   private preserveWriteQueueUntilDrained = false;
@@ -654,6 +655,7 @@ export class ImmersionTrackerService {
       clearInterval(this.maintenanceTimer);
       this.maintenanceTimer = null;
     }
+    if (this.vacuumTimer) clearTimeout(this.vacuumTimer);
     this.finalizeActiveSession();
     this.isDestroyed = true;
     this.franchiseRelations?.stop();
@@ -2334,6 +2336,31 @@ export class ImmersionTrackerService {
       this.runMaintenance();
     }, this.maintenanceIntervalMs);
     this.runMaintenance(true);
+    // Most sessions end before the daily maintenance pass. Check once after
+    // startup without blocking the tracker constructor on database compaction.
+    if (Number.isFinite(this.vacuumIntervalMs)) {
+      this.vacuumTimer = setTimeout(() => {
+        this.vacuumTimer = null;
+        try {
+          this.vacuumIfDue(nowMs());
+        } catch (error) {
+          this.logger.warn('Deferred Stats compaction failed', error);
+        }
+      }, 60_000);
+    }
+  }
+
+  private vacuumIfDue(now: number): void {
+    if (this.isDestroyed || this.writeLock.locked || !Number.isFinite(this.vacuumIntervalMs))
+      return;
+    const last = this.db
+      .prepare("SELECT state_value FROM imm_rollup_state WHERE state_key='last_vacuum_ms'")
+      .get() as { state_value: string } | undefined;
+    if (now - Number(last?.state_value ?? 0) < this.vacuumIntervalMs) return;
+    this.db.exec('VACUUM');
+    this.db
+      .prepare("INSERT OR REPLACE INTO imm_rollup_state VALUES ('last_vacuum_ms', ?)")
+      .run(now);
   }
 
   private runMaintenance(startup = false): void {
@@ -2368,17 +2395,7 @@ export class ImmersionTrackerService {
         });
       }
 
-      if (!startup && Number.isFinite(this.vacuumIntervalMs) && !this.writeLock.locked) {
-        const last = this.db
-          .prepare("SELECT state_value FROM imm_rollup_state WHERE state_key='last_vacuum_ms'")
-          .get() as { state_value: string } | undefined;
-        if (maintenanceNowMs - Number(last?.state_value ?? 0) >= this.vacuumIntervalMs) {
-          this.db.exec('VACUUM');
-          this.db
-            .prepare("INSERT OR REPLACE INTO imm_rollup_state VALUES ('last_vacuum_ms', ?)")
-            .run(maintenanceNowMs);
-        }
-      }
+      if (!startup) this.vacuumIfDue(maintenanceNowMs);
       runOptimizeMaintenance(this.db);
     } catch (error) {
       this.logger.warn(

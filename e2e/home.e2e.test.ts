@@ -277,6 +277,9 @@ test(
       await session.runAppCommand('--youtube-browser');
       await main.waitFor(`Boolean(${standalone})`, { description: 'standalone YouTube from CLI' });
       await main.evaluate(`${standalone}.close()`);
+      // Closing a second window can leave Home occluded on macOS. Bring it
+      // forward so Chromium delivers layout and intersection notifications.
+      await main.evaluate(`${homeWindow}.show(); ${homeWindow}.focus()`);
       await home.evaluate('jellyfinTab.click()');
       await waitUntil(webVisible, {
         description: 'Jellyfin visible after switching back from YouTube',
@@ -292,10 +295,10 @@ test(
         return grid.firstChild.offsetWidth > small;
       })()`),
       );
-      await home.evaluate('homeTab.click()');
-      await home.waitFor('!discover.hidden && picks.childElementCount === 1', {
-        description: 'unstarted library title',
+      await home.waitFor('!discover.hidden', {
+        description: 'library reports an unstarted title',
       });
+      assert.equal(await home.evaluate('homeTab.click(); picks.childElementCount'), 1);
       await home.evaluate('picks.firstChild.click()');
       assert.ok(
         await home.evaluate("!details.hidden && playShow.innerText.includes('Play S1 E1')"),

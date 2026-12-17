@@ -56,6 +56,13 @@ test('mixed folders, numeric roots and fractional recaps preserve distinct playb
     for (const name of [
       'Movies/Ghost in the Shell SAC_2045',
       'Movies/Apollo 13',
+      'Movies/Mobile Suit Gundam 00',
+      'Movies/1917',
+      'Films/Room 237',
+      'Shows/Frieren 12',
+      'Shows/Dandadan 11',
+      'Solo/Season 1/S01E01',
+      'Solo/Specials/OVA',
       'Movies/Mob Psycho 100',
       'Movies/Interviews/Cast talk',
       'Movies/NCOP1',
@@ -92,7 +99,9 @@ test('mixed folders, numeric roots and fractional recaps preserve distinct playb
       await mkdir(path.dirname(file), { recursive: true });
       await writeFile(file, '');
     }
+    await writeFile(path.join(root, 'Movies/Apollo 13.nfo'), '<movie><plot>Mission</plot></movie>');
     for (const [name, id] of [
+      ['Solo/season01-poster', 2],
       ['Bonus/Specials/poster', 4],
       ['Flat/Flat S01E01-poster', 5],
       ['Flat/poster', 1],
@@ -115,6 +124,9 @@ test('mixed folders, numeric roots and fractional recaps preserve distinct playb
     for (const title of [
       'Ghost in the Shell SAC 2045',
       'Apollo 13',
+      'Mobile Suit Gundam 00',
+      '1917',
+      'Room 237',
       'Mob Psycho 100',
       'Spirited Away (2001)',
       'Princess Mononoke (1997)',
@@ -123,6 +135,9 @@ test('mixed folders, numeric roots and fractional recaps preserve distinct playb
     assert.equal(shows.has('Interviews'), false);
     assert.equal(shows.has('Movies'), false);
     assert.equal(home.poster('bonus'), 'data:image/jpeg;base64,/9j/BA==');
+    assert.equal(home.poster('solo'), 'data:image/jpeg;base64,/9j/Ag==');
+    assert.deepEqual(numbers('Frieren'), [12]);
+    assert.deepEqual(numbers('Dandadan'), [11]);
     assert.equal(home.poster('flat'), 'data:image/jpeg;base64,/9j/AQ==');
     assert.equal(shows.has('Your Name'), false);
     assert.equal(shows.has('Production'), false);
@@ -147,7 +162,7 @@ test('mixed folders, numeric roots and fractional recaps preserve distinct playb
       'special',
     );
     const movies = [...shows.values()].filter((show) => show.episodes[0]?.category === 'movie');
-    assert.equal(movies.length, 6);
+    assert.equal(movies.length, 8);
     assert.ok(
       movies.every((show) => show.episodes.length === 1 && show.episodes[0]?.episode === null),
     );
