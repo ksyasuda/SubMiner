@@ -83,8 +83,10 @@ expired daily activity already accounts for part of the monthly total.
 Legacy snapshots use the same rules. The archive subtracts the counters
 of identified shifts, including unique matches on all saved metrics.
 Matching zero counters alone cannot establish that a session moved.
-If only some sessions in a group shifted, legacy totals lack the identities
-needed to split their counters exactly.
+Each shortfall is allocated once. For a partial shift the upgrade takes the
+earliest sessions for a previous date or the latest for a later date. This is
+an estimate because the old totals lack session IDs. Saved lookup hit rates
+survive on archive-only days. When raw counts exist, those determine the rate.
 
 The cold CLI migration finishes the initial trend rebuild before playback.
 An interrupted rebuild leaves the timezone marked `unknown` so the next
@@ -97,10 +99,15 @@ finalization even while the rebuild is pending.
 
 For each newly expired session, `imm_archived_sessions` keeps its UUID, video
 ID and local day for the lifetime of the video. Sync and recovery check these
-IDs before replay. Sync copies disjoint archived totals and their IDs before
-merging retained sessions. Local totals win when archives overlap or a month
-no longer has enough daily detail to rule out overlap. Older databases cannot
-recover the UUIDs of sessions that were already pruned.
+IDs before replay. The `folded` flag records which sessions moved into monthly
+totals. A late daily row can still fall before the monthly cutoff. Sync copies
+disjoint archived totals and their IDs before merging retained sessions. It
+marks imported IDs as `details_pending` until a peer supplies a full session.
+That import replaces the archived contribution, restores the session details
+and credits lifetime totals once. Locally expired IDs stay final. Local totals
+win when archives overlap or a month no longer has enough daily detail to
+rule out overlap. Older databases cannot recover the UUIDs of sessions that
+were already pruned.
 
 If shutdown cannot flush, tracker startup, CLI migration or a compaction run
 replays private files in `<db>.pending/` by session UUID before
@@ -108,8 +115,9 @@ reconciling interrupted sessions. After detecting a dead owner, reconciliation
 checks for newly published files under the writer lock. Replay commits each
 session with its Jellyfin metadata and refreshes the affected days and months,
 even for samples older than the last rollup. Invalid entries are isolated and
-the original file is kept with a `.bad` suffix. Snapshots replay pending activity
-on the copy, and merges replay local activity before importing a peer's sessions.
+the original file is kept with a `.bad` suffix. Startup and sync share a
+maintenance lock. Snapshots replay pending activity on the copy, and merges
+replay local activity before importing a peer's sessions.
 Recovered videos awaiting metadata are recorded in `imm_rollup_state` so the
 tracker can link them even if a headless process performed recovery. Later syncs
 fill missing library links and rebuild the affected series or channel totals

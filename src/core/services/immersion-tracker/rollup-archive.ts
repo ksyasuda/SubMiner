@@ -57,7 +57,7 @@ function shiftedSessions(period: 'day' | 'month'): string {
       FROM covered c LEFT JOIN ${table} r
         ON r.video_id=c.video_id AND r.rollup_${period}=c.${period}
     ), possible AS (
-      SELECT DISTINCT s.session_id,s.video_id,${key("'localtime'")} AS local_period,${key('zone')} AS bucket,
+      SELECT DISTINCT s.session_id,s.video_id,s.started_at_ms,${key("'localtime'")} AS local_period,${key('zone')} AS bucket,
         s.active_watched_ms,s.lines_seen,s.tokens_seen,s.cards_mined
       FROM rolled s CROSS JOIN offsets
       WHERE ${key('zone')}<>${key("'localtime'")}
@@ -66,23 +66,36 @@ function shiftedSessions(period: 'day' | 'month'): string {
         SUM(active_watched_ms)/60000.0 AS minutes,SUM(lines_seen) AS lines,
         SUM(tokens_seen) AS tokens,SUM(cards_mined) AS cards
       FROM possible GROUP BY 1,2,3
+    ), directions AS (
+      -- A timezone offset moves a group in one direction. Prefer a matching
+      -- saved total, then the larger surplus. Break ties toward newer dates.
+      SELECT x.*,ROW_NUMBER() OVER (PARTITION BY x.video_id,x.local_period ORDER BY
+        (r.total_sessions=x.sessions AND r.total_cards=x.cards AND r.total_lines_seen=x.lines
+         AND r.total_tokens_seen=x.tokens AND ABS(r.total_active_min-x.minutes)<0.000001) DESC,
+        r.total_sessions-COALESCE(c.sessions,0) DESC,x.bucket DESC) AS preference
+      FROM candidates x JOIN ${table} r ON r.video_id=x.video_id AND r.rollup_${period}=x.bucket
+      LEFT JOIN covered c ON c.video_id=x.video_id AND c.${period}=x.bucket
+      WHERE r.total_sessions>=COALESCE(c.sessions,0)
     ), shortfalls(video_id,local_period,missing) AS (
       SELECT video_id,local_period,missing FROM balance WHERE missing>0
       UNION
       SELECT b.video_id,b.local_period,MIN(f.missing,x.sessions)
-      FROM shortfalls f JOIN candidates x USING(video_id,local_period)
+      FROM shortfalls f JOIN directions x USING(video_id,local_period)
       JOIN balance b ON b.video_id=x.video_id AND b.local_period=x.bucket
-      WHERE b.missing=0
+      WHERE b.missing=0 AND x.preference=1
+    ), allocated AS (
+      -- Earlier sessions cross into yesterday first, later ones into tomorrow.
+      SELECT p.*,f.missing,ROW_NUMBER() OVER (PARTITION BY p.video_id,p.local_period
+        ORDER BY CASE WHEN p.bucket<p.local_period THEN CAST(p.started_at_ms AS INTEGER)
+          ELSE -CAST(p.started_at_ms AS INTEGER) END,p.session_id) AS position
+      FROM possible p JOIN directions x USING(video_id,local_period,bucket)
+      JOIN (SELECT video_id,local_period,MAX(missing) AS missing FROM shortfalls GROUP BY 1,2)
+        f USING(video_id,local_period)
+      WHERE x.preference=1
     ), shifted AS (
-      SELECT x.video_id,x.bucket,SUM(MIN(f.missing,x.sessions)) AS sessions,
-        SUM(x.minutes) FILTER (WHERE x.sessions<=f.missing) AS minutes,
-        SUM(x.lines) FILTER (WHERE x.sessions<=f.missing) AS lines,
-        SUM(x.tokens) FILTER (WHERE x.sessions<=f.missing) AS tokens,
-        SUM(x.cards) FILTER (WHERE x.sessions<=f.missing) AS cards
-      FROM candidates x JOIN (
-        SELECT video_id,local_period,MAX(missing) AS missing FROM shortfalls GROUP BY 1,2
-      ) f USING(video_id,local_period)
-      GROUP BY 1,2
+      SELECT video_id,bucket,COUNT(*) AS sessions,SUM(active_watched_ms)/60000.0 AS minutes,
+        SUM(lines_seen) AS lines,SUM(tokens_seen) AS tokens,SUM(cards_mined) AS cards
+      FROM allocated WHERE position<=missing GROUP BY 1,2
     ), matches AS (
       -- A shift into a partly expired period can hide an outgoing shift.
       -- Move the local group only when an unused neighbouring total matches
@@ -123,26 +136,20 @@ function remainingTotals(saved: 'd' | 'm', covered: 'r' | 'c'): string {
 
 // The first upgrade and snapshots from older trackers have only combined
 // daily totals. Subtract the surviving sessions on a partly expired day.
-// A rebuilt or missing lifetime ledger cannot prove that an older daily
-// row is empty. Use the retained date range as additional evidence.
+// Retention expires by end time, so an expired day may lie between retained days.
 export const LEGACY_ARCHIVE_SQL = `
   WITH RECURSIVE ${rolledSessions('day')}, covered AS (
     SELECT s.video_id,${SESSION_DAY_SQL} AS day,COUNT(*) AS sessions,
       SUM(s.active_watched_ms)/60000.0 AS minutes,SUM(s.lines_seen) AS lines,
       SUM(s.tokens_seen) AS tokens,SUM(s.cards_mined) AS cards
     FROM rolled s GROUP BY 1,2
-  ), counts AS (
-    SELECT video_id,SUM(sessions) AS sessions,MIN(day) AS first_day FROM covered GROUP BY video_id
   ), ${shiftedSessions('day')}
-  SELECT d.rollup_day,d.video_id,${remainingTotals('d', 'r')},NULL AS lookups,NULL AS hits
+  SELECT d.rollup_day,d.video_id,${remainingTotals('d', 'r')},NULL AS lookups,NULL AS hits,
+    CASE WHEN r.sessions IS NULL AND x.sessions IS NULL THEN d.lookup_hit_rate END AS legacy_hit_rate
   FROM imm_daily_rollups d JOIN imm_videos v ON v.video_id=d.video_id
-  LEFT JOIN imm_lifetime_media m ON m.video_id=d.video_id
-  LEFT JOIN counts c ON c.video_id=d.video_id
   LEFT JOIN assigned r ON r.video_id=d.video_id AND r.original_period=d.rollup_day
   LEFT JOIN shifted x ON x.video_id=d.video_id AND x.bucket=d.rollup_day
-  WHERE d.total_sessions>COALESCE(r.sessions,0)+COALESCE(x.sessions,0)
-    AND (c.sessions IS NULL OR m.total_sessions>c.sessions
-         OR d.rollup_day<c.first_day OR r.sessions IS NOT NULL OR x.sessions IS NOT NULL)`;
+  WHERE d.total_sessions>COALESCE(r.sessions,0)+COALESCE(x.sessions,0)`;
 
 // A local epoch day already includes the timezone adjustment.
 const MONTH_SQL = "CAST(strftime('%Y%m',rollup_day*86400,'unixepoch') AS INTEGER)";
@@ -185,6 +192,9 @@ export function archiveExpiredDays(db: DatabaseSync, cutoffDay: number): void {
       total_tokens_seen=total_tokens_seen+excluded.total_tokens_seen,
       total_cards=total_cards+excluded.total_cards`,
   ).run(cutoffDay, cutoffDay);
+  db.prepare('UPDATE imm_archived_sessions SET folded=1 WHERE folded=0 AND rollup_day<?').run(
+    cutoffDay,
+  );
   db.prepare('DELETE FROM imm_archived_daily WHERE rollup_day < ?').run(cutoffDay);
 }
 
@@ -201,16 +211,44 @@ function hasArchive(db: Pick<DatabaseSync, 'prepare'>): boolean {
 }
 
 export function ensureRollupArchive(db: DatabaseSync): void {
-  if (!hasArchive(db)) immediateTransaction(db, () => initializeRollupArchive(db));
+  if (!hasArchive(db) || !hasArchiveMetadata(db))
+    immediateTransaction(db, () => initializeRollupArchive(db));
+}
+
+function hasArchiveMetadata(db: Pick<DatabaseSync, 'prepare'>): boolean {
+  return Boolean(
+    db
+      .prepare(
+        "SELECT 1 FROM pragma_table_info('imm_archived_sessions') WHERE name='details_pending'",
+      )
+      .get(),
+  );
 }
 
 export function initializeRollupArchive(db: Pick<DatabaseSync, 'prepare'>): void {
-  if (hasArchive(db)) return;
+  if (hasArchive(db)) {
+    // Earlier schema 29 builds already inferred the legacy archive. Never
+    // run that inference again, or assume old UUIDs lack lifetime credit.
+    if (!hasArchiveMetadata(db)) {
+      db.prepare('ALTER TABLE imm_archived_daily ADD COLUMN legacy_hit_rate REAL').run();
+      db.prepare(
+        'ALTER TABLE imm_archived_sessions ADD COLUMN folded INTEGER NOT NULL DEFAULT 0',
+      ).run();
+      db.prepare(
+        'ALTER TABLE imm_archived_sessions ADD COLUMN details_pending INTEGER NOT NULL DEFAULT 0',
+      ).run();
+      db.prepare(
+        `UPDATE imm_archived_sessions AS s SET folded=1 WHERE NOT EXISTS (
+        SELECT 1 FROM imm_archived_daily d WHERE d.video_id=s.video_id AND d.rollup_day=s.rollup_day)`,
+      ).run();
+    }
+    return;
+  }
   db.prepare(
     `CREATE TABLE IF NOT EXISTS imm_archived_daily(
     rollup_day INTEGER NOT NULL, video_id INTEGER NOT NULL REFERENCES imm_videos(video_id) ON DELETE CASCADE,
     total_sessions INTEGER NOT NULL, total_active_min REAL NOT NULL, total_lines_seen INTEGER NOT NULL,
-    total_tokens_seen INTEGER NOT NULL, total_cards INTEGER NOT NULL, lookups INTEGER, hits INTEGER,
+    total_tokens_seen INTEGER NOT NULL, total_cards INTEGER NOT NULL, lookups INTEGER, hits INTEGER, legacy_hit_rate REAL,
     PRIMARY KEY(rollup_day,video_id)
   ) WITHOUT ROWID`,
   ).run();
@@ -224,7 +262,7 @@ export function initializeRollupArchive(db: Pick<DatabaseSync, 'prepare'>): void
   db.prepare(
     `CREATE TABLE IF NOT EXISTS imm_archived_sessions(
     session_uuid TEXT PRIMARY KEY, video_id INTEGER NOT NULL REFERENCES imm_videos(video_id) ON DELETE CASCADE,
-    rollup_day INTEGER NOT NULL
+    rollup_day INTEGER NOT NULL, folded INTEGER NOT NULL DEFAULT 0, details_pending INTEGER NOT NULL DEFAULT 0
   ) WITHOUT ROWID`,
   ).run();
   db.prepare(
@@ -258,7 +296,7 @@ export function archiveExpiredSessions(db: DatabaseSync, cutoff: string): void {
   db.prepare(
     `INSERT INTO imm_archived_daily
     SELECT ${SESSION_DAY_SQL},s.video_id,COUNT(*),SUM(s.active_watched_ms)/60000.0,
-      SUM(s.lines_seen),SUM(s.tokens_seen),SUM(s.cards_mined),SUM(s.lookup_count),SUM(s.lookup_hits)
+      SUM(s.lines_seen),SUM(s.tokens_seen),SUM(s.cards_mined),SUM(s.lookup_count),SUM(s.lookup_hits),NULL
     FROM imm_sessions s WHERE s.ended_at_ms IS NOT NULL AND s.ended_at_ms < ?
     GROUP BY 1,2
     ON CONFLICT(rollup_day,video_id) DO UPDATE SET

@@ -177,23 +177,23 @@ function saveRollupZone(db: DatabaseSync, zone: string): void {
 // current timezone. Only active sessions need a telemetry scan. Daily queries
 // pass a null month to exclude counters that outlived their daily detail.
 const ROLLUP_TOTALS_SQL = `
-  WITH metrics(sessions,minutes,lines,tokens,cards,lookups,hits) AS (
-    SELECT total_sessions,total_active_min,total_lines_seen,total_tokens_seen,total_cards,lookups,hits
+  WITH metrics(sessions,minutes,lines,tokens,cards,lookups,hits,legacy_rate) AS (
+    SELECT total_sessions,total_active_min,total_lines_seen,total_tokens_seen,total_cards,lookups,hits,legacy_hit_rate
     FROM imm_archived_daily WHERE video_id=? AND rollup_day>=? AND rollup_day<?
     UNION ALL
     SELECT 1,COALESCE(MAX(t.active_watched_ms),s.active_watched_ms,0)/60000.0,
       COALESCE(MAX(t.lines_seen),s.lines_seen,0),COALESCE(MAX(t.tokens_seen),s.tokens_seen,0),
       COALESCE(MAX(t.cards_mined),s.cards_mined,0),COALESCE(MAX(t.lookup_count),s.lookup_count,0),
-      COALESCE(MAX(t.lookup_hits),s.lookup_hits,0)
+      COALESCE(MAX(t.lookup_hits),s.lookup_hits,0),NULL
     FROM imm_sessions s LEFT JOIN imm_session_telemetry t ON t.session_id=CASE WHEN s.ended_at_ms IS NULL THEN s.session_id END
     WHERE s.video_id=? AND ${SESSION_DAY_SQL}>=? AND ${SESSION_DAY_SQL}<?
     GROUP BY s.session_id
     UNION ALL
-    SELECT total_sessions,total_active_min,total_lines_seen,total_tokens_seen,total_cards,NULL,NULL
+    SELECT total_sessions,total_active_min,total_lines_seen,total_tokens_seen,total_cards,NULL,NULL,NULL
     FROM imm_archived_monthly WHERE video_id=? AND rollup_month=?
   ), totals AS (
     SELECT SUM(sessions) sessions,SUM(minutes) minutes,SUM(lines) lines,SUM(tokens) tokens,
-      SUM(cards) cards,SUM(lookups) lookups,SUM(hits) hits FROM metrics
+      SUM(cards) cards,SUM(lookups) lookups,SUM(hits) hits,MAX(legacy_rate) legacy_rate FROM metrics
   )`;
 
 function upsertDailyRollupsForGroups(
@@ -213,7 +213,7 @@ function upsertDailyRollupsForGroups(
     )
     SELECT ?, ?, sessions, minutes, lines, tokens, cards,
       cards*60.0/NULLIF(minutes,0), tokens*1.0/NULLIF(minutes,0),
-      hits*1.0/NULLIF(lookups,0), ?, ?
+      CASE WHEN lookups IS NULL THEN legacy_rate ELSE hits*1.0/NULLIF(lookups,0) END, ?, ?
     FROM totals WHERE sessions > 0
     ON CONFLICT (rollup_day, video_id) DO UPDATE SET
       total_sessions = excluded.total_sessions,

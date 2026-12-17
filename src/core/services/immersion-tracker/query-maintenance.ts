@@ -259,17 +259,29 @@ export async function cleanupVocabularyStats(
     const visible = isVocabularyStatsRowVisible(stored) ? 1 : 0;
     updateVisibilityStmt.run(visible, wordId, visible);
   };
+  const mergedRows = new Map<number, CleanupVocabularyRow>();
+  const sameInputs = (a: CleanupVocabularyRow, b: CleanupVocabularyRow) =>
+    a.word === b.word &&
+    a.headword === b.headword &&
+    a.reading === b.reading &&
+    a.part_of_speech === b.part_of_speech &&
+    a.pos1 === b.pos1 &&
+    a.pos2 === b.pos2 &&
+    a.pos3 === b.pos3;
   const summary = { scanned: rows.length, kept: 0, deleted: 0, repaired: 0 };
 
   // Tokenization may take seconds. Only hold the writer during each short
   // batch of database changes, including merges and occurrence updates.
   const write = options.write ?? (async <T>(work: () => T) => immediateTransaction(db, work));
-  for (let start = 0; start < rows.length; start += 100) {
+  for (let start = 0; start < rows.length; ) {
     const batch: { row: CleanupVocabularyRow; resolvedPos: ResolvedVocabularyPos | null }[] = [];
     for (const row of rows.slice(start, start + 100)) {
       batch.push({ row, resolvedPos: await maybeResolveLegacyVocabularyPos(row, options) });
     }
+    start += batch.length;
     const committed = await write(() => {
+      const merged = new Map<number, CleanupVocabularyRow>();
+      const rescan: CleanupVocabularyRow[] = [];
       let kept = 0;
       let deleted = 0;
       let repaired = 0;
@@ -277,16 +289,12 @@ export async function cleanupVocabularyStats(
         const row = readCurrent.get(scanned.id) as CleanupVocabularyRow | undefined;
         if (!row) continue;
         // Don't apply a tokenizer result to a replaced or reclassified word.
-        if (
-          row.word !== scanned.word ||
-          row.headword !== scanned.headword ||
-          row.reading !== scanned.reading ||
-          row.part_of_speech !== scanned.part_of_speech ||
-          row.pos1 !== scanned.pos1 ||
-          row.pos2 !== scanned.pos2 ||
-          row.pos3 !== scanned.pos3
-        ) {
-          kept++;
+        if (!sameInputs(row, scanned)) {
+          const destination = merged.get(row.id) ?? mergedRows.get(row.id);
+          // Re-tokenize our own merge outside this transaction. Leave a
+          // subsequent edit from another writer alone.
+          if (destination && sameInputs(row, destination)) rescan.push(row);
+          else kept++;
           continue;
         }
         const shouldRepair = Boolean(
@@ -324,6 +332,7 @@ export async function cleanupVocabularyStats(
               duplicate.id,
             );
             syncWordVisibility(duplicate.id);
+            merged.set(duplicate.id, readCurrent.get(duplicate.id) as CleanupVocabularyRow);
             deleteStmt.run(row.id);
             repaired += 1;
             deleted += 1;
@@ -369,8 +378,10 @@ export async function cleanupVocabularyStats(
         }
         kept += 1;
       }
-      return { kept, deleted, repaired };
+      return { kept, deleted, repaired, merged, rescan };
     });
+    for (const [id, row] of committed.merged) mergedRows.set(id, row);
+    rows.push(...committed.rescan);
     summary.kept += committed.kept;
     summary.deleted += committed.deleted;
     summary.repaired += committed.repaired;

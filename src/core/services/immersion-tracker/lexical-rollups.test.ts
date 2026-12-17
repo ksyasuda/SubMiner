@@ -679,3 +679,29 @@ test('lexical rollup rebuild preserves the original error when rollback also fai
 
   assert.throws(() => rebuildLexicalDailyRollups(db), originalError);
 });
+
+test('cleanup rechecks the exclusion of a later duplicate whose POS was filled by the merge', async () => {
+  const db = new Database(':memory:');
+  try {
+    ensureSchema(db);
+    const base = { word: 'だった', partOfSpeech: 'other', pos1: '助動詞', pos2: '' };
+    const legacy = insertWord(db, { ...base, headword: 'だった', reading: '' }, 1);
+    insertWord(db, { ...base, headword: 'だ', reading: 'だ' }, 1);
+    await cleanupVocabularyStats(db, {
+      resolveLegacyPos: async (row) =>
+        row.id === legacy
+          ? {
+              headword: 'だ',
+              reading: 'だ',
+              partOfSpeech: 'other',
+              pos1: '助動詞',
+              pos2: '助動詞-ダ',
+              pos3: '',
+            }
+          : null,
+    });
+    assert.deepEqual(db.prepare('SELECT word FROM imm_words').all(), []);
+  } finally {
+    db.close();
+  }
+});

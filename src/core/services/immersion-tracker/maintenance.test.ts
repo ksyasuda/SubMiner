@@ -5,7 +5,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Database } from './sqlite';
-import { pruneRawRetention, pruneRollupRetention, toMonthKey } from './maintenance';
+import {
+  pruneRawRetention,
+  pruneRollupRetention,
+  toMonthKey,
+  runRollupMaintenance,
+} from './maintenance';
 import { ensureRollupArchive } from './rollup-archive';
 import { ensureSchema } from './storage';
 import { toDbTimestamp } from './query-shared';
@@ -686,5 +691,56 @@ test('raw retention keeps rollups and rollup retention prunes them separately', 
   } finally {
     db.close();
     cleanupDbPath(dbPath);
+  }
+});
+
+test('legacy shifts spend each missing session once and carry its own metrics', () => {
+  checkLegacyUpgrade({
+    zone: 'UTC',
+    history: [
+      ['2026-01-09', 5],
+      ['2026-01-11', 3, '2026-01-10T11:30Z'],
+    ],
+    expected: [
+      ['2026-01-09', 1, 5],
+      ['2026-01-10', 1, 3],
+    ],
+  });
+  checkLegacyUpgrade({
+    zone: 'UTC',
+    history: [
+      ['2026-01-09', 5],
+      ['2026-01-09', 3, '2026-01-10T02:00Z'],
+      ['2026-01-10', 7, '2026-01-10T08:00Z'],
+    ],
+    expected: [
+      ['2026-01-09', 1, 5],
+      ['2026-01-10', 2, 10],
+    ],
+  });
+});
+
+test('an expired day between retained dates keeps its lookup rate until counters are available', () => {
+  const db = new Database(':memory:');
+  try {
+    ensureSchema(db);
+    const day = 20458;
+    const stamp = (day - 5) * 86400000;
+    db.exec(`DROP TABLE imm_archived_sessions; DROP TABLE imm_archived_monthly; DROP TABLE imm_archived_daily;
+      INSERT INTO imm_videos(video_id,video_key,canonical_title,source_type,duration_ms) VALUES(1,'a','A',1,0);
+      INSERT INTO imm_sessions(session_uuid,video_id,started_at_ms,ended_at_ms,status)
+        VALUES('long',1,'${stamp}','${stamp + 15 * 86400000}',2);
+      INSERT INTO imm_daily_rollups(rollup_day,video_id,total_sessions,total_cards,lookup_hit_rate) VALUES(${day},1,1,5,0.75)`);
+    ensureRollupArchive(db);
+    runRollupMaintenance(db, true);
+    const row = db.prepare(
+      'SELECT total_cards,lookup_hit_rate FROM imm_daily_rollups WHERE rollup_day=?',
+    );
+    assert.deepEqual(row.all(day), [{ total_cards: 5, lookup_hit_rate: 0.75 }]);
+    db.exec('UPDATE imm_archived_daily SET hits=1,lookups=2');
+    runRollupMaintenance(db, true);
+    assert.deepEqual(row.all(day), [{ total_cards: 5, lookup_hit_rate: 0.5 }]);
+  } finally {
+    db.close();
   }
 });

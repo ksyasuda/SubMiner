@@ -1,6 +1,12 @@
 import { isFirstSessionForLocalDay } from '../immersion-tracker/lifetime';
+import {
+  refreshRollupsForGroupsInTransaction,
+  toMonthKey,
+  type RollupGroup,
+} from '../immersion-tracker/maintenance';
 import { EVENT_LOOKUP } from '../immersion-tracker/types';
 import type { LexiconResolver } from './merge-catalog';
+import { readActiveDays } from './merge-rollups';
 import { selectAll, selectOne, type SqlRow, type SyncDb } from './libsql-driver';
 import { insertRow, nowDbTimestamp, type SyncMergeSummary } from './shared';
 
@@ -86,8 +92,10 @@ export function mergeSessions(
   summary: SyncMergeSummary,
 ): SessionMergeResult {
   const newSessionIds: number[] = [];
-  const uuidExists = local.query(
-    `SELECT 1 FROM imm_sessions WHERE session_uuid = ? UNION ALL SELECT 1 FROM imm_archived_sessions WHERE session_uuid = ? LIMIT 1`,
+  const restorations: { prior: SqlRow; session: SqlRow }[] = [];
+  const uuidExists = local.query('SELECT 1 FROM imm_sessions WHERE session_uuid=?');
+  const archive = local.query(
+    'SELECT video_id,rollup_day,folded,details_pending FROM imm_archived_sessions WHERE session_uuid=?',
   );
 
   const remoteSessions = selectAll(
@@ -104,7 +112,8 @@ export function mergeSessions(
       summary.activeSessionsSkipped += 1;
       continue;
     }
-    if (uuidExists.get(session.session_uuid, session.session_uuid)) {
+    const prior = archive.get(session.session_uuid) as SqlRow | undefined;
+    if (uuidExists.get(session.session_uuid) || (prior && !prior.details_pending)) {
       summary.sessionsAlreadyPresent += 1;
       continue;
     }
@@ -139,9 +148,61 @@ export function mergeSessions(
       summary,
     );
     applyMergedSessionLifetime(local, localSessionId, localVideoId, session);
+    if (prior) restorations.push({ prior, session });
   }
-
+  if (restorations.length) {
+    // Keep all archive dates visible until every lifetime credit is applied.
+    // A later session may land on an earlier session's original date.
+    const restoredGroups = restorations.map(({ prior, session }) =>
+      replaceArchivedContribution(local, prior, session),
+    );
+    // The archive can use a different timezone. Lifetime credited the new
+    // local day above. Retire the old day only if no other activity remains.
+    const days = readActiveDays(local);
+    const removed = new Set(
+      restoredGroups.map((group) => group.rollupDay).filter((day) => !days.has(day)),
+    );
+    if (removed.size)
+      local
+        .query('UPDATE imm_lifetime_global SET active_days=MAX(0,active_days-?) WHERE global_id=1')
+        .run(removed.size);
+    refreshRollupsForGroupsInTransaction({ prepare: (sql) => local.query(sql) }, restoredGroups);
+  }
   return { newSessionIds };
+}
+
+// A peer may have supplied only the trend contribution. Exchange it for
+// the complete session in the same transaction as the first lifetime credit.
+function replaceArchivedContribution(local: SyncDb, prior: SqlRow, session: SqlRow): RollupGroup {
+  const videoId = Number(prior.video_id);
+  const rollupDay = Number(prior.rollup_day);
+  const rollupMonth = toMonthKey(rollupDay * 86400000);
+  const table = prior.folded ? 'imm_archived_monthly' : 'imm_archived_daily';
+  const key = prior.folded ? 'rollup_month' : 'rollup_day';
+  const period = prior.folded ? rollupMonth : rollupDay;
+  const lookupUpdate = prior.folded ? '' : ',lookups=MAX(0,lookups-?),hits=MAX(0,hits-?)';
+  const lookups = prior.folded ? [] : [session.lookup_count, session.lookup_hits];
+  local
+    .query(
+      `UPDATE ${table} SET total_sessions=total_sessions-1,
+    total_active_min=MAX(0,total_active_min-?/60000.0),total_lines_seen=MAX(0,total_lines_seen-?),
+    total_tokens_seen=MAX(0,total_tokens_seen-?),total_cards=MAX(0,total_cards-?)${lookupUpdate}
+    WHERE video_id=? AND ${key}=?`,
+    )
+    .run(
+      session.active_watched_ms,
+      session.lines_seen,
+      session.tokens_seen,
+      session.cards_mined,
+      ...lookups,
+      videoId,
+      period,
+    );
+  local
+    .query(`DELETE FROM ${table} WHERE video_id=? AND ${key}=? AND total_sessions=0`)
+    .run(videoId, period);
+  local.query('DELETE FROM imm_archived_sessions WHERE session_uuid=?').run(session.session_uuid);
+  return { videoId, rollupDay, rollupMonth };
 }
 
 function copyTelemetry(

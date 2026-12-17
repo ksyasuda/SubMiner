@@ -769,10 +769,11 @@ export class AnkiIntegration {
       mergeFieldValue: (existing, newValue, overwrite) =>
         this.mergeFieldValue(existing, newValue, overwrite),
       generateAudioFilename: () => this.generateAudioFilename(),
-      generateAudio: (context) => this.generateAudio(context),
+      getVideoPath: () => this.mpvClient?.currentVideoPath ?? '',
+      generateAudio: (context, sourcePath) => this.generateAudio(context, sourcePath),
       generateImageFilename: () => this.generateImageFilename(),
-      generateImage: (animatedLeadInSeconds, context) =>
-        this.generateImage(animatedLeadInSeconds, context),
+      generateImage: (animatedLeadInSeconds, context, sourcePath) =>
+        this.generateImage(animatedLeadInSeconds, context, sourcePath),
       formatMiscInfoPattern: (fallbackFilename, startTimeSeconds) =>
         this.formatMiscInfoPattern(fallbackFilename, startTimeSeconds),
       consumeSubtitleMiningContext: () => this.consumeSubtitleMiningContext(),
@@ -1169,17 +1170,19 @@ export class AnkiIntegration {
     await this.pendingYoutubeMediaQueue.handleFailed(sourceUrl, options);
   }
 
-  private async generateAudio(context?: SubtitleMiningContext): Promise<Buffer | null> {
+  private async generateAudio(
+    context?: SubtitleMiningContext,
+    sourcePath = this.mpvClient?.currentVideoPath,
+  ): Promise<Buffer | null> {
     const mpvClient = this.mpvClient;
-    if (!mpvClient || !mpvClient.currentVideoPath) {
+    if (!sourcePath) {
       return null;
     }
 
-    const videoPath = await resolveMediaGenerationInput(
-      mpvClient,
-      'audio',
-      this.getMediaResolverOptions(),
-    );
+    const videoPath = await resolveMediaGenerationInput(mpvClient, 'audio', {
+      ...this.getMediaResolverOptions(),
+      sourcePath,
+    });
     if (!videoPath) {
       return null;
     }
@@ -1199,16 +1202,16 @@ export class AnkiIntegration {
   private async generateImage(
     animatedLeadInSeconds = 0,
     context?: SubtitleMiningContext,
+    sourcePath = this.mpvClient?.currentVideoPath,
   ): Promise<Buffer | null> {
-    if (!this.mpvClient || !this.mpvClient.currentVideoPath) {
+    if (!sourcePath) {
       return null;
     }
 
-    const videoPath = await resolveMediaGenerationInput(
-      this.mpvClient,
-      'video',
-      this.getMediaResolverOptions(),
-    );
+    const videoPath = await resolveMediaGenerationInput(this.mpvClient, 'video', {
+      ...this.getMediaResolverOptions(),
+      sourcePath,
+    });
     if (!videoPath) {
       return null;
     }
@@ -1756,10 +1759,11 @@ export class AnkiIntegration {
       miscInfoValue?: string;
     } = {};
 
-    if (this.config.media?.generateAudio !== false && this.mpvClient?.currentVideoPath) {
+    const sourcePath = this.mpvClient?.currentVideoPath;
+    if (this.config.media?.generateAudio !== false && sourcePath) {
       try {
         const audioFilename = this.generateAudioFilename();
-        const audioBuffer = await this.generateAudio();
+        const audioBuffer = await this.generateAudio(undefined, sourcePath);
         if (audioBuffer) {
           await this.client.storeMediaFile(audioFilename, audioBuffer);
           result.audioField = this.getPreferredSentenceAudioFieldName();
@@ -1776,13 +1780,13 @@ export class AnkiIntegration {
       }
     }
 
-    if (this.config.media?.generateImage !== false && this.mpvClient?.currentVideoPath) {
+    if (this.config.media?.generateImage !== false && sourcePath) {
       try {
         const animatedLeadInSeconds = noteInfo
           ? await this.getAnimatedImageLeadInSeconds(noteInfo)
           : 0;
         const imageFilename = this.generateImageFilename();
-        const imageBuffer = await this.generateImage(animatedLeadInSeconds);
+        const imageBuffer = await this.generateImage(animatedLeadInSeconds, undefined, sourcePath);
         if (imageBuffer) {
           await this.client.storeMediaFile(imageFilename, imageBuffer);
           result.imageField = this.config.fields?.image || DEFAULT_ANKI_CONNECT_CONFIG.fields.image;

@@ -165,7 +165,7 @@ The default `balanced` preset keeps everything. With `immersionTracking.retentio
 
 Lifetime totals and vocabulary counts are stored separately and stay exact when old sessions are pruned. Monthly totals keep activity after its daily details expire. If you change timezones, SubMiner recalculates dates for retained sessions in the background. Expired activity stays on its original day. Older databases did not record the timezone. If one old total combines expired sessions and sessions that changed dates, SubMiner can only estimate how much activity belongs on each date.
 
-When a session expires, SubMiner keeps its ID, video ID and calendar day until you delete the video. This prevents another machine with longer retention from importing the same session again. If archived totals overlap and SubMiner cannot separate them, sync keeps the local totals. Sessions that expired before this upgrade no longer have IDs to compare.
+When a session expires, SubMiner keeps its ID, video ID and calendar day until you delete the video. This prevents another machine with longer retention from restoring sessions you let expire. If sync first brings in only a historical total, a later sync with a machine that has the full session can fill in its subtitles and vocabulary without counting it twice. If archived totals overlap and SubMiner cannot separate them, sync keeps the local totals. Sessions that expired before this upgrade no longer have IDs to compare.
 
 Deleting retained sessions preserves earlier word and kanji discovery dates from pruned history. New occurrences record observation time so deletion can update their dates exactly. Older history used write time, so an earlier discovery date is preserved when its origin cannot be determined.
 

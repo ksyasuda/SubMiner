@@ -7,6 +7,12 @@ import { Database } from 'bun:sqlite';
 // The engine executes on libsql in production; these merge tests run through
 // that same driver. bun:sqlite is used only to build fixtures and inspect
 // results.
+import { Database as TrackerDatabase } from '../../src/core/services/immersion-tracker/sqlite.js';
+import {
+  ensureRollupArchive,
+  archiveExpiredDays,
+} from '../../src/core/services/immersion-tracker/rollup-archive.js';
+import { pruneRawRetention } from '../../src/core/services/immersion-tracker/maintenance.js';
 import { createDbSnapshot } from '../../src/core/services/stats-sync/shared.js';
 import { mergeSnapshotIntoDb } from '../../src/core/services/stats-sync/merge.js';
 import {
@@ -760,3 +766,85 @@ test(
     }
   },
 );
+
+test('sync keeps late daily rows alongside monthly history and restores full sessions once', () => {
+  const { dir, localPath, remotePath } = makeDbPair();
+  const full = path.join(dir, 'full.sqlite');
+  createImmersionDbFixture(full);
+  const archive = new TrackerDatabase(remotePath);
+  const expire = () => {
+    pruneRawRetention(archive, Date.UTC(2026, 2, 1), {
+      eventsRetentionMs: Infinity,
+      telemetryRetentionMs: Infinity,
+      sessionsRetentionMs: DAY_MS,
+    });
+  };
+  try {
+    archive.exec('PRAGMA foreign_keys=ON');
+    ensureRollupArchive(archive);
+    for (const [day, cards] of [
+      [5, 3],
+      [6, 2],
+    ] as const) {
+      const input = {
+        uuid: 'archive-' + day,
+        videoKey: 'same',
+        startedAtMs: new Date(2026, 0, day, 12).getTime(),
+        cardsMined: cards,
+        words: [{ headword: '猫', word: '猫', reading: 'ねこ', count: 1 }],
+      };
+      insertFixtureSession(remotePath, input);
+      insertFixtureSession(full, input);
+      expire();
+      if (day === 5) archiveExpiredDays(archive, Date.UTC(2026, 0, 21) / DAY_MS);
+    }
+    // The archive peer used the next local day for both sessions. One
+    // imported date overlaps the other's original date during restoration.
+    archive.exec(`UPDATE imm_archived_sessions SET rollup_day=rollup_day+1;
+      UPDATE imm_archived_daily SET rollup_day=rollup_day+1`);
+    const initial = mergeSnapshotIntoDb(localPath, remotePath);
+    assert.equal(initial.monthlyRollupsCopied, 1);
+    assert.equal(initial.dailyRollupsCopied, 1);
+    assert.equal(count(localPath, 'SELECT total_cards n FROM imm_monthly_rollups'), 5);
+    for (const imports of [2, 0]) {
+      assert.equal(mergeSnapshotIntoDb(localPath, full).sessionsMerged, imports);
+      assert.equal(count(localPath, 'SELECT COUNT(*) n FROM imm_subtitle_lines'), 2);
+      assert.equal(count(localPath, 'SELECT frequency n FROM imm_words'), 2);
+      assert.equal(count(localPath, 'SELECT active_days n FROM imm_lifetime_global'), 2);
+      for (const table of ['imm_monthly_rollups', 'imm_lifetime_global']) {
+        assert.deepEqual(queryOne(localPath, 'SELECT total_cards,total_sessions FROM ' + table), {
+          total_cards: 5,
+          total_sessions: 2,
+        });
+      }
+    }
+    assert.equal(mergeSnapshotIntoDb(localPath, remotePath).dailyRollupsCopied, 0);
+  } finally {
+    archive.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a known UUID after the monthly cutoff does not exclude earlier archive history', () => {
+  const { dir, localPath, remotePath } = makeDbPair();
+  try {
+    for (const file of [remotePath, localPath]) {
+      const db = new TrackerDatabase(file);
+      try {
+        ensureRollupArchive(db);
+        db.exec(`INSERT INTO imm_videos(video_id,video_key,canonical_title,source_type,duration_ms) VALUES(1,'same','same',1,0);
+         INSERT INTO imm_archived_sessions(session_uuid,video_id,rollup_day) VALUES('known',1,${Date.UTC(2026, 0, 31) / DAY_MS})`);
+        if (file === remotePath)
+          db.exec(
+            `INSERT INTO imm_archived_monthly VALUES(202601,1,${Date.UTC(2026, 0, 20) / DAY_MS},1,0,0,0,3)`,
+          );
+      } finally {
+        db.close();
+      }
+    }
+    assert.equal(mergeSnapshotIntoDb(localPath, remotePath).monthlyRollupsCopied, 1);
+    assert.equal(count(localPath, 'SELECT total_cards n FROM imm_monthly_rollups'), 3);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

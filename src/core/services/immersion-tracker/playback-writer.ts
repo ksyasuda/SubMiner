@@ -70,16 +70,14 @@ export function savePendingPlayback(dbPath: string, sessions: FinishedPlayback[]
 
 export function recoverPlayback(dbPath: string, db: DatabaseSync): number {
   const processed = new Set<string>();
+  let reconciled = 0;
+  const hasNewFiles = () => pendingFiles(dbPath).some((file) => !processed.has(file));
   for (;;) {
     recoverPendingPlayback(dbPath, db, false, processed);
     // An owner publishes its file before releasing its lock. Check again
     // after observing dead owners, while holding the database writer.
-    let retry = false;
-    const count = reconcileStaleActiveSessions(db, () => {
-      retry = pendingFiles(dbPath).some((file) => !processed.has(file));
-      return !retry;
-    });
-    if (!retry) return count;
+    reconciled += reconcileStaleActiveSessions(db, () => !hasNewFiles());
+    if (!hasNewFiles()) return reconciled;
   }
 }
 

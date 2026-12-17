@@ -94,11 +94,13 @@ export interface NoteUpdateWorkflowDeps {
   getAnimatedImageLeadInSeconds: (noteInfo: NoteUpdateWorkflowNoteInfo) => Promise<number>;
   mergeFieldValue: (existing: string, newValue: string, overwrite: boolean) => string;
   generateAudioFilename: () => string;
-  generateAudio: (context?: SubtitleMiningContext) => Promise<Buffer | null>;
+  getVideoPath?: () => string | undefined;
+  generateAudio: (context?: SubtitleMiningContext, sourcePath?: string) => Promise<Buffer | null>;
   generateImageFilename: () => string;
   generateImage: (
     animatedLeadInSeconds?: number,
     context?: SubtitleMiningContext,
+    sourcePath?: string,
   ) => Promise<Buffer | null>;
   formatMiscInfoPattern: (fallbackFilename: string, startTimeSeconds?: number) => string;
   consumeSubtitleMiningContext?: () => SubtitleMiningContext | null;
@@ -179,6 +181,7 @@ export class NoteUpdateWorkflow {
   }
 
   async execute(noteId: number, options?: { skipFieldGrouping?: boolean }): Promise<void> {
+    const sourcePath = this.deps.getVideoPath?.();
     this.deps.beginUpdateProgress('Updating card');
     let noteLabel: string | number = noteId;
     let updateFinished = false;
@@ -340,10 +343,11 @@ export class NoteUpdateWorkflow {
       if (!mediaCacheQueued) {
         const media = await prepareNoteMedia(this.deps, noteInfo, config, {
           generateAudio: generateAudio
-            ? () => this.deps.generateAudio(mediaTimingContext ?? undefined)
+            ? () => this.deps.generateAudio(mediaTimingContext ?? undefined, sourcePath)
             : undefined,
           generateImage: generateImage
-            ? (leadIn) => this.deps.generateImage(leadIn, mediaTimingContext ?? undefined)
+            ? (leadIn) =>
+                this.deps.generateImage(leadIn, mediaTimingContext ?? undefined, sourcePath)
             : undefined,
         });
         Object.assign(updatedFields, media.fields);

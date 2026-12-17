@@ -19,6 +19,8 @@ export interface ResolvedMediaGenerationInput {
 }
 
 export interface MediaGenerationInputResolverOptions {
+  /** Path captured before the first asynchronous step of this mining action. */
+  sourcePath?: string;
   getCachedMediaPath?: (
     currentVideoPath: string,
     kind: MediaGenerationKind,
@@ -342,7 +344,7 @@ export async function resolveMediaGenerationInput(
   kind: MediaGenerationKind = 'video',
   options: MediaGenerationInputResolverOptions = {},
 ): Promise<ResolvedMediaGenerationInput | null> {
-  const currentVideoPath = trimToNonEmptyString(mpvClient?.currentVideoPath);
+  const currentVideoPath = trimToNonEmptyString(options.sourcePath ?? mpvClient?.currentVideoPath);
   if (!currentVideoPath) {
     logMediaResolutionDebug(options, `kind=${kind} source=none reason=no-current-video`);
     return null;
@@ -383,7 +385,10 @@ export async function resolveMediaGenerationInput(
     return null;
   }
 
-  if (!mpvClient?.requestProperty) {
+  if (
+    !mpvClient?.requestProperty ||
+    currentVideoPath !== trimToNonEmptyString(mpvClient.currentVideoPath)
+  ) {
     const result: ResolvedMediaGenerationInput = {
       path: currentVideoPath,
       kind,

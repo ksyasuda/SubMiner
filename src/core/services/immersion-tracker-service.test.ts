@@ -1609,6 +1609,78 @@ test('deleteSession ignores the currently active session and keeps new writes fl
   }
 });
 
+test('delete unlock flushes a duration change without any queued events', async () => {
+  const dbPath = makeDbPath();
+  const Tracker = await loadTrackerCtor();
+  const tracker = new Tracker(
+    { dbPath },
+    {
+      runDeleteMaintenanceTask: async () => {
+        tracker.recordMediaDuration(95);
+      },
+    },
+  );
+  const db = new Database(dbPath);
+  try {
+    tracker.handleMediaChange('/tmp/previous.mkv', 'Previous');
+    tracker.handleMediaChange('/tmp/current.mkv', 'Current');
+    await tracker.deleteSession(1);
+    await waitForCondition(() =>
+      Boolean(db.prepare('SELECT 1 FROM imm_videos WHERE duration_ms=95000').get()),
+    );
+  } finally {
+    tracker.destroy();
+    db.close();
+    cleanupDbPath(dbPath);
+  }
+});
+
+test('an explicit unwatched edit supersedes a playback mark buffered behind a writer', async () => {
+  const dbPath = makeDbPath();
+  const Tracker = await loadTrackerCtor();
+  const tracker = new Tracker({ dbPath });
+  const db = new Database(dbPath);
+  try {
+    tracker.handleMediaChange('/tmp/episode.mkv', 'Episode');
+    tracker.recordMediaDuration(100);
+    tracker.recordPlaybackPosition(84);
+    db.exec('BEGIN IMMEDIATE');
+    tracker.recordPlaybackPosition(85);
+    db.exec('ROLLBACK');
+    await tracker.setVideoWatched(1, false);
+    tracker.recordMediaDuration(101);
+    assert.ok(db.prepare('SELECT 1 FROM imm_videos WHERE video_id=1 AND watched=0').get());
+    await tracker.markActiveVideoWatched();
+    assert.ok(db.prepare('SELECT 1 FROM imm_videos WHERE video_id=1 AND watched=1').get());
+    db.exec('BEGIN IMMEDIATE');
+    await tracker.markActiveVideoWatched();
+    tracker.handleMediaChange(null, null);
+    db.exec('ROLLBACK');
+    await tracker.setVideoWatched(1, false);
+    tracker.destroy();
+    assert.ok(db.prepare('SELECT 1 FROM imm_videos WHERE video_id=1 AND watched=0').get());
+  } finally {
+    tracker.destroy();
+    db.close();
+    cleanupDbPath(dbPath);
+  }
+});
+
+test('startup recovery defers while a sync snapshot owns the maintenance lock', async () => {
+  const dbPath = makeDbPath();
+  const Tracker = await loadTrackerCtor();
+  const lock = new Database(dbPath + '.maintenance');
+  try {
+    lock.exec('BEGIN IMMEDIATE');
+    assert.throws(() => new Tracker({ dbPath }), /locked|busy/i);
+    lock.exec('ROLLBACK');
+    new Tracker({ dbPath }).destroy();
+  } finally {
+    lock.close();
+    cleanupDbPath(dbPath);
+  }
+});
+
 test('deleteSession yields the main event loop while delete maintenance is pending', async () => {
   const dbPath = makeDbPath();
   let tracker: ImmersionTrackerService | null = null;
@@ -1619,7 +1691,7 @@ test('deleteSession yields the main event loop while delete maintenance is pendi
   try {
     const Ctor = await loadTrackerCtor();
     const createdTracker = new Ctor(
-      { dbPath },
+      { dbPath, policy: { queueCap: 100 } },
       {
         runDeleteMaintenanceTask: async () => {
           deleteRunnerCalled = true;
@@ -1667,9 +1739,13 @@ test('deleteSession yields the main event loop while delete maintenance is pendi
     );
     await waitForCondition(() => timerAdvanced);
 
-    createdTracker.recordSubtitleLine('queued during delete', 0, 1);
+    for (let i = 0; i < 120; i++)
+      createdTracker.recordSubtitleLine('queued during delete ' + i, i, i + 0.9);
     privateApi.flushNow();
-    assert.ok(privateApi.queue.length > 0, 'tracking writes should wait for delete maintenance');
+    assert.ok(
+      privateApi.queue.length > 100,
+      'maintenance must preserve writes beyond the queue cap',
+    );
 
     assert.ok(deleteGate.release);
     const rebuild = createdTracker.rebuildLifetimeSummaries();
@@ -4981,6 +5057,26 @@ test('getAnimeLibrary lazily relinks unlocked youtube rows without moving manual
         (2, 1, 30000, 0, 0, 50, 0, ${nowMs}, ${nowMs}, ${nowMs}, ${nowMs});
     `);
 
+    const blocker = new Database(dbPath);
+    try {
+      blocker.exec('BEGIN IMMEDIATE');
+      await Promise.all([
+        tracker.getAnimeLibrary(),
+        tracker.getAnimeLibraryGroups(),
+        tracker.getAnimeDetail(1),
+      ]);
+    } finally {
+      blocker.close();
+    }
+    await waitForCondition(() =>
+      Boolean(
+        privateApi.db
+          .prepare(
+            "SELECT 1 FROM imm_videos v JOIN imm_anime a USING(anime_id) WHERE v.video_id=1 AND a.canonical_title='Shared Channel'",
+          )
+          .get(),
+      ),
+    );
     const rows = await tracker.getAnimeLibrary();
     const sharedRows = rows.filter((row) => row.canonicalTitle === 'Shared Channel');
 
@@ -6238,43 +6334,45 @@ test('tracker releases resources if backfill fails during startup', async () => 
   }
 });
 
-test('recovery notices a shutdown published while waiting to reconcile a dead owner', async () => {
-  const dbPath = makeDbPath();
-  const Tracker = await loadTrackerCtor();
-  const tracker = new Tracker({ dbPath });
-  const db = new Database(dbPath);
-  try {
-    tracker.handleMediaChange('/tmp/race.mkv', 'Race');
-    db.exec('BEGIN IMMEDIATE');
-    tracker.recordCardsMined(7);
-    // Pause precisely between the initial directory listing and BEGIN.
-    let first = true;
-    const recovering: DatabaseSync = {
-      prepare: (sql) => db.prepare(sql),
-      close: () => db.close(),
-      exec(sql) {
-        if (first && sql === 'BEGIN IMMEDIATE') {
-          first = false;
-          tracker.destroy();
-          db.exec('ROLLBACK');
-        }
-        return db.exec(sql);
-      },
-    };
-    recoverPlayback(dbPath, recovering);
-    recoverPlayback(dbPath, db);
-    assert.deepEqual(db.prepare('SELECT status,cards_mined FROM imm_sessions').all(), [
-      { status: 2, cards_mined: 7 },
-    ]);
-    assert.deepEqual(db.prepare('SELECT total_cards FROM imm_lifetime_global').all(), [
-      { total_cards: 7 },
-    ]);
-  } finally {
-    tracker.destroy();
-    db.close();
-    cleanupDbPath(dbPath);
-  }
-});
+for (const started of [false, true]) {
+  test(`recovery notices a shutdown published during reconciliation with a ${started ? 'persisted' : 'buffered'} session`, async () => {
+    const dbPath = makeDbPath();
+    const Tracker = await loadTrackerCtor();
+    const tracker = new Tracker({ dbPath });
+    const db = new Database(dbPath);
+    try {
+      if (!started) db.exec('BEGIN IMMEDIATE');
+      tracker.handleMediaChange('/tmp/race.mkv', 'Race');
+      if (started) db.exec('BEGIN IMMEDIATE');
+      tracker.recordCardsMined(7);
+      // Pause precisely between the initial directory listing and BEGIN.
+      let first = true;
+      const recovering: DatabaseSync = {
+        prepare: (sql) => db.prepare(sql),
+        close: () => db.close(),
+        exec(sql) {
+          if (first && sql === 'BEGIN IMMEDIATE') {
+            first = false;
+            tracker.destroy();
+            db.exec('ROLLBACK');
+          }
+          return db.exec(sql);
+        },
+      };
+      recoverPlayback(dbPath, recovering);
+      assert.deepEqual(db.prepare('SELECT status,cards_mined FROM imm_sessions').all(), [
+        { status: 2, cards_mined: 7 },
+      ]);
+      assert.deepEqual(db.prepare('SELECT total_cards FROM imm_lifetime_global').all(), [
+        { total_cards: 7 },
+      ]);
+    } finally {
+      tracker.destroy();
+      db.close();
+      cleanupDbPath(dbPath);
+    }
+  });
+}
 
 test('locked shutdown preserves authoritative Jellyfin metadata without storing stream credentials', async () => {
   const dbPath = makeDbPath();

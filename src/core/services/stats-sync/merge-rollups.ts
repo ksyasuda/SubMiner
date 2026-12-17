@@ -28,6 +28,16 @@ export function refreshRollupsForNewSessions(
   );
 }
 
+export function readActiveDays(local: SyncDb): Set<number> {
+  const rows = selectAll(
+    local,
+    `SELECT ${LOCAL_DAY_EXPR} AS day FROM imm_sessions WHERE ended_at_ms IS NOT NULL
+    UNION SELECT rollup_day FROM imm_archived_daily
+    UNION SELECT rollup_day FROM imm_archived_sessions`,
+  );
+  return new Set(rows.map((row) => Number(row.day)));
+}
+
 // Copy a peer's expired history before importing its retained sessions.
 // Only disjoint groups can be combined. Older archives have no identities,
 // and even a known overlap cannot be subtracted from a combined total.
@@ -47,19 +57,33 @@ export function copyRemoteOnlyRollups(
   );
   const hasDaily = tableExists(remote, 'imm_archived_daily');
   const hasMonthly = tableExists(remote, 'imm_archived_monthly');
+  const rows = selectAll(
+    remote,
+    hasDaily ? 'SELECT * FROM imm_archived_daily' : LEGACY_ARCHIVE_SQL,
+  );
+  const dailyKeys = new Set(rows.map((row) => `${row.video_id}:${row.rollup_day}`));
   const identities = tableExists(remote, 'imm_archived_sessions')
-    ? selectAll(remote, 'SELECT session_uuid,video_id,rollup_day FROM imm_archived_sessions')
+    ? selectAll(remote, 'SELECT * FROM imm_archived_sessions')
     : [];
   const known = local.query(`SELECT 1 FROM imm_sessions WHERE session_uuid=?
     UNION ALL SELECT 1 FROM imm_archived_sessions WHERE session_uuid=? LIMIT 1`);
   const overlappingDays = new Set<string>();
-  const overlappingMonths = new Set<string>();
+  // A late session can expire into a daily row below an existing monthly
+  // cutoff. Preserve its actual membership, even when another session from
+  // the same date was folded into the month earlier.
+  const isDaily = (row: (typeof identities)[number]) =>
+    Number(row.folded ?? 0) === 0 && dailyKeys.has(`${row.video_id}:${row.rollup_day}`);
+  const firstOverlap = new Map<string, number>();
   const copiedDays = new Set<string>();
   const copiedMonths = new Map<string, number>();
-  for (const { session_uuid, video_id, rollup_day } of identities) {
+  for (const identity of identities) {
+    const { session_uuid, video_id, rollup_day } = identity;
     if (!known.get(session_uuid, session_uuid)) continue;
-    overlappingDays.add(`${video_id}:${rollup_day}`);
-    overlappingMonths.add(`${video_id}:${toMonthKey(Number(rollup_day) * 86400000)}`);
+    if (isDaily(identity)) overlappingDays.add(`${video_id}:${rollup_day}`);
+    else {
+      const key = `${video_id}:${toMonthKey(Number(rollup_day) * 86400000)}`;
+      firstOverlap.set(key, Math.min(firstOverlap.get(key) ?? Infinity, Number(rollup_day)));
+    }
   }
 
   // Copy a monthly remainder only into an empty local month. It will be
@@ -84,7 +108,7 @@ export function copyRemoteOnlyRollups(
     const key = `${row.video_id}:${row.rollup_month}`;
     if (
       videoId === undefined ||
-      overlappingMonths.has(key) ||
+      (firstOverlap.get(key) ?? Infinity) <= Number(row.through_day) ||
       localMonth.get(videoId, row.rollup_month, videoId, row.rollup_month)
     )
       continue;
@@ -108,31 +132,23 @@ export function copyRemoteOnlyRollups(
   const monthCoversDay = local.query(
     'SELECT 1 FROM imm_archived_monthly WHERE video_id=? AND rollup_month=? AND through_day>=?',
   );
-  const rows = selectAll(
-    remote,
-    hasDaily ? 'SELECT * FROM imm_archived_daily' : LEGACY_ARCHIVE_SQL,
-  );
   const insertArchive = local.query(`INSERT OR IGNORE INTO imm_archived_daily
-    (rollup_day,video_id,total_sessions,total_active_min,total_lines_seen,total_tokens_seen,total_cards,lookups,hits)
-    VALUES(?,?,?,?,?,?,?,?,?)`);
+    (rollup_day,video_id,total_sessions,total_active_min,total_lines_seen,total_tokens_seen,total_cards,lookups,hits,legacy_hit_rate)
+    VALUES(?,?,?,?,?,?,?,?,?,?)`);
   const copied: RollupGroup[] = [];
-  const activeDays = new Set(
-    rows.length || copiedMonths.size
-      ? selectAll(
-          local,
-          `SELECT DISTINCT ${LOCAL_DAY_EXPR} AS day FROM imm_sessions WHERE ended_at_ms IS NOT NULL
-    UNION SELECT rollup_day FROM imm_archived_daily
-    UNION SELECT rollup_day FROM imm_archived_sessions`,
-        ).map((row) => Number(row.day))
-      : [],
-  );
+  const activeDays = rows.length || copiedMonths.size ? readActiveDays(local) : new Set<number>();
   const initialDays = activeDays.size;
   for (const row of rows) {
     const videoId = videoIdMap.get(Number(row.video_id));
     if (
       videoId === undefined ||
       overlappingDays.has(`${row.video_id}:${row.rollup_day}`) ||
-      monthCoversDay.get(videoId, toMonthKey(Number(row.rollup_day) * 86400000), row.rollup_day) ||
+      (!copiedMonths.has(`${row.video_id}:${toMonthKey(Number(row.rollup_day) * 86400000)}`) &&
+        monthCoversDay.get(
+          videoId,
+          toMonthKey(Number(row.rollup_day) * 86400000),
+          row.rollup_day,
+        )) ||
       localDailyExists.get(row.rollup_day, videoId) ||
       localDaySessions.get(videoId, row.rollup_day)
     )
@@ -148,6 +164,7 @@ export function copyRemoteOnlyRollups(
         row.total_cards,
         row.lookups ?? null,
         row.hits ?? null,
+        row.legacy_hit_rate ?? null,
       ).changes
     )
       continue;
@@ -158,16 +175,23 @@ export function copyRemoteOnlyRollups(
     summary.dailyRollupsCopied++;
   }
   const remember = local.query(
-    'INSERT OR IGNORE INTO imm_archived_sessions(session_uuid,video_id,rollup_day) VALUES(?,?,?)',
+    'INSERT OR IGNORE INTO imm_archived_sessions(session_uuid,video_id,rollup_day,folded,details_pending) VALUES(?,?,?,?,1)',
   );
-  for (const { session_uuid, video_id, rollup_day } of identities) {
+  for (const identity of identities) {
+    const { session_uuid, video_id, rollup_day } = identity;
     const through = copiedMonths.get(`${video_id}:${toMonthKey(Number(rollup_day) * 86400000)}`);
     if (
-      copiedDays.has(`${video_id}:${rollup_day}`) ||
-      (through !== undefined && Number(rollup_day) <= through)
+      isDaily(identity)
+        ? copiedDays.has(`${video_id}:${rollup_day}`)
+        : through !== undefined && Number(rollup_day) <= through
     ) {
       activeDays.add(Number(rollup_day));
-      remember.run(session_uuid, videoIdMap.get(Number(video_id)), rollup_day);
+      remember.run(
+        session_uuid,
+        videoIdMap.get(Number(video_id)),
+        rollup_day,
+        isDaily(identity) ? 0 : 1,
+      );
     }
   }
   if (activeDays.size > initialDays) {

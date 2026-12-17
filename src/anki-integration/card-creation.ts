@@ -212,7 +212,8 @@ export class CardCreationService {
       }
 
       const mpvClient = this.deps.getMpvClient();
-      if (!mpvClient || !mpvClient.currentVideoPath) {
+      const sourcePath = mpvClient?.currentVideoPath;
+      if (!mpvClient || !sourcePath) {
         this.deps.showOsdNotification('No video loaded');
         return;
       }
@@ -316,7 +317,7 @@ export class CardCreationService {
 
         const generateAudio = shouldGenerateAudio(config);
         const generateImage = shouldGenerateImage(config);
-        const mediaResolverOptions = this.getMediaResolverOptions();
+        const mediaResolverOptions = { ...this.getMediaResolverOptions(), sourcePath };
         const audioSourcePath = generateAudio
           ? await resolveMediaGenerationInput(mpvClient, 'audio', mediaResolverOptions)
           : null;
@@ -428,7 +429,8 @@ export class CardCreationService {
 
     try {
       const mpvClient = this.deps.getMpvClient();
-      if (!mpvClient || !mpvClient.currentVideoPath) {
+      const sourcePath = mpvClient?.currentVideoPath;
+      if (!mpvClient || !sourcePath) {
         this.deps.showOsdNotification('No video loaded');
         return;
       }
@@ -521,7 +523,7 @@ export class CardCreationService {
           try {
             const audioFilename = this.generateAudioFilename();
             const audioBuffer = await this.mediaGenerateAudio(
-              mpvClient.currentVideoPath,
+              sourcePath,
               startTime,
               endTime,
               exactReviewedRange ? 0 : undefined,
@@ -543,7 +545,7 @@ export class CardCreationService {
             const animatedLeadInSeconds = await this.deps.getAnimatedImageLeadInSeconds(noteInfo);
             const imageFilename = this.generateImageFilename();
             const imageBuffer = await this.generateImageBuffer(
-              mpvClient.currentVideoPath,
+              sourcePath,
               startTime,
               endTime,
               animatedLeadInSeconds,
@@ -605,7 +607,8 @@ export class CardCreationService {
     }
 
     const mpvClient = this.deps.getMpvClient();
-    if (!mpvClient || !mpvClient.currentVideoPath) {
+    const sourcePath = mpvClient?.currentVideoPath;
+    if (!mpvClient || !sourcePath) {
       this.deps.showOsdNotification('No video loaded');
       return false;
     }
@@ -654,7 +657,7 @@ export class CardCreationService {
         const config = this.deps.getConfig();
         const generateAudio = !skipMedia && shouldGenerateAudio(config);
         const generateImage = !skipMedia && shouldGenerateImage(config);
-        const mediaResolverOptions = this.getMediaResolverOptions();
+        const mediaResolverOptions = { ...this.getMediaResolverOptions(), sourcePath };
         const videoPath = generateImage
           ? await resolveMediaGenerationInput(mpvClient, 'video', mediaResolverOptions)
           : null;
@@ -808,8 +811,9 @@ export class CardCreationService {
             : undefined;
           this.deps.queuePendingYoutubeMediaUpdate?.({
             sourceUrl:
-              trimToNonEmptyString(await this.deps.getYoutubeMediaSourceUrl?.()) ??
-              mpvClient.currentVideoPath,
+              (sourcePath === mpvClient.currentVideoPath
+                ? trimToNonEmptyString(await this.deps.getYoutubeMediaSourceUrl?.())
+                : null) ?? sourcePath,
             noteId,
             startTime,
             endTime,

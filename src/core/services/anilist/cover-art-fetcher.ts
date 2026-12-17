@@ -138,7 +138,7 @@ export function createCoverArtFetcher(
     db: DatabaseSync,
     videoId: number,
     details: TmdbTitleDetails,
-    write: WriteCover,
+    write: (work: () => boolean) => Promise<boolean>,
   ): Promise<boolean> => {
     const coverBlob = details.posterUrl ? await downloadImage(details.posterUrl) : null;
     return write(() => {
@@ -222,18 +222,24 @@ export function createCoverArtFetcher(
       db,
       videoId,
       canonicalTitle,
-      write = async (work) => immediateTransaction(db, work),
+      commit = async (work) => immediateTransaction(db, work),
     ): Promise<boolean> {
-      const channel = db
-        .prepare(
-          `
-        SELECT 1 FROM imm_videos v
-        JOIN imm_anime a ON a.anime_id = v.anime_id
-        WHERE v.video_id = ? AND a.media_kind = 'youtube'
-      `,
-        )
-        .get(videoId);
-      if (channel) return false;
+      // Guard every asynchronous result, including negative cache writes.
+      const readAssignment = db.prepare(`
+        SELECT json_array(v.anime_id,v.anime_assignment_locked,a.media_kind,a.anilist_id,
+          a.tmdb_type,a.tmdb_id,m.anilist_id,m.cover_url,m.cover_blob_hash,m.fetched_at_ms) AS identity,
+          a.media_kind AS kind
+        FROM imm_videos v LEFT JOIN imm_anime a ON a.anime_id=v.anime_id
+        LEFT JOIN imm_media_art m ON m.video_id=v.video_id WHERE v.video_id=?`);
+      const assignment = () =>
+        readAssignment.get(videoId) as { identity: string; kind: string | null } | undefined;
+      const initial = assignment();
+      if (!initial || initial.kind === 'youtube') return false;
+      const write = (work: () => boolean | void) =>
+        commit(() => {
+          if (assignment()?.identity !== initial.identity) return false;
+          return work() ?? true;
+        });
       const existing = getCoverArt(db, videoId);
       if (existing?.coverBlob) {
         return true;
@@ -242,7 +248,7 @@ export function createCoverArtFetcher(
       if (existing?.coverUrl) {
         const coverBlob = await downloadImage(existing.coverUrl);
         if (coverBlob) {
-          await write(() =>
+          return write(() =>
             upsertCoverArt(db, videoId, {
               anilistId: existing.anilistId,
               coverUrl: existing.coverUrl,
@@ -252,7 +258,6 @@ export function createCoverArtFetcher(
               episodesTotal: existing.episodesTotal,
             }),
           );
-          return true;
         }
       }
 
@@ -363,7 +368,7 @@ export function createCoverArtFetcher(
         coverBlob = await downloadImage(coverUrl);
       }
 
-      await write(() => {
+      const saved = await write(() => {
         upsertCoverArt(db, videoId, {
           anilistId: selected.id,
           coverUrl,
@@ -383,6 +388,7 @@ export function createCoverArtFetcher(
         });
       });
 
+      if (!saved) return false;
       logger.info(
         'cover-art: cached art for videoId=%d anilistId=%d title="%s"',
         videoId,

@@ -425,3 +425,34 @@ for (const c of DUPLICATE_TRACKING_CASES) {
     assert.deepEqual(trackedDuplicates, c.expected);
   });
 }
+
+test('sentence mining keeps its original video when mpv reconnects during timing review', async () => {
+  const player = createCardCreationDeps().getMpvClient();
+  const inputs: string[] = [];
+  const service = new CardCreationService(
+    createCardCreationDeps({
+      getMpvClient: () => player,
+      getConfig: () =>
+        createAnkiConfig({
+          fields: { image: 'Picture' },
+          media: { generateAudio: true, generateImage: true },
+        }),
+      reviewMediaTiming: async () => {
+        player.currentVideoPath = '';
+        return { action: 'use-original' };
+      },
+      mediaGenerator: createFakeMediaGenerator({
+        generateAudio: async (input) => {
+          inputs.push(mediaInputPath(input));
+          return Buffer.from('audio');
+        },
+        generateScreenshot: async (input) => {
+          inputs.push(mediaInputPath(input));
+          return Buffer.from('image');
+        },
+      }),
+    }),
+  );
+  assert.equal(await service.createSentenceCard('字幕', 1, 2), true);
+  assert.deepEqual(inputs, ['/video.mp4', '/video.mp4']);
+});
