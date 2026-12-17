@@ -9,6 +9,7 @@ import {
   pruneRawRetention,
   pruneRollupRetention,
   toMonthKey,
+  rollupZoneChanged,
   runRollupMaintenance,
 } from './maintenance';
 import { ensureRollupArchive } from './rollup-archive';
@@ -455,6 +456,7 @@ test('an early schema 29 daily-only archive upgrades once without replacing expi
   const db = new Database(':memory:');
   try {
     ensureSchema(db);
+    runRollupMaintenance(db); // The early build already saved the current timezone.
     db.exec(`DROP TABLE imm_archived_sessions;
       DROP TABLE imm_archived_monthly;
       ALTER TABLE imm_archived_daily DROP COLUMN legacy_hit_rate;
@@ -463,11 +465,17 @@ test('an early schema 29 daily-only archive upgrades once without replacing expi
       INSERT INTO imm_daily_rollups(rollup_day,video_id,total_sessions,total_cards,lookup_hit_rate)
         VALUES(20458,1,1,5,0.75),(20459,1,1,2,0.5);`);
     ensureSchema(db);
+    assert.equal(rollupZoneChanged(db), true);
+    runRollupMaintenance(db);
+    assert.deepEqual(db.prepare('SELECT rollup_month,total_cards FROM imm_monthly_rollups').all(), [
+      { rollup_month: 202601, total_cards: 7 },
+    ]);
     // Recreating a missing sibling must not infer a new expired day.
     db.exec(`DROP TABLE imm_archived_sessions;
       INSERT INTO imm_daily_rollups(rollup_day,video_id,total_sessions,total_cards) VALUES(20460,1,1,9)`);
     ensureSchema(db);
     ensureSchema(db);
+    assert.equal(rollupZoneChanged(db), false);
     assert.deepEqual(
       db
         .prepare(
@@ -479,6 +487,26 @@ test('an early schema 29 daily-only archive upgrades once without replacing expi
         { total_cards: 2, lookups: null, hits: null, legacy_hit_rate: 0.5 },
       ],
     );
+  } finally {
+    db.close();
+  }
+});
+
+test('repairing only the monthly archive queues a rebuild even with a saved timezone', () => {
+  const db = new Database(':memory:');
+  try {
+    ensureSchema(db);
+    runRollupMaintenance(db);
+    db.exec(`DROP TABLE imm_archived_monthly;
+      INSERT INTO imm_videos(video_id,video_key,canonical_title,source_type,duration_ms) VALUES(1,'a','A',1,0);
+      INSERT INTO imm_monthly_rollups(rollup_month,video_id,total_sessions,total_cards) VALUES(202601,1,1,3)`);
+    ensureSchema(db);
+    assert.equal(rollupZoneChanged(db), true);
+    runRollupMaintenance(db);
+    assert.deepEqual(db.prepare('SELECT total_cards FROM imm_archived_monthly').all(), [
+      { total_cards: 3 },
+    ]);
+    assert.equal(rollupZoneChanged(db), false);
   } finally {
     db.close();
   }

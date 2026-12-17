@@ -68,7 +68,9 @@ expired counters into `imm_archived_daily` and then `imm_archived_monthly` as
 daily history expires. Each counter contributes once. Schema 29 infers older
 history from saved totals and retained sessions. Early schema 29 databases
 with only a daily archive keep their counters while setup adds missing
-columns and fills gaps once. Older rollups lack a timezone.
+columns and fills gaps once. Repairing historical totals queues a rebuild
+even if the saved timezone already matches the current one. Older rollups
+lack a timezone.
 The last processed sample can be a session's start time, so the cutoff
 includes that session. Later sessions count toward the saved period only
 if it was refreshed at or after their start, as can happen during sync.

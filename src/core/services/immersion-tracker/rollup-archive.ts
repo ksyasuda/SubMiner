@@ -288,7 +288,8 @@ function archiveLayout(db: Pick<DatabaseSync, 'prepare'>) {
   const columns = db.prepare('SELECT name FROM pragma_table_info(?)');
   const daily = columns.all('imm_archived_daily') as { name: string }[];
   const sessions = columns.all('imm_archived_sessions') as { name: string }[];
-  const hasMonthly = Boolean(columns.get('imm_archived_monthly'));
+  // libsql can reuse the preceding .all() result when switching to .get().
+  const hasMonthly = columns.all('imm_archived_monthly').length > 0;
   const hasRate = daily.some((column) => column.name === 'legacy_hit_rate');
   const hasFolded = sessions.some((column) => column.name === 'folded');
   const hasPending = sessions.some((column) => column.name === 'details_pending');
@@ -370,7 +371,7 @@ export function initializeRollupArchive(db: Pick<DatabaseSync, 'prepare'>): void
     // An incremental refresh cannot remove old dates, especially after
     // telemetry expires. Queue the normal background timezone rebuild.
     db.prepare(
-      "INSERT OR IGNORE INTO imm_rollup_state(state_key,state_value) VALUES('rollup_timezone','unknown')",
+      "INSERT OR REPLACE INTO imm_rollup_state(state_key,state_value) VALUES('rollup_timezone','unknown')",
     ).run();
   }
 }
