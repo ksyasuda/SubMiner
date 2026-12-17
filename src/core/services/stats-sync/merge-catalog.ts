@@ -141,7 +141,7 @@ export function mergeAnime(
        title_english = COALESCE(title_english, ?),
        title_native = COALESCE(title_native, ?),
        episodes_total = COALESCE(episodes_total, ?),
-       description = CASE WHEN ${localDescription} IS NULL THEN COALESCE(description, ?) END,
+       description = CASE WHEN ${localDescription} IS NULL THEN COALESCE(NULLIF(TRIM(description), ''), ?) END,
        tmdb_id = CASE WHEN anilist_id IS NULL THEN COALESCE(tmdb_id, ?) ELSE tmdb_id END,
        tmdb_type = CASE WHEN anilist_id IS NULL AND tmdb_id IS NULL THEN ? ELSE tmdb_type END,
        media_kind = CASE

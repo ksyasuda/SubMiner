@@ -2,6 +2,7 @@ import type {
   StatsAnilistSearchResult,
   StatsTmdbSearchResult,
 } from '../../types/stats-http-contract';
+import { AnilistNotFoundError } from './anilist/anilist-graphql';
 import type { AnilistQueryExecutor } from './anilist/season-resolver';
 import type { TmdbClient } from './tmdb/tmdb-client';
 
@@ -17,8 +18,11 @@ export async function searchAnime(query: string, execute: AnilistQueryExecutor) 
     const data = await execute<{ Media: Result | null }>(
       `query ($id:Int!) { Media(id:$id,type:ANIME){${fields}} }`,
       { id },
-    );
-    return data.Media?.id === id ? [data.Media] : [];
+    ).catch((error: unknown) => {
+      if (error instanceof AnilistNotFoundError) return null;
+      throw error;
+    });
+    return data?.Media?.id === id ? [data.Media] : [];
   }
   const data = await execute<{ Page: { media: Result[] } }>(
     `query ($search:String!) {

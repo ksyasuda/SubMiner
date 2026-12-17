@@ -6,13 +6,15 @@ import { detectImageContentType } from '../../core/services/cover-thumbnail';
 import { libraryDescription } from '../../shared/library-media';
 import type { Episode, EpisodeTitles, Show } from '../../home/types';
 import { mkdirSync } from 'node:fs';
-import { basename, dirname } from 'node:path';
+import { uniqueFolders } from './scan';
+import { basename, dirname, relative } from 'node:path';
 import { applyPragmas, ensureSchema } from '../../core/services/immersion-tracker/storage';
 import {
   pruneLibraryEntries,
   pruneLibraryPosters,
   catalogChanged,
   catalogVersion,
+  libraryFileMatch,
 } from '../../core/services/immersion-tracker/library-schema';
 import {
   publishHome,
@@ -89,14 +91,36 @@ export function openLibraryStore(dbPath: string, legacyPath?: string) {
     write(() => pruneLibraryPosters(db));
     db.exec('PRAGMA incremental_vacuum');
   }
+  const storedFolders = (
+    db.prepare('SELECT path FROM home_folders').all() as { path: string }[]
+  ).map((row) => row.path);
+  const folders = uniqueFolders(storedFolders);
+  if (storedFolders.some((dir) => !folders.has(dir))) {
+    write(() => {
+      for (const dir of storedFolders) {
+        if (folders.has(dir)) continue;
+        const root = [...folders].find((folder) => relative(folder, dir) === '')!;
+        db.prepare('INSERT OR IGNORE INTO home_folders VALUES (?)').run(root);
+        db.prepare(
+          'INSERT OR IGNORE INTO home_devices SELECT ?, device FROM home_devices WHERE path=?',
+        ).run(root, dir);
+        db.prepare('DELETE FROM home_devices WHERE path=?').run(dir);
+        db.prepare('DELETE FROM home_folders WHERE path=?').run(dir);
+      }
+    });
+  }
   const dataVersion = db.prepare('PRAGMA data_version');
+  // Keep numeric ordering for older profiles storing millisecond timestamps as text.
+  db.exec(
+    'CREATE INDEX IF NOT EXISTS idx_home_sessions ON imm_sessions(video_id, CAST(started_at_ms AS INTEGER) DESC, session_uuid DESC)',
+  );
   const history = db.prepare(`
-    SELECT f.key, v.source_path AS path, s.session_uuid AS session, v.watched,
+    SELECT f.key, COALESCE(f.path, v.source_path) AS path, s.session_uuid AS session, v.watched,
       CAST(s.started_at_ms AS INTEGER) AS started, v.parsed_title AS title, v.parsed_season AS season, v.parsed_episode AS episode,
       CAST(COALESCE(s.ended_media_ms, 0) / 1000 AS INTEGER) AS start,
       CAST((v.duration_ms + 999) / 1000 AS INTEGER) AS duration
     FROM imm_videos v
-    LEFT JOIN home_files f ON f.path = v.source_path
+    LEFT JOIN home_files f ON ${libraryFileMatch}
     LEFT JOIN imm_lifetime_media lm ON lm.video_id=v.video_id
     LEFT JOIN imm_sessions s ON s.session_id = (
       SELECT session_id FROM imm_sessions
@@ -112,7 +136,7 @@ export function openLibraryStore(dbPath: string, legacyPath?: string) {
   const importDismissal = db.prepare(`INSERT OR IGNORE INTO imm_watching_dismissals
     (show_key,session_uuid,started_at_ms,dismissed,updated_at_ms)
     SELECT f.key,s.session_uuid,s.started_at_ms,1,0 FROM imm_sessions s
-    JOIN imm_videos v ON v.video_id=s.video_id JOIN home_files f ON f.path=v.source_path
+    JOIN imm_videos v ON v.video_id=s.video_id JOIN home_files f ON ${libraryFileMatch}
     WHERE s.session_uuid=? AND f.key=?`);
   return {
     dataVersion: () => (dataVersion.get() as { data_version: number }).data_version,
@@ -225,17 +249,20 @@ export function openLibraryStore(dbPath: string, legacyPath?: string) {
       }
       return titles;
     },
-    saveEpisodeTitles(key: string, season: number, entry: EpisodeTitles | null) {
-      write(() => {
+    saveEpisodeTitles(key: string, season: number, entry: EpisodeTitles | null, expected?: number) {
+      return write(() => {
         const result = entry
           ? db
-              .prepare('INSERT OR REPLACE INTO library_episode_titles VALUES (?,?,?)')
+              .prepare(
+                `INSERT INTO library_episode_titles VALUES (?,?,?)
+                ON CONFLICT(key,season) DO UPDATE SET data=excluded.data WHERE data IS NOT excluded.data`,
+              )
               .run(key, season, JSON.stringify(entry))
           : db
               .prepare('DELETE FROM library_episode_titles WHERE key=? AND season=?')
               .run(key, season);
         if (result.changes) catalogChanged(db);
-      });
+      }, expected);
     },
     seasons() {
       const rows = db.prepare('SELECT key,season,data FROM library_seasons').all() as {
@@ -259,11 +286,7 @@ export function openLibraryStore(dbPath: string, legacyPath?: string) {
         publishHome(db, key, info, details ? undefined : season, season);
       });
     },
-    folders: new Set(
-      (db.prepare('SELECT path FROM home_folders').all() as { path: string }[]).map(
-        (row) => row.path,
-      ),
-    ),
+    folders,
     online: !db.prepare('SELECT 1 FROM home_preferences WHERE online=0').get(),
     setOnline(value: boolean) {
       db.prepare('INSERT OR REPLACE INTO home_preferences(rowid,online) VALUES(1,?)').run(

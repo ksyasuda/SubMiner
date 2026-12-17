@@ -83,39 +83,53 @@ export function createDbSnapshot(dbPath: string, outPath: string): void {
   if (!fs.existsSync(dbPath)) {
     throw new Error(`Stats database not found: ${dbPath}`);
   }
-  fs.rmSync(outPath, { force: true });
+  if (path.resolve(dbPath) === path.resolve(outPath))
+    throw new Error('Snapshot path must differ from the source');
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   withReadonlyWalRetry(dbPath, (options) => {
-    const db = openLibsqlSyncDb(dbPath, options);
+    const staging = fs.mkdtempSync(path.join(path.dirname(outPath), '.snapshot-'));
+    const file = path.join(staging, 'stats.sqlite');
     try {
-      assertMergeableSchema(db, 'Local');
-      db.query('VACUUM INTO ?').run(outPath);
-      // A sync snapshot carries watched titles, never the private Home file index.
-      if (tableExists(db, 'library_titles')) {
-        const snapshot = openLibsqlSyncDb(outPath, { readwrite: true });
-        try {
-          snapshot.exec(`BEGIN;
-            UPDATE imm_anime SET description=${catalogDescription}
-              WHERE description IS NULL AND anime_id IN (SELECT anime_id FROM library_bindings);
-            DROP VIEW library_descriptions;
-            DROP TABLE library_bindings;
-            DROP TABLE library_posters;
-            DROP TABLE library_titles;
-            DROP TABLE library_seasons;
-            DROP TABLE IF EXISTS library_episode_titles;
-            DROP TABLE library_revision;
-            DROP TABLE home_files;
-            DROP TABLE home_devices;
-            DROP TABLE home_preferences;
-            DROP TABLE home_folders;
-            DELETE FROM imm_cover_art_blobs WHERE blob_hash NOT IN (SELECT cover_blob_hash FROM imm_media_art WHERE cover_blob_hash IS NOT NULL);
-            COMMIT; VACUUM;`);
-        } finally {
-          snapshot.close();
-        }
+      const db = openLibsqlSyncDb(dbPath, options);
+      try {
+        assertMergeableSchema(db, 'Local');
+        db.query('VACUUM INTO ?').run(file);
+      } finally {
+        db.close();
       }
+      const snapshot = openLibsqlSyncDb(file, { readwrite: true });
+      try {
+        snapshot.exec('BEGIN');
+        if (
+          tableExists(snapshot, 'library_bindings') &&
+          snapshot.query("SELECT 1 FROM sqlite_master WHERE name='library_descriptions'").get()
+        ) {
+          snapshot.exec(`UPDATE imm_anime SET description=${catalogDescription}
+            WHERE NULLIF(TRIM(description), '') IS NULL AND anime_id IN (SELECT anime_id FROM library_bindings)`);
+        }
+        snapshot.exec(`DROP VIEW IF EXISTS library_descriptions;
+          DROP TABLE IF EXISTS library_bindings;
+          DROP TABLE IF EXISTS library_posters;
+          DROP TABLE IF EXISTS library_titles;
+          DROP TABLE IF EXISTS library_seasons;
+          DROP TABLE IF EXISTS library_episode_titles;
+          DROP TABLE IF EXISTS library_revision;
+          DROP TABLE IF EXISTS home_files;
+          DROP TABLE IF EXISTS home_devices;
+          DROP TABLE IF EXISTS home_preferences;
+          DROP TABLE IF EXISTS home_folders;
+          DROP INDEX IF EXISTS idx_home_sessions;`);
+        if (tableExists(snapshot, 'imm_cover_art_blobs') && tableExists(snapshot, 'imm_media_art'))
+          snapshot.exec(
+            'DELETE FROM imm_cover_art_blobs WHERE blob_hash NOT IN (SELECT cover_blob_hash FROM imm_media_art WHERE cover_blob_hash IS NOT NULL)',
+          );
+        snapshot.exec('COMMIT; VACUUM;');
+      } finally {
+        snapshot.close();
+      }
+      fs.renameSync(file, outPath);
     } finally {
-      db.close();
+      fs.rmSync(staging, { recursive: true, force: true });
     }
   });
 }

@@ -379,9 +379,18 @@ function render(): void {
 
 configureSettingsControls({ requestRender: render });
 
-async function loadSnapshot(): Promise<void> {
-  clearStatus();
+async function loadSnapshot(refresh = false): Promise<void> {
+  const previous = state.snapshot;
+  if (!refresh) clearStatus();
   const snapshot = await window.configSettingsAPI.getSnapshot();
+  if (
+    refresh &&
+    (state.snapshot !== previous ||
+      getDirtyCount() ||
+      state.inputErrors.size ||
+      JSON.stringify(snapshot) === JSON.stringify(previous))
+  )
+    return;
   state.snapshot = snapshot;
   state.draft = createSettingsDraft(snapshot.values);
   initializeSettingsControls(snapshot.values);
@@ -438,6 +447,11 @@ dom.saveButton.addEventListener('click', () => {
 
 const ready = loadSnapshot().catch((error) => {
   setStatus(error instanceof Error ? error.message : 'Failed to load settings', 'error');
+});
+
+window.addEventListener('focus', () => {
+  if (state.snapshot && !getDirtyCount() && !state.inputErrors.size)
+    void loadSnapshot(true).catch(() => setStatus('Could not refresh settings.', 'error'));
 });
 
 window.configSettingsAPI.onOpenAnkiSetup(() => {

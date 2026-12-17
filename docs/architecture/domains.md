@@ -9,6 +9,7 @@ Read when: finding the assembly, service or contract to change
 
 ## Runtime entry points
 
+- [Desktop Home](../../src/main/home/window.ts) opens with `subminer app`. [Home](../../src/main/home/) owns tabs, folder scanning, matching and playback selection. Its [renderer](../../src/home/) receives library updates through window-scoped IPC.
 - [Desktop entry](../../src/main-entry.ts) and [composition root](../../src/main.ts)
 - [Launcher CLI](../../launcher/main.ts) and `launcher/commands/`
 - [mpv Lua plugin](../../plugin/subminer/main.lua)

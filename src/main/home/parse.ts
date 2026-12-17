@@ -12,7 +12,7 @@ import type { Identity } from '../../home/types';
 
 export type Parsed = Identity & { episode: number | null; label?: string };
 const run = promisify(execFile);
-const episodeMarker = /(?:^|[ ._\-\[])(?:s(\d{1,3})[ ._-]*e|(\d{1,2})x)(\d{1,4})(?!\d)/i;
+const episodeMarker = /(?:^|[ ._\-\[])(?:s(\d{1,3})[ ._-]*e|(?<!\[)(\d{1,2})x)(\d{1,4})(?!\d)/i;
 
 export function isVideoExtra(stem: string) {
   if (!/-\s*(?:trailer|featurette|behindthescenes|deletedscene|interview|sample)\d*$/i.test(stem))
@@ -60,6 +60,7 @@ export async function embeddedTitle(file: string) {
       'format_tags=title',
       '-of',
       'default=nw=1:nk=1',
+      '-i',
       file,
     ],
     { timeout: 4000, maxBuffer: 4096, windowsHide: true },
@@ -107,7 +108,8 @@ function explicit(file: string, series: string | null, season: number | null): P
       const suffix = cleaned.slice(title.length).trim();
       const number = /^(\d{1,3})(?:v\d+)?(?:$|[ _-])/.exec(suffix);
       if (number) return { title, season, episode: Number(number[1]) };
-      if (/^\d/.test(title)) return { title, season, episode: null };
+      if (/^\d/.test(title) && !/\s\d{2,3}(?:v\d+)?$/i.test(suffix))
+        return { title, season, episode: null };
     }
     const numbered = /^(.+?)\s+(\d{2,3})(?:v\d+)?$/i.exec(cleaned);
     if (

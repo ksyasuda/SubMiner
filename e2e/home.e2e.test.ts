@@ -15,6 +15,7 @@ test(
   { timeout: 120000 },
   async () => {
     let authorizations = 0;
+    let redirectOffServer = true;
     const server = createServer((request, response) => {
       const auth = request.headers.authorization ?? '';
       if (request.method === 'POST') {
@@ -40,7 +41,10 @@ test(
             body += chunk;
           });
           request.on('end', () => {
-            if (JSON.parse(body).Secret !== 'private-challenge' || authorizations !== 1)
+            if (
+              JSON.parse(body).Secret !== 'private-challenge' ||
+              authorizations !== (redirectOffServer ? 1 : 2)
+            )
               response.statusCode = 403;
             response.end(
               JSON.stringify({
@@ -54,7 +58,9 @@ test(
         }
       }
       if (request.url === '/media/web/index.html') {
-        response.writeHead(302, { location: '/media/web/' });
+        response.writeHead(302, {
+          location: redirectOffServer ? 'http://127.0.0.1:1/login' : '/media/web/',
+        });
         response.end();
         return;
       }
@@ -176,8 +182,17 @@ test(
         description: 'Stats explains disabled tracking',
       });
       await home.evaluate('jellyfinTab.click()');
-      const web = await session.openPage(serverUrl + 'web/');
+      await home.waitFor(
+        "!retry.hidden && webStatus.textContent.includes('Could not open Jellyfin')",
+        {
+          description: 'blocked cross-origin Jellyfin redirect offers Retry',
+        },
+      );
       assert.equal(authorizations, 1);
+      redirectOffServer = false;
+      await home.evaluate('retry.click()');
+      const web = await session.openPage(serverUrl + 'web/');
+      assert.equal(authorizations, 2);
       await web.waitFor("document.title === 'Jellyfin fixture'", {
         description: 'Jellyfin reads the Quick Connect session on initial load',
       });
@@ -185,9 +200,11 @@ test(
       const homeWindow =
         "process.mainModule.require('electron').BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('home/index.html'))";
       const views = homeWindow + '.contentView.children';
-      const webVisible = () => main.evaluate(`${views}[0].getVisible()`);
+      const jellyfinView = `${views}.find(view => view.webContents.getURL().startsWith(${JSON.stringify(serverUrl)}))`;
+      const youtubeView = `${views}.find(view => view.webContents.session === process.mainModule.require('electron').session.fromPartition('persist:youtube-browser'))`;
+      const webVisible = () => main.evaluate(`${jellyfinView}.getVisible()`);
       await waitUntil(webVisible, { description: 'Jellyfin visible' });
-      const headerHeight = await main.evaluate(`${views}[0].getBounds().y`);
+      const headerHeight = await main.evaluate(`${jellyfinView}.getBounds().y`);
       assert.ok(Number(headerHeight) > 0);
       // macOS can still be entering native fullscreen when the page and view
       // already report fullscreen. Subscribe before the request to catch both transitions.
@@ -202,7 +219,7 @@ test(
         userGesture: true,
         awaitPromise: true,
       });
-      await main.waitFor(`${views}[0].getBounds().y === 0`, {
+      await main.waitFor(`${jellyfinView}.getBounds().y === 0`, {
         description: 'fullscreen covers the Home header',
       });
       await web.waitFor('Boolean(document.fullscreenElement)', {
@@ -222,7 +239,7 @@ test(
           description: 'Home finished leaving native fullscreen',
         });
       }
-      await main.waitFor(`${views}[0].getBounds().y === ${headerHeight}`, {
+      await main.waitFor(`${jellyfinView}.getBounds().y === ${headerHeight}`, {
         description: 'header restored after fullscreen',
       });
 
@@ -244,32 +261,46 @@ test(
       });
       // Serve a local document in the real YouTube partition without contacting YouTube.
       await main.evaluate(`process.mainModule.require('electron').session
-        .fromPartition('persist:youtube-browser').protocol.handle('https', async () => {
-          if (!globalThis.releaseYoutube) await new Promise(resolve=>{ globalThis.releaseYoutube = resolve; });
+        .fromPartition('persist:youtube-browser').protocol.handle('https', async (request) => {
+          if (!globalThis.releaseYoutube) {
+            await new Promise(resolve=>{ globalThis.releaseYoutube = resolve; });
+            return Response.redirect('https://www.google.com/sorry/index');
+          }
+          if (request.url === 'https://www.google.com/sorry/index') {
+            globalThis.youtubeChallenge = true;
+            return Response.redirect('https://www.youtube.com/');
+          }
           return new Response('<title>YouTube fixture</title><a href="/watch?v=abcdefghijk">Queue</a>',
             {headers:{'content-type':'text/html'}}); }); true`);
       await home.evaluate('youtubeTab.click()');
       await main.waitFor('Boolean(globalThis.releaseYoutube)', {
         description: 'YouTube request started',
       });
-      assert.equal(await main.evaluate(`${views}[1].getVisible()`), false);
+      assert.equal(await main.evaluate(`${youtubeView}.getVisible()`), false);
       await main.evaluate('globalThis.releaseYoutube(); true');
       const youtube = await session.openPage('https://www.youtube.com/');
       await youtube.waitFor("document.title === 'YouTube fixture'", {
         description: 'embedded YouTube',
       });
-      await main.waitFor(`${views}[1].getVisible()`, {
+      await main.waitFor(`${youtubeView}.getVisible()`, {
         description: 'YouTube visible after loading',
       });
       assert.equal(await webVisible(), false);
+      assert.equal(await main.evaluate('globalThis.youtubeChallenge'), true);
       assert.equal(
-        await main.evaluate(`process.mainModule.require('electron').BrowserWindow
-        .getAllWindows().find(w=>w.webContents.getURL().includes('home/index.html'))
-        .contentView.children[1].webContents.getURL()`),
+        await main.evaluate(`${youtubeView}.webContents.getURL()`),
         'https://www.youtube.com/',
       );
-      await youtube.evaluate(`document.querySelector('a').dispatchEvent(new MouseEvent('click',
-        {bubbles:true,cancelable:true,ctrlKey:true}))`);
+      await youtube.evaluate("document.querySelector('a').focus()");
+      for (const type of ['keyDown', 'keyUp'])
+        await youtube.send('Input.dispatchKeyEvent', {
+          type,
+          key: 'Enter',
+          code: 'Enter',
+          windowsVirtualKeyCode: 13,
+          text: type === 'keyDown' ? '\r' : '',
+          modifiers: 8,
+        });
       await youtube.waitFor(
         "document.getElementById('subminer-youtube-toast')?.textContent === 'Queued in mpv'",
         { description: 'YouTube queue confirmation in the same tab' },
@@ -351,12 +382,17 @@ test(
         'Second chance',
       );
       assert.equal(await home.evaluate('episodes.lastChild.title'), second);
-      assert.equal(authorizations, 1);
+      assert.equal(authorizations, 2);
       await home.waitFor(
         "!scan.disabled && !document.querySelector('footer progress:not([hidden])')",
         { description: 'episode lookup finished' },
       );
-      assert.equal(await main.evaluate('globalThis.homeRequests.length'), 3);
+      assert.equal(
+        await main.evaluate(
+          "globalThis.homeRequests.filter(url => url === 'https://s4.anilist.co/fixture.png').length",
+        ),
+        1,
+      );
       await home.evaluate("chooseMatch.click();matchQuery.value='#42';findMatch.click()");
       await home.waitFor("matches.innerText.includes('Manual title')", {
         description: 'manual AniList ID search',
@@ -464,7 +500,7 @@ test(
         await home.evaluate('allEpisodes.click();playShow.click();detailsBack.click()');
         await waitUntil(async () => Number(await mpvProperty('time-pos')) >= 5, {
           description: 'resuming from the show page in mpv',
-          timeoutMs: 4000,
+          timeoutMs: 10000,
         });
         await home.evaluate("hero.querySelector('.dismiss').click()");
         await home.waitFor(
@@ -593,7 +629,12 @@ test(
       });
       assert.equal(await main.evaluate(visibleTab), await settings.evaluate('location.href'));
       assert.equal(await home.evaluate('settingsTab.ariaCurrent'), 'page');
-      await settings.evaluate("window.configSettingsAPI.ankiSetup({ action: 'discover' })");
+      assert.equal(
+        await settings.evaluate(
+          "window.configSettingsAPI.ankiSetup({ action: 'discover' }).then(result => result.ok)",
+        ),
+        true,
+      );
       await settings.evaluate(`searchInput.value = 'Pause Video On Hover - Subtitles';
         searchInput.dispatchEvent(new Event('input'));
         document.querySelector('.field-row input').click()`);

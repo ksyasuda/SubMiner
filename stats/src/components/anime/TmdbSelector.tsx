@@ -85,6 +85,7 @@ export function TmdbSelector({ animeId, initialQuery, onClose, onLinked }: TmdbS
           </div>
           <input
             ref={inputRef}
+            disabled={linking !== null}
             type="text"
             value={query}
             onChange={(e) => handleInput(e.target.value)}

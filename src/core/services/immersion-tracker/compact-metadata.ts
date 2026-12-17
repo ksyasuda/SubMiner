@@ -54,6 +54,12 @@ export async function compactStoredCovers(
         db.exec('RELEASE shrink_cover');
       } catch (error) {
         db.exec('ROLLBACK TO shrink_cover; RELEASE shrink_cover');
+        if (
+          error instanceof Error &&
+          (('code' in error && String(error.code).startsWith('SQLITE_BUSY')) ||
+            error.message.includes('database is locked'))
+        )
+          continue;
         throw error;
       }
     }

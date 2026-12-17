@@ -283,6 +283,7 @@ export function createTmdbClient(deps: {
     params: Record<string, string>,
     signal?: AbortSignal,
   ): Promise<T | null> {
+    signal?.throwIfAborted();
     const apiKey = await deps.resolveApiKey();
     if (!apiKey) throw new TmdbApiKeyMissingError();
     const url = new URL(`${baseUrl}${path}`);
@@ -306,7 +307,10 @@ export function createTmdbClient(deps: {
     });
     if (res.status === 429) {
       const seconds = Number(res.headers.get('retry-after'));
-      nextRequest = Date.now() + (seconds > 0 ? seconds : 60) * 1000;
+      nextRequest = Math.max(
+        nextRequest,
+        Date.now() + (Number.isFinite(seconds) && seconds > 0 ? seconds : 60) * 1000,
+      );
     }
     if (res.status === 404) return null;
     if (!res.ok) {

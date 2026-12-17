@@ -145,7 +145,7 @@ test('legacy Jellyfin sessions accept equivalent host names and default ports', 
     getEnv: () => undefined,
   });
   assert.equal(getConfig().accessToken, 'saved');
-  for (const suffix of ['/web/', '/web/index.html']) {
+  for (const suffix of ['/web/', '/web/index.html', '/web/index.html?lang=en#!/home.html']) {
     config.serverUrl = 'https://example.org/media' + suffix;
     assert.equal(getConfig().serverUrl, 'https://example.org/media');
     assert.equal(getConfig().accessToken, 'saved');

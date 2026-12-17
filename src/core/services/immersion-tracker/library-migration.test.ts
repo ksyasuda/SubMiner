@@ -275,10 +275,16 @@ test('an early v28 profile gains the episode cache once without rebuilding the c
   const db = new Database(':memory:');
   try {
     ensureSchema(db);
+    const pathIndex = () =>
+      !!db
+        .prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='home_path_nocase'")
+        .get();
+    assert.equal(pathIndex(), process.platform === 'win32');
     db.exec(
-      "DROP TABLE library_episode_titles; INSERT INTO library_titles(key,data) VALUES ('existing','null')",
+      "DROP INDEX IF EXISTS home_path_nocase; DROP TABLE library_episode_titles; INSERT INTO library_titles(key,data) VALUES ('existing','null')",
     );
     ensureSchema(db);
+    assert.equal(pathIndex(), process.platform === 'win32');
     db.exec("INSERT INTO library_episode_titles VALUES('existing',2,'{}')");
     ensureSchema(db);
     assert.ok(

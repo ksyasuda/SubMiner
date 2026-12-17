@@ -1,5 +1,5 @@
 import { libraryCategory } from '../../../../src/shared/library-media';
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useState, useRef } from 'react';
 import { formatDuration, formatNumber, formatRelativeDate } from '../../lib/formatters';
 import { apiClient } from '../../lib/api-client';
 import { confirmEpisodeDelete } from '../../lib/delete-confirm';
@@ -42,8 +42,13 @@ export function EpisodeList({
   const isYoutube = mediaKind === 'youtube';
   const [expandedVideoId, setExpandedVideoId] = useState<number | null>(null);
   const [episodes, setEpisodes] = useState(initialEpisodes);
+  const pending = useRef(new Map<number, number>());
   useEffect(() => {
-    setEpisodes(initialEpisodes);
+    setEpisodes(
+      initialEpisodes.map((ep) =>
+        pending.current.has(ep.videoId) ? { ...ep, watched: pending.current.get(ep.videoId)! } : ep,
+      ),
+    );
   }, [initialEpisodes]);
   const [movingEpisode, setMovingEpisode] = useState<AnimeEpisode | null>(null);
   const [moveTargetId, setMoveTargetId] = useState<number | null>(null);
@@ -53,7 +58,8 @@ export function EpisodeList({
   if (episodes.length === 0) return null;
   const category = (ep: AnimeEpisode) =>
     isYoutube ? 'episode' : movie ? 'movie' : libraryCategory(ep.canonicalTitle, ep.season);
-  const hasCredits = episodes.some((ep) => category(ep) === 'credits');
+  const onlyCredits = episodes.every((ep) => category(ep) === 'credits');
+  const hasCredits = !onlyCredits && episodes.some((ep) => category(ep) === 'credits');
   const sections = {
     episode: 'Episodes',
     movie: 'Movies',
@@ -61,7 +67,7 @@ export function EpisodeList({
     credits: 'Opening & ending credits',
   };
   const sorted = episodes
-    .filter((ep) => showCredits || category(ep) !== 'credits')
+    .filter((ep) => onlyCredits || showCredits || category(ep) !== 'credits')
     .sort((a, b) => {
       const order = Object.keys(sections);
       if (category(a) !== category(b))
@@ -73,7 +79,9 @@ export function EpisodeList({
     });
 
   const toggleWatched = async (videoId: number, currentWatched: number) => {
+    if (pending.current.has(videoId)) return;
     const newWatched = currentWatched ? 0 : 1;
+    pending.current.set(videoId, newWatched);
     setEpisodes((prev) =>
       prev.map((ep) => (ep.videoId === videoId ? { ...ep, watched: newWatched } : ep)),
     );
@@ -83,6 +91,8 @@ export function EpisodeList({
       setEpisodes((prev) =>
         prev.map((ep) => (ep.videoId === videoId ? { ...ep, watched: currentWatched } : ep)),
       );
+    } finally {
+      pending.current.delete(videoId);
     }
   };
 
@@ -110,19 +120,27 @@ export function EpisodeList({
     }
   };
 
-  const watchedCount = episodes.filter((ep) => ep.watched).length;
+  const watchedCount = sorted.filter((ep) => ep.watched).length;
 
   return (
     <div className="bg-ctp-surface0 border border-ctp-surface1 rounded-lg p-4">
       <div className="flex items-center justify-between mb-3">
-        <h3 className="text-sm font-semibold text-ctp-text">{isYoutube ? 'Videos' : 'Episodes'}</h3>
+        <h3 className="text-sm font-semibold text-ctp-text">
+          {isYoutube
+            ? 'Videos'
+            : onlyCredits
+              ? sections.credits
+              : movie
+                ? sections.movie
+                : sections.episode}
+        </h3>
         {hasCredits && (
           <button className="text-xs text-ctp-blue" onClick={() => setShowCredits(!showCredits)}>
             {showCredits ? 'Hide credits' : 'Show credits'}
           </button>
         )}
         <span className="text-xs text-ctp-overlay2">
-          {watchedCount}/{episodes.length} watched
+          {watchedCount}/{sorted.length} watched
         </span>
       </div>
       <div className="overflow-x-auto">
@@ -153,7 +171,9 @@ export function EpisodeList({
 
               return (
                 <Fragment key={ep.videoId}>
-                  {category(ep) !== 'episode' &&
+                  {!movie &&
+                    !onlyCredits &&
+                    category(ep) !== 'episode' &&
                     (!idx || category(sorted[idx - 1]!) !== category(ep)) && (
                       <tr>
                         <th colSpan={9} className="text-left pt-4 pb-2 text-ctp-overlay2">

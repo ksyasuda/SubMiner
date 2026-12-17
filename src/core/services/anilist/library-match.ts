@@ -72,13 +72,14 @@ export function libraryAnchor(
     if (!options.allowSubtitle || target.length < 6) return null;
     const prefixes = ranked.flatMap(({ media }) => {
       const subtitles = Object.values(media.title ?? {}).flatMap((name) => {
-        const parts = name?.split(/[:：]/, 2);
+        const parts = name?.split(/[:：]/);
         return parts?.[1] && normalizeTitleIdentity(lookupTitle(parts[0]!).title) === target
-          ? [parts[1]]
+          ? [parts.slice(1).join(':')]
           : [];
       });
       return subtitles.length ? [{ media, subtitles }] : [];
     });
+    if (prefixes.length > 1) options.onAmbiguous?.();
     if (prefixes.length !== 1) return null;
     const { media, subtitles } = prefixes[0]!;
     return subtitles.some((subtitle) => !/\d|\b(?:season|part|cour|II|III|IV)\b/i.test(subtitle))

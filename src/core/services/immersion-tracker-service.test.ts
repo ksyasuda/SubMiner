@@ -3903,7 +3903,7 @@ test('reassignAnimeAnilist deduplicates cover blobs and getCoverArt remains comp
   const dbPath = makeDbPath();
   let tracker: ImmersionTrackerService | null = null;
   const originalFetch = globalThis.fetch;
-  const sharedCoverBlob = Buffer.from([1, 2, 3, 4, 5, 6, 7, 8]);
+  const sharedCoverBlob = Buffer.from([255, 216, 255, 1, 2, 3, 4, 5, 6, 7, 8]);
 
   try {
     globalThis.fetch = async () =>
@@ -3966,7 +3966,7 @@ test('reassignAnimeAnilist deduplicates cover blobs and getCoverArt remains comp
       titleRomaji: 'Little Witch Academia',
       titleEnglish: 'Little Witch Academia',
       episodesTotal: 25,
-      coverUrl: 'https://example.com/lwa.jpg',
+      coverUrl: 'https://s4.anilist.co/lwa.jpg',
     });
 
     const blobRows = privateApi.db
@@ -4012,8 +4012,8 @@ test('reassignAnimeAnilist replaces stale cover blobs when the AniList cover cha
   const dbPath = makeDbPath();
   let tracker: ImmersionTrackerService | null = null;
   const originalFetch = globalThis.fetch;
-  const initialCoverBlob = Buffer.from([1, 2, 3, 4]);
-  const replacementCoverBlob = Buffer.from([9, 8, 7, 6]);
+  const initialCoverBlob = Buffer.from([255, 216, 255, 1, 2, 3, 4]);
+  const replacementCoverBlob = Buffer.from([255, 216, 255, 9, 8, 7, 6]);
   let fetchCallCount = 0;
 
   try {
@@ -4078,13 +4078,13 @@ test('reassignAnimeAnilist replaces stale cover blobs when the AniList cover cha
     await tracker.reassignAnimeAnilist(1, {
       anilistId: 33489,
       titleRomaji: 'Little Witch Academia',
-      coverUrl: 'https://example.com/lwa-old.jpg',
+      coverUrl: 'https://s4.anilist.co/lwa-old.jpg',
     });
 
     await tracker.reassignAnimeAnilist(1, {
       anilistId: 100526,
       titleRomaji: 'Otome Game Sekai wa Mob ni Kibishii Sekai desu',
-      coverUrl: 'https://example.com/mobseka-new.jpg',
+      coverUrl: 'https://s4.anilist.co/mobseka-new.jpg',
     });
 
     const mediaRows = privateApi.db
@@ -4113,7 +4113,7 @@ test('reassignAnimeAnilist replaces stale cover blobs when the AniList cover cha
     assert.equal(fetchCallCount, 2);
     assert.equal(mediaRows.length, 2);
     assert.equal(mediaRows[0]?.anilistId, 100526);
-    assert.equal(mediaRows[0]?.coverUrl, 'https://example.com/mobseka-new.jpg');
+    assert.equal(mediaRows[0]?.coverUrl, 'https://s4.anilist.co/mobseka-new.jpg');
     assert.equal(mediaRows[0]?.coverBlobHash, mediaRows[1]?.coverBlobHash);
     assert.equal(blobRows.length, 1);
     assert.deepEqual(
@@ -5416,13 +5416,13 @@ for (const provider of ['anilist', 'tmdb'] as const) {
         description: 'New description',
         episodesTotal: 10,
       };
-      globalThis.fetch = async () => new Response(new Uint8Array([1, 2, 3]));
+      globalThis.fetch = async () => new Response(new Uint8Array([255, 216, 255, 1]));
       if (provider === 'anilist') {
-        await tracker.reassignAnimeTmdb(1, { ...tmdb, posterUrl: 'https://images.test/old' });
+        await tracker.reassignAnimeTmdb(1, { ...tmdb, posterUrl: 'https://image.tmdb.org/old' });
       } else {
         await tracker.reassignAnimeAnilist(1, {
           anilistId: 42,
-          coverUrl: 'https://images.test/old',
+          coverUrl: 'https://s4.anilist.co/old',
         });
       }
       assert.equal(await tracker.hasAnime(1), true);
@@ -5441,16 +5441,24 @@ for (const provider of ['anilist', 'tmdb'] as const) {
         provider === 'anilist'
           ? tracker!.reassignAnimeAnilist(1, { anilistId: 99, coverUrl: url })
           : tracker!.reassignAnimeTmdb(1, { ...tmdb, posterUrl: url });
-      for (const failure of ['http', 'network']) {
+      const url =
+        provider === 'anilist' ? 'https://s4.anilist.co/new' : 'https://image.tmdb.org/new';
+      for (const failure of ['http', 'network', 'invalid', 'oversized']) {
         globalThis.fetch = async () => {
+          if (failure === 'invalid')
+            return new Response('not an image', { headers: { 'Content-Type': 'image/png' } });
+          if (failure === 'oversized')
+            return new Response(new Uint8Array([255, 216, 255]), {
+              headers: { 'Content-Length': '15000000' },
+            });
           if (failure === 'network') throw new Error('offline');
           return new Response(null, { status: 503 });
         };
-        await assert.rejects(reassign('https://images.test/new'));
+        await assert.rejects(reassign(url));
         assert.equal(snapshot(readMetadata()), snapshot(before));
         assert.equal(snapshot(await tracker.getAnimeCoverArt(1)), snapshot(oldArt));
       }
-      globalThis.fetch = async () => new Response(new Uint8Array([9, 8, 7]));
+      globalThis.fetch = async () => new Response(new Uint8Array([255, 216, 255, 9]));
       if (provider === 'anilist') {
         // Retained sessions without lifetime summaries exercise the bootstrap
         // inside the reassignment transaction.
@@ -5458,7 +5466,7 @@ for (const provider of ['anilist', 'tmdb'] as const) {
           status, active_watched_ms, CREATED_DATE, LAST_UPDATE_DATE)
           VALUES ('retained-session', 1, '1000', '2000', 2, 1000, 1000, 2000)`);
       }
-      await reassign('https://images.test/new');
+      await reassign(url);
       const detail = readMetadata();
       assert.equal(detail.media_kind, provider === 'anilist' ? 'anime' : 'live_action');
       assert.equal(detail.anilist_id, provider === 'anilist' ? 99 : null);
@@ -5468,7 +5476,7 @@ for (const provider of ['anilist', 'tmdb'] as const) {
       }
       assert.deepEqual(
         new Uint8Array((await tracker.getAnimeCoverArt(1))!.coverBlob!),
-        new Uint8Array([9, 8, 7]),
+        new Uint8Array([255, 216, 255, 9]),
       );
       await reassign(null);
       assert.equal(await tracker.getAnimeCoverArt(1), null);

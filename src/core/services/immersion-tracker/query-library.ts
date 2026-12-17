@@ -3,6 +3,7 @@ import {
   libraryDescription,
   localEpisodeLabel,
 } from '../../../shared/library-media';
+import { libraryFileMatch } from './library-schema';
 import type { DatabaseSync } from './sqlite';
 import type {
   AnimeAnilistEntryRow,
@@ -187,7 +188,7 @@ export function getAnimeEpisodes(db: DatabaseSync, animeId: number): AnimeEpisod
       COALESCE(SUM(COALESCE(asm.yomitanLookupCount, s.yomitan_lookup_count, 0)), 0) AS totalYomitanLookupCount,
       MAX(s.started_at_ms) AS lastWatchedMs
     FROM imm_videos v
-    LEFT JOIN home_files f ON f.path = v.source_path
+    LEFT JOIN home_files f ON ${libraryFileMatch}
     LEFT JOIN library_episode_titles et ON et.key=f.key AND et.season=COALESCE(f.season,1)
     LEFT JOIN imm_sessions s ON s.video_id = v.video_id
     LEFT JOIN active_session_metrics asm ON asm.sessionId = s.session_id

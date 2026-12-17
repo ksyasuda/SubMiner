@@ -38,6 +38,8 @@ test('library matching rejects unrelated hits, ambiguous aliases and close fuzzy
   assert.equal(libraryAnchor('Frieren', [series], { allowSubtitle: true }), series);
   assert.equal(libraryAnchor('Frieren', [series, sequel], { allowSubtitle: true }), null);
   assert.equal(libraryAnchor('Frieren', [sequel], { allowSubtitle: true }), null);
+  const nested = { ...series, title: { english: 'Frieren: Beyond: Season 2' } };
+  assert.equal(libraryAnchor('Frieren', [nested], { allowSubtitle: true }), null);
   const dated = { ...series, title: { english: 'Frieren (2023): Beyond Journey’s End' } };
   assert.equal(libraryAnchor('Frieren', [dated], { allowSubtitle: true }), dated);
   const match = await resolveAnilistSeasonMedia(

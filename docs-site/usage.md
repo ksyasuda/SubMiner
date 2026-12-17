@@ -31,7 +31,7 @@ Choose **Remove**, or **×** on a poster, to hide a show until you watch it agai
 
 Open **Stats** to use the [immersion dashboard](/immersion-tracking#open-the-dashboard) inside Home. Switching tabs keeps your place in the dashboard.
 
-Open [**Settings**](/configuration#settings) to edit your configuration inside Home. Switching tabs keeps unsaved edits until you close Home. Click the SubMiner logo or name in the top left to return to the **Home** tab.
+Open [**Settings**](/configuration#settings) to edit your configuration inside Home. Switching tabs keeps unsaved edits until you close Home. If you have no pending edits, returning to Settings picks up changes made elsewhere. Click the SubMiner logo or name in the top left to return to the **Home** tab.
 
 Use **Open video** or **Paste URL** to play something else. The [YouTube](/youtube-integration#browse-youtube-in-subminer) tab opens inside Home and plays videos in mpv.
 
@@ -43,7 +43,7 @@ Choose **Set up Jellyfin** on Home to [connect your server](/jellyfin-integratio
 2. Select a title to open its details page. **Play** starts the first episode or the next unwatched one. **Resume** continues a partial episode at the time shown, even if you hid the show from Currently Watching. You can also pick an episode from the list. Choose **Back** or press **Esc** to return to your place in Library or Home. The bottom bar shows scanning and metadata progress. You can watch while lookups continue.
 3. Use **Folders** to remove a location or turn off online lookups. Removing a folder keeps the original files and watch history.
 
-Home groups seasons under one show card. For example, `Show/Season-01/S01E01-Pilot.mkv` and `Show/Season 2/03.mkv` appear under **Show**. Pick a season or **Specials** above the episode list. For a folder containing several shows, put the title in each filename, such as `Show S02E03.mkv`. Home keeps films such as `Your Name (2016).mkv` on separate cards. Fractional episodes such as `86 - 05.5.mkv` appear under **Specials**. Home skips hidden names and symbolic links. Scanning does not count as watching.
+Home scans overlapping folders once and shows new entries after the scan succeeds. It groups seasons under one show card. For example, `Show/Season-01/S01E01-Pilot.mkv` and `Show/Season 2/03.mkv` appear under **Show**. Pick a season or **Specials** above the episode list. For a folder containing several shows, put the title in each filename, such as `Show S02E03.mkv`. Home keeps films such as `Your Name (2016).mkv` on separate cards. Fractional episodes such as `86 - 05.5.mkv` appear under **Specials**. Home skips hidden names and symbolic links. Scanning does not count as watching.
 
 If a show has both `Season 2` and `Second Season` folders, Home gives the named release its own card to avoid mixing up their episode numbers. An explicit season in `season.nfo` or a filename such as `S03E01.mkv` takes precedence.
 
@@ -59,7 +59,7 @@ Home reads episode titles from matching NFO files first, then from filenames suc
 
 For conflicting named releases and extra episodes in overlapping releases, Home also checks untitled MKVs for an embedded title using FFprobe. These labels come from the files and may differ from broadcast titles.
 
-**Look up artwork, descriptions and episode titles** is on by default. Turn it off before adding folders for local-only indexing. When artwork or a description is missing, Home queues a lookup per show and reuses posters from Stats when available. Successful matches stay in the local database without a time limit. Rescans retry misses and failed requests after a delay. [Privacy](/privacy) explains what gets sent.
+**Look up artwork, descriptions and episode titles** is on by default. Turn it off before adding folders for local-only indexing. When artwork or a description is missing, Home queues a lookup per show and reuses posters from Stats when available. Successful matches stay in the local database without a time limit. Rescans retry failed poster downloads after 15 minutes and unmatched titles after a day. [Privacy](/privacy) explains what gets sent.
 
 For missing episode titles, Home requests a season at a time from [TMDB](/configuration#tmdb). This works for anime without Jellyfin. Home saves only the missing titles and their season mapping, and Stats uses them for the same files. If the match or numbering is uncertain, Home keeps the episode number. Rescans retry unmatched seasons after a week.
 

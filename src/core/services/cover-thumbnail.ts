@@ -6,7 +6,11 @@ export function detectImageContentType(bytes: Uint8Array): string {
     bytes[0] === 0x89 &&
     bytes[1] === 0x50 &&
     bytes[2] === 0x4e &&
-    bytes[3] === 0x47
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
   ) {
     return 'image/png';
   }
@@ -29,6 +33,54 @@ export function detectImageContentType(bytes: Uint8Array): string {
   return 'application/octet-stream';
 }
 
+export function isProviderCover(value: unknown, provider?: 'anilist' | 'tmdb'): value is string {
+  if (typeof value !== 'string' || value.length > 2048 || !URL.canParse(value)) return false;
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || url.port || url.username || url.password) return false;
+  return (
+    (provider !== 'tmdb' && /^[a-z0-9-]+\.anilist\.co$/.test(url.hostname)) ||
+    (provider !== 'anilist' && url.hostname === 'image.tmdb.org')
+  );
+}
+
+const MAX_COVER_BYTES = 10 * 1024 * 1024;
+
+export async function fetchCover(url: string, signal?: AbortSignal): Promise<Buffer> {
+  if (!isProviderCover(url)) throw new Error('Invalid provider cover URL');
+  const timeout = AbortSignal.timeout(12000);
+  const response = await fetch(url, {
+    redirect: 'error',
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  });
+  const type = response.headers.get('content-type');
+  if (
+    !response.ok ||
+    !response.body ||
+    (type && !/^image\//i.test(type)) ||
+    Number(response.headers.get('content-length')) > MAX_COVER_BYTES
+  ) {
+    await response.body?.cancel();
+    throw new Error('Invalid cover response');
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = response.body.getReader();
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_COVER_BYTES) {
+      await reader.cancel();
+      throw new Error('Cover too large');
+    }
+    chunks.push(value);
+  }
+  const image = Buffer.concat(chunks, size);
+  if (detectImageContentType(image) === 'application/octet-stream')
+    throw new Error('Invalid cover image');
+  return compactCover(image);
+}
+
 export const COVER_THRESHOLD = 12 * 1024;
 let retryAfter = 0;
 
@@ -41,6 +93,7 @@ export async function compactCover(original: Buffer): Promise<Buffer> {
   if (
     type === 'image/webp' &&
     original.toString('ascii', 12, 16) === 'VP8 ' &&
+    original.readUIntBE(23, 3) === 0x9d012a &&
     (original.readUInt16LE(26) & 0x3fff) <= 320 &&
     (original.readUInt16LE(28) & 0x3fff) <= 448
   )

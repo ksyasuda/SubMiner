@@ -62,7 +62,7 @@ When SubMiner was started by `subminer youtube`, closing the window quits it. If
 
 Queued videos get their subtitles loaded when mpv reaches them. Open the queue with the playlist browser (`Ctrl+Alt+P`) to reorder or skip entries.
 
-If Google refuses the sign-in, try again once. The window uses a standard Chrome user agent, but Google can still block embedded browsers.
+Complete Google sign-in and any CAPTCHA in the YouTube window. Third-party sign-in pages open in your default browser and may leave you signed out in SubMiner. If Google refuses the sign-in, try again once. The window uses a standard Chrome user agent, but Google can still block embedded browsers.
 
 ## Secondary subtitle languages
 

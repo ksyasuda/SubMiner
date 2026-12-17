@@ -28,6 +28,7 @@ export function useAnimeDetail(animeId: number | null, catalogVersion = 0) {
       })
       .catch((err: Error) => {
         if (cancelled) return;
+        if (/^Stats API error: 404\b/.test(err.message)) setData(null);
         setError(err.message);
       })
       .finally(() => {

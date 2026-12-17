@@ -128,10 +128,14 @@ export function createSettingsAssembly(deps: SettingsAssemblyDeps) {
   };
 
   function isSettingsFrame(frame: unknown) {
+    const window = appState.configSettingsWindow;
     return (
       !!frame &&
-      (frame === appState.configSettingsWindow?.webContents.mainFrame ||
-        frame === tabContents?.mainFrame)
+      ((!!window &&
+        !window.isDestroyed() &&
+        !window.webContents.isDestroyed() &&
+        frame === window.webContents.mainFrame) ||
+        (!!tabContents && !tabContents.isDestroyed() && frame === tabContents.mainFrame))
     );
   }
 

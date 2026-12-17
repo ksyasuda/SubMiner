@@ -1,8 +1,13 @@
+import { isProviderCover } from '../cover-thumbnail';
 import { searchAnime, searchTmdb } from '../library-search';
 import { executeAnilistQuery } from '../anilist/anilist-graphql';
 import type { Context, Hono } from 'hono';
 import type { AnkiConnectConfig } from '../../../types.js';
-import { statsJson, type StatsAnkiBrowseResponse } from '../../../types/stats-http-contract.js';
+import {
+  statsJson,
+  type StatsAnkiBrowseResponse,
+  type StatsAnilistAssignment,
+} from '../../../types/stats-http-contract.js';
 import { isTmdbMediaType } from '../../../shared/media-kind.js';
 import { createAnilistRateLimiter, type AnilistRateLimiter } from '../anilist/rate-limiter.js';
 import { TmdbApiKeyMissingError, type TmdbClient } from '../tmdb/tmdb-client.js';
@@ -154,11 +159,24 @@ export function registerStatsIntegrationRoutes(
   app.patch('/api/stats/anime/:animeId/anilist', async (c) => {
     const animeId = parsePositiveId(c.req.param('animeId'));
     if (animeId === null) return c.body(null, 400);
-    const body = await c.req.json().catch(() => null);
-    if (!isPositiveSafeInteger(body?.anilistId)) {
+    const body = await c.req
+      .json<Partial<Record<keyof StatsAnilistAssignment, unknown>>>()
+      .catch(() => null);
+    if (
+      !isPositiveSafeInteger(body?.anilistId) ||
+      body.anilistId > 2147483647 ||
+      (body.coverUrl != null && !isProviderCover(body.coverUrl, 'anilist')) ||
+      (body.episodesTotal != null && !isPositiveSafeInteger(body.episodesTotal)) ||
+      (['format', 'titleRomaji', 'titleEnglish', 'titleNative', 'description'] as const).some(
+        (key) =>
+          body[key] != null &&
+          (typeof body[key] !== 'string' ||
+            body[key].length > (key === 'description' ? 65536 : 512)),
+      )
+    ) {
       return c.body(null, 400);
     }
-    await tracker.reassignAnimeAnilist(animeId, body);
+    await tracker.reassignAnimeAnilist(animeId, body as StatsAnilistAssignment);
     return c.json(statsJson('reassignAnimeAnilist', { ok: true }));
   });
 

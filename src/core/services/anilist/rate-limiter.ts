@@ -6,7 +6,7 @@ const SAFETY_REMAINING_THRESHOLD = 5;
 
 export interface AnilistRateLimiter {
   acquire(signal?: AbortSignal): Promise<void>;
-  recordResponse(headers: Headers): void;
+  recordResponse(headers: Headers, status?: number): void;
 }
 
 export function createAnilistRateLimiter(
@@ -40,7 +40,7 @@ export function createAnilistRateLimiter(
       }
     },
 
-    recordResponse(headers: Headers): void {
+    recordResponse(headers: Headers, status?: number): void {
       const remaining = headers.get('x-ratelimit-remaining');
       if (remaining !== null) {
         const n = parseInt(remaining, 10);
@@ -58,12 +58,13 @@ export function createAnilistRateLimiter(
       }
 
       const retryAfter = headers.get('retry-after');
-      if (retryAfter) {
-        const seconds = parseInt(retryAfter, 10);
-        if (Number.isFinite(seconds) && seconds > 0) {
-          pauseUntilMs = Math.max(pauseUntilMs, Date.now() + seconds * 1000);
-        }
-      }
+      const now = Date.now();
+      const until =
+        retryAfter && !/^\d+$/.test(retryAfter)
+          ? Date.parse(retryAfter)
+          : now + Number(retryAfter) * 1000;
+      if (Number.isFinite(until) && until > now) pauseUntilMs = Math.max(pauseUntilMs, until);
+      else if (status === 429) pauseUntilMs = Math.max(pauseUntilMs, now + WINDOW_MS);
     },
   };
 }

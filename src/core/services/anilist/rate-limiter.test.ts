@@ -95,3 +95,20 @@ test('createAnilistRateLimiter honors retry-after headers', async () => {
     timers.restore();
   }
 });
+
+test('HTTP 429 backs off even with spare quota and a zero retry delay', async () => {
+  const timers = createTimerHarness();
+  const limiter = createAnilistRateLimiter();
+  try {
+    limiter.recordResponse(new Headers({ 'retry-after': '0', 'x-ratelimit-remaining': '10' }), 429);
+    await limiter.acquire();
+    limiter.recordResponse(
+      new Headers({ 'retry-after': new Date(Date.now() + 5000).toUTCString() }),
+      429,
+    );
+    await limiter.acquire();
+    assert.deepEqual(timers.waits, [60000, 5000]);
+  } finally {
+    timers.restore();
+  }
+});

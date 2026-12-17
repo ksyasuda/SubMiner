@@ -45,10 +45,13 @@ export function attachJellyfinTab(
       web = view;
       const { contents } = view;
       contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      const blocked = new AbortController();
       const origin = new URL(current.url).origin;
-      function restrictNavigation(event: Electron.Event<{ url: string }>) {
-        if (!URL.canParse(event.url) || new URL(event.url).origin !== origin)
+      function restrictNavigation(event: Electron.Event<{ url: string; isMainFrame?: boolean }>) {
+        if (!URL.canParse(event.url) || new URL(event.url).origin !== origin) {
           event.preventDefault();
+          if (event.isMainFrame !== false) blocked.abort();
+        }
       }
       contents.on('will-navigate', restrictNavigation);
       contents.on('will-redirect', restrictNavigation);
@@ -66,7 +69,7 @@ export function attachJellyfinTab(
         event.returnValue = login;
         login = null;
       });
-      await loadWebPage(contents, current.url);
+      await loadWebPage(contents, current.url, blocked.signal);
       if (!controller.signal.aborted) view.show(selected);
     } catch {
       if (controller.signal.aborted) return;

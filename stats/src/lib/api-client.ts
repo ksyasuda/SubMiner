@@ -165,9 +165,10 @@ export const apiClient = {
   getMediaLibrary: () => fetchJson('mediaLibrary', '/api/stats/media'),
   getMediaDetail: (videoId: number) => fetchJson('mediaDetail', `/api/stats/media/${videoId}`),
   getAnimeLibrary: () => fetchJson('animeLibrary', '/api/stats/anime'),
-  getAnimeLibraryGroups: () => fetchJson('animeLibraryGroups', '/api/stats/anime/groups'),
-  getAnimeMergeRecommendations: () =>
-    fetchJson('animeMergeRecommendations', '/api/stats/anime/merge-recommendations'),
+  getAnimeLibraryGroups: (signal?: AbortSignal) =>
+    fetchJson('animeLibraryGroups', '/api/stats/anime/groups', signal),
+  getAnimeMergeRecommendations: (signal?: AbortSignal) =>
+    fetchJson('animeMergeRecommendations', '/api/stats/anime/merge-recommendations', signal),
   getAnimeDetail: (animeId: number) => fetchJson('animeDetail', `/api/stats/anime/${animeId}`),
   getAnimeWords: (animeId: number, limit = 50) =>
     fetchJson('animeWords', `/api/stats/anime/${animeId}/words?limit=${limit}`),

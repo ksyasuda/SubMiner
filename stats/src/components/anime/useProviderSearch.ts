@@ -12,13 +12,15 @@ export function useProviderSearch<T>(
   const [results, setResults] = useState<T[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [linking, setLinking] = useState<number | null>(null);
+  const [link, setLink] = useState<{ id: number; query: string } | null>(null);
+  const linking = link?.id ?? null;
   // Follow title corrections until the user starts typing.
   const editing = draft?.animeId === animeId;
-  const query = editing ? draft.value : normalizeAnilistSearchQuery(initialQuery);
+  const query = link?.query ?? (editing ? draft.value : normalizeAnilistSearchQuery(initialQuery));
+  const setLinking = (id: number | null) => setLink(id === null ? null : { id, query });
   useEffect(() => {
     inputRef.current?.focus();
-    setLinking(null);
+    setLink(null);
     setDraft(null);
   }, [animeId]);
 

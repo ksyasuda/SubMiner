@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -52,6 +52,24 @@ function device(file: string, path: string) {
   };
 }
 
+test('a failed strip leaves the last published snapshot intact and no staged copy', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'home-private-'));
+  const source = device(join(dir, 'source.sqlite'), '/private/01.mkv');
+  const snapshot = join(dir, 'published.sqlite');
+  try {
+    createDbSnapshot(source.file, snapshot);
+    const previous = readFileSync(snapshot);
+    source.db.exec(`DROP VIEW library_descriptions;
+      CREATE VIEW library_descriptions AS SELECT * FROM missing_table;`);
+    assert.throws(() => createDbSnapshot(source.file, snapshot), /missing_table/);
+    assert.ok(readFileSync(snapshot).equals(previous));
+    assert.ok(!readdirSync(dir).some((name) => name.startsWith('.snapshot-')));
+  } finally {
+    source.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('sync keeps a local catalog description ahead of remote Stats metadata', () => {
   const dir = mkdtempSync(join(tmpdir(), 'home-description-'));
   const local = device(join(dir, 'local.sqlite'), '/Show/01.mkv');
@@ -74,6 +92,12 @@ test('sync keeps a local catalog description ahead of remote Stats metadata', ()
       .get() as { inline: string | null; catalog: string };
     assert.equal(row.inline, null);
     assert.equal(row.catalog, 'Manual');
+    local.db.exec(`UPDATE library_titles SET data=json_set(data,'$.description','')`);
+    mergeSnapshotIntoDb(local.file, snapshot);
+    const filled = local.db.prepare('SELECT description FROM imm_anime').get() as {
+      description: string;
+    };
+    assert.equal(filled.description, 'Remote');
   } finally {
     local.close();
     remote.close();

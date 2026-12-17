@@ -4,9 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { Database } from '../../core/services/immersion-tracker/sqlite';
+import { publishStats } from '../../core/services/immersion-tracker/library-catalog';
+import { catalogVersion } from '../../core/services/immersion-tracker/library-schema';
 import { ensureSchema } from '../../core/services/immersion-tracker/storage';
 import { upsertCoverArt } from '../../core/services/immersion-tracker/query-maintenance';
 import { createLibrary } from './library';
+import { readNfo } from './sidecars';
+import { libraryDescription } from '../../shared/library-media';
 import { scanFolders } from './scan';
 import { embeddedLabel, folderEpisodes, parseVideos } from './parse';
 import type { HomeUpdate, Show } from '../../home/types';
@@ -33,6 +37,144 @@ test('numeric series names do not replace episode numbers', async () => {
     files.map((file) => parsed.get(file)?.episode),
     [1, 2, 1],
   );
+});
+
+test('bracketed ratios stay out of episode markers and numeric folders allow longer names', async () => {
+  const names = ['86 Eighty-Six 01 [4x3].mkv', '86 Eighty-Six 02 [16x9].mkv', '86 1x03.mkv'];
+  const result = await parseVideos(names, '86', null);
+  assert.deepEqual(
+    [...result.values()].map((item) => [item.season, item.episode]),
+    [
+      [null, 1],
+      [null, 2],
+      [1, 3],
+    ],
+  );
+});
+
+test('equivalent roots retain one copy and a failed commit cannot publish new shows', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'home-roots-'));
+  const file = path.join(dir, 'catalog.sqlite');
+  const db = new Database(file);
+  const folder = path.join(dir, 'Videos');
+  await mkdir(folder);
+  await writeFile(path.join(folder, 'Alpha S01E01.mkv'), '');
+  ensureSchema(db);
+  for (const name of [folder, folder + path.sep])
+    db.prepare('INSERT INTO home_folders VALUES(?)').run(name);
+  let finish: () => void;
+  let latest: Show[] = [];
+  let warnings: string[] = [];
+  const home = createLibrary(file, {
+    lookup: async () => null,
+    emit(event) {
+      if (event.type === 'shows' && event.reset) latest = event.shows;
+      if (event.type === 'status' && !event.status.scanning && !event.status.pending) {
+        warnings = event.status.warnings;
+        finish();
+      }
+    },
+  });
+  function run(action: () => void) {
+    return new Promise<void>((resolve) => {
+      finish = resolve;
+      action();
+    });
+  }
+  try {
+    await run(() => home.add([folder + path.sep + '.']));
+    assert.deepEqual(
+      latest.map((show) => show.title),
+      ['Alpha'],
+    );
+    assert.equal(latest[0]?.episodes.length, 1);
+    assert.equal(db.prepare('SELECT path FROM home_folders').all().length, 1);
+    await writeFile(path.join(folder, 'Beta S01E01.mkv'), '');
+    db.exec(
+      "CREATE TRIGGER reject_new BEFORE INSERT ON home_files BEGIN SELECT RAISE(ABORT, 'failed'); END",
+    );
+    await run(home.scan);
+    assert.ok(warnings.some((message) => message.includes('Scan failed')));
+    assert.deepEqual(
+      latest.map((show) => show.title),
+      ['Alpha'],
+    );
+    await run(() => home.remove(folder + path.sep));
+    assert.deepEqual(latest, []);
+  } finally {
+    home.close();
+    db.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Home reuses parsed files when Stats corrects a match during a scan', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'home-concurrent-'));
+  const file = path.join(dir, 'catalog.sqlite');
+  const folder = path.join(dir, 'Videos');
+  await mkdir(folder);
+  await writeFile(path.join(folder, 'Alpha S01E01.mkv'), '');
+  const db = new Database(file);
+  ensureSchema(db);
+  db.exec(`INSERT INTO imm_anime(anime_id,normalized_title_key,canonical_title,anilist_id)
+    VALUES(1,'alpha','Alpha',10);
+    INSERT INTO imm_videos(video_id,video_key,source_type,source_path,canonical_title,parsed_title,parsed_season,parsed_episode,duration_ms,anime_id)
+    VALUES(1,'local:/alpha.mkv',1,'/alpha.mkv','Alpha','Alpha',1,1,1200000,1);`);
+  publishStats(db, 1);
+  const initial = catalogVersion(db);
+  publishStats(db, 1);
+  assert.equal(catalogVersion(db), initial);
+  let parses = 0;
+  let selected: number | undefined;
+  let done!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    done = resolve;
+  });
+  const home = createLibrary(file, {
+    lookup: async () => null,
+    async parse(...args) {
+      if (++parses === 1) {
+        db.exec('UPDATE imm_anime SET anilist_id=22 WHERE anime_id=1');
+        publishStats(db, 1, true);
+      }
+      return parseVideos(...args);
+    },
+    emit(event) {
+      if (event.type === 'shows') selected = event.shows[0]?.details?.providerId;
+      if (event.type === 'status' && !event.status.scanning && !event.status.pending) done();
+    },
+  });
+  try {
+    home.add([folder]);
+    await ready;
+    assert.equal(parses, 1);
+    assert.equal(selected, 22);
+  } finally {
+    home.close();
+    db.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('NFO text is bounded and malformed line breaks stay plain text', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'home-nfo-'));
+  const file = path.join(dir, 'tvshow.nfo');
+  try {
+    await writeFile(
+      file,
+      '<tvshow><title>' +
+        'x'.repeat(2000) +
+        '</title><plot>First&lt;br / &gt;Second&lt;br' +
+        ' '.repeat(100000) +
+        'end</plot></tvshow>',
+    );
+    const { details } = await readNfo(file);
+    assert.equal(details.name?.length, 512);
+    assert.equal(details.description?.length, 16384);
+    assert.equal(libraryDescription(details.description), 'First\nSecond<br');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test('cancelling a scan during the second batch discards the partial directory', async () => {

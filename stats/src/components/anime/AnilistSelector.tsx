@@ -25,14 +25,12 @@ export function AnilistSelector({
   onClose,
   onLinked,
 }: AnilistSelectorProps) {
-  const { inputRef, query, handleInput, results, loading, linking, setLinking } = useProviderSearch(
-    animeId,
-    initialQuery,
-    apiClient.searchAnilist,
-  );
+  const { inputRef, query, handleInput, results, loading, linking, setLinking, error, setError } =
+    useProviderSearch(animeId, initialQuery, apiClient.searchAnilist);
 
   const handleSelect = async (media: AnilistMedia) => {
     setLinking(media.id);
+    setError(null);
     try {
       await apiClient.reassignAnimeAnilist(animeId, {
         anilistId: media.id,
@@ -47,11 +45,15 @@ export function AnilistSelector({
       onLinked();
     } catch {
       setLinking(null);
+      setError('Linking to AniList failed. Check your connection and try again.');
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-[10vh]" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center pt-[10vh]"
+      onClick={linking === null ? onClose : undefined}
+    >
       <div className="absolute inset-0 bg-ctp-crust/70 backdrop-blur-[2px]" />
       <div
         className="relative bg-ctp-base border border-ctp-surface1 rounded-xl shadow-2xl w-full max-w-lg max-h-[70vh] flex flex-col animate-fade-in"
@@ -62,6 +64,7 @@ export function AnilistSelector({
             <h3 className="text-sm font-semibold text-ctp-text">Select AniList Entry</h3>
             <button
               type="button"
+              disabled={linking !== null}
               onClick={onClose}
               className="text-ctp-overlay2 hover:text-ctp-text text-lg leading-none"
             >
@@ -70,6 +73,7 @@ export function AnilistSelector({
           </div>
           <input
             ref={inputRef}
+            disabled={linking !== null}
             type="text"
             value={query}
             onChange={(e) => handleInput(e.target.value)}
@@ -80,7 +84,12 @@ export function AnilistSelector({
 
         <div className="flex-1 overflow-y-auto p-2">
           {loading && <div className="text-xs text-ctp-overlay2 p-3">Searching...</div>}
-          {!loading && results.length === 0 && query.trim() && (
+          {error && (
+            <div role="alert" className="text-xs text-ctp-red p-3">
+              {error}
+            </div>
+          )}
+          {!loading && !error && results.length === 0 && query.trim() && (
             <div className="text-xs text-ctp-overlay2 p-3">No results</div>
           )}
           {results.map((media) => (

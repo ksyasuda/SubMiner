@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { lookupTitle } from '../../shared/library-media';
 import { normalizeTitleIdentity } from '../../core/utils/title-normalization';
 import {
@@ -200,7 +201,7 @@ export async function fillEpisodeTitles(
     } catch (error) {
       if (signal.aborted) return;
       if (error instanceof TmdbApiKeyMissingError) throw error;
-      if (old === show.episodeTitles?.[season])
+      if (isDeepStrictEqual(old, show.episodeTitles?.[season]))
         save(season, {
           tmdbId: null,
           season,
@@ -213,7 +214,7 @@ export async function fillEpisodeTitles(
       throw error;
     }
     if (signal.aborted) return;
-    if (old !== show.episodeTitles?.[season]) continue;
+    if (!isDeepStrictEqual(old, show.episodeTitles?.[season])) continue;
     if (old?.tmdbId) {
       entry.tmdbId = old.tmdbId;
       entry.titles = { ...old.titles, ...entry.titles };

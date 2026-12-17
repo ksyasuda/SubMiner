@@ -112,6 +112,7 @@ test('season-only library uses series identity for titles and preserves manual c
     assert.ok(show);
     return show;
   }
+  let finishEarlier!: () => void;
   const poster = 'https://s4.anilist.co/season2.jpg';
   const home = createLibrary(join(dir, 'db.sqlite'), {
     emit(event) {
@@ -141,6 +142,10 @@ test('season-only library uses series identity for titles and preserves manual c
       },
       async getSeason(id, season) {
         calls.push(id + '/' + season);
+        if (id === 44)
+          await new Promise<void>((resolve) => {
+            finishEarlier = resolve;
+          });
         return new Map([
           [1, 'Pilot'],
           [3, 'Override'],
@@ -177,7 +182,11 @@ test('season-only library uses series identity for titles and preserves manual c
     const stale = home.linkEpisodes(first.key, 2, 33, 2, 1, cancelled.signal);
     cancelled.abort();
     await assert.rejects(stale, { name: 'AbortError' });
+    const earlier = home.linkEpisodes(first.key, 2, 44, 1);
     await home.linkEpisodes(first.key, 2, 33, 1, 3);
+    finishEarlier();
+    await assert.rejects(earlier, /Library changed/);
+    assert.equal(linked.episodeTitles?.[2]?.tmdbId, 33);
     writeFileSync(join(root, 'Show', 'tvshow.nfo'), '<tvshow><title>Renamed</title></tvshow>');
     const renamed = await wait(home.scan);
     assert.equal(renamed.key, 'renamed');

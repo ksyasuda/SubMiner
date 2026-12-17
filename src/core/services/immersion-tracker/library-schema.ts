@@ -1,5 +1,19 @@
 import type { DatabaseSync } from './sqlite';
 
+// mpv may report a different drive-letter case or slash style from the Windows picker.
+// Normalize only the lookup side so the indexed Home path remains usable.
+export function libraryPathMatch(source: 'v.source_path' | '?') {
+  return process.platform === 'win32'
+    ? `f.path = replace(${source}, '/', char(92)) COLLATE NOCASE`
+    : `f.path = ${source}`;
+}
+export const libraryFileMatch = libraryPathMatch('v.source_path');
+
+export const HOME_PATH_INDEX =
+  process.platform === 'win32'
+    ? 'CREATE INDEX IF NOT EXISTS home_path_nocase ON home_files(path COLLATE NOCASE);'
+    : '';
+
 // Keep one decision per normalized series key. Undo must survive a stale snapshot,
 // and the playback session can expire independently of this record.
 export const WATCHING_DISMISSALS_SCHEMA = `
@@ -26,6 +40,7 @@ export function ensureLibrarySchema(db: DatabaseSync) {
     CREATE TABLE IF NOT EXISTS home_preferences(online INTEGER);
     CREATE TABLE IF NOT EXISTS home_folders(path TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS home_files(path TEXT PRIMARY KEY, title TEXT, season INTEGER, episode INTEGER, key TEXT, label TEXT, stamp TEXT) WITHOUT ROWID;
+    ${HOME_PATH_INDEX}
     CREATE INDEX IF NOT EXISTS home_series ON home_files(key);
     CREATE TABLE IF NOT EXISTS library_titles(key TEXT PRIMARY KEY, data TEXT, retryAt INTEGER, local TEXT) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS library_seasons(key TEXT,season INTEGER,data TEXT,PRIMARY KEY(key,season)) WITHOUT ROWID;
@@ -50,7 +65,7 @@ export function ensureLibrarySchema(db: DatabaseSync) {
 
 // The description view can fall back to season one for display. Only transfer
 // metadata belonging to the season being persisted.
-export const catalogDescription = `(SELECT d.description FROM library_descriptions d
+export const catalogDescription = `(SELECT NULLIF(TRIM(d.description), '') FROM library_descriptions d
   JOIN library_bindings b ON b.anime_id=d.anime_id
   WHERE d.anime_id=imm_anime.anime_id AND (b.season=1 OR EXISTS (
     SELECT 1 FROM library_seasons s WHERE s.key=b.key AND s.season=b.season)))`;

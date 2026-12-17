@@ -26,8 +26,8 @@ export async function readNfo(file: string | undefined): Promise<Nfo> {
       xml,
       'application/xml',
     ).documentElement;
-    const text = (name: string) =>
-      root.getElementsByTagName(name)[0]?.textContent?.trim() || undefined;
+    const text = (name: string, limit = 512) =>
+      root.getElementsByTagName(name)[0]?.textContent?.trim().slice(0, limit) || undefined;
     function number(tag: string) {
       const value = text(tag);
       return value && /^\d{1,5}$/.test(value) ? Number(value) : undefined;
@@ -52,7 +52,7 @@ export async function readNfo(file: string | undefined): Promise<Nfo> {
           format: root.nodeName.toLowerCase() === 'movie' ? 'MOVIE' : 'TV',
         };
         if (name) details.name = name;
-        const plot = text('plot') || text('outline');
+        const plot = text('plot', 16384) || text('outline', 16384);
         if (plot) details.description = plot;
         const id = Number(
           text('anilistid') ??

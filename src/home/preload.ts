@@ -704,6 +704,7 @@ window.addEventListener('DOMContentLoaded', () => {
   let webTab: WebTab | null = null;
   function syncWebTab() {
     const visible = !link.open && byId('feedback').hidden && byId('retry').hidden;
+    if (!visible && byId('retry').hidden) byId('webStatus').textContent = '';
     void send({ webTab: visible ? webTab : null });
   }
   const overlays = new MutationObserver(() => {

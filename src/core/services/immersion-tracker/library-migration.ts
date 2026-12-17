@@ -2,6 +2,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { bindWatched, reconcileLibrary, storePoster } from './library-catalog';
 import {
   ensureLibrarySchema,
+  HOME_PATH_INDEX,
   EPISODE_TITLES_SCHEMA,
   WATCHING_DISMISSALS_SCHEMA,
 } from './library-schema';
@@ -90,7 +91,7 @@ export function migrateLibrary(
   let sourceLocked = false;
   try {
     // Serialize imports from a separate profile cache across app processes.
-    if (source !== db) {
+    if (source !== db && columns(source, 'metadata').size) {
       source.exec('PRAGMA busy_timeout=2500; BEGIN IMMEDIATE');
       sourceLocked = true;
     }
@@ -106,7 +107,7 @@ export function migrateLibrary(
       db.prepare("SELECT 1 FROM sqlite_master WHERE name='library_revision'").get()
     ) {
       // Early v28 profiles already have the catalog. Preserve the index and overrides.
-      db.exec(WATCHING_DISMISSALS_SCHEMA + EPISODE_TITLES_SCHEMA);
+      db.exec(WATCHING_DISMISSALS_SCHEMA + EPISODE_TITLES_SCHEMA + HOME_PATH_INDEX);
       return;
     }
 
@@ -128,7 +129,11 @@ export function migrateLibrary(
       retireHome(source);
       source.exec('COMMIT');
       sourceLocked = false;
-      source.exec('VACUUM');
+      try {
+        source.exec('VACUUM');
+      } catch {
+        // Both commits succeeded. A busy legacy cache can keep its free pages.
+      }
     }
   } finally {
     if (sourceLocked) source.exec('ROLLBACK');

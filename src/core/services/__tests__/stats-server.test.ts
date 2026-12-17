@@ -1387,6 +1387,20 @@ describe('stats server API routes', () => {
       });
       assert.equal(res.status, 400, `accepted invalid AniList id: ${String(anilistId)}`);
     }
+    for (const extra of [
+      { coverUrl: 'http://127.0.0.1/' },
+      { coverUrl: 'https://s4.anilist.co.example.com/' },
+      { coverUrl: 1 },
+      { titleEnglish: {} },
+      { episodesTotal: -1 },
+    ]) {
+      const response = await app.request('/api/stats/anime/1/anilist', {
+        method: 'PATCH',
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ anilistId: 42, ...extra }),
+      });
+      assert.equal(response.status, 400);
+    }
     assert.deepEqual(assignments, []);
 
     const body = { anilistId: 21_802, titleRomaji: 'Little Witch Academia' };
@@ -1405,7 +1419,37 @@ describe('stats server API routes', () => {
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('content-type'), 'image/jpeg');
     assert.equal(res.headers.get('cache-control'), 'no-cache');
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
     assert.ok(res.headers.get('etag'));
+  });
+
+  it('coalesces concurrent cover backfills across batch and single requests', async () => {
+    let calls = 0;
+    let release!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const app = createStatsApp(
+      createMockTracker({
+        getAnimeCoverArt: async () => ({ ...animeCoverArt(JPEG_BYTES), coverUrl: 'local:poster' }),
+        ensureAnimeCoverArt: async () => {
+          calls++;
+          await wait;
+          return true;
+        },
+      }),
+    );
+    try {
+      await app.request('/api/stats/anime/1/cover');
+      await app.request('/api/stats/covers', {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ animeIds: [1] }),
+      });
+      assert.equal(calls, 1);
+    } finally {
+      release();
+    }
   });
 
   it('GET /api/stats/anime/:animeId/cover answers 304 for a matching ETag', async () => {

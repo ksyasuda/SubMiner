@@ -20,14 +20,14 @@ export function createGetResolvedJellyfinConfigHandler(deps: {
 }) {
   return (): ResolvedJellyfinConfigWithSession => {
     const configured = deps.getResolvedConfig().jellyfin;
-    const address = normalizeJellyfinServerUrl(configured.serverUrl ?? '');
+    const address = normalizeJellyfinServerUrl((configured.serverUrl ?? '').split(/[?#]/, 1)[0]!);
 
     const envToken = deps.getEnv('SUBMINER_JELLYFIN_ACCESS_TOKEN')?.trim() ?? '';
     const envUserId = deps.getEnv('SUBMINER_JELLYFIN_USER_ID')?.trim() ?? '';
     const saved = deps.loadStoredSession();
     // Sessions saved before server binding used the most recent login as the first server.
     const server = normalizeJellyfinServerUrl(
-      saved?.serverUrl || configured.recentServers?.[0] || '',
+      saved?.serverUrl?.trim() || configured.recentServers?.[0] || '',
     );
     // Accept a pasted web client URL only when its exact API base is the
     // recorded server. Never broaden the scope of a saved server path.

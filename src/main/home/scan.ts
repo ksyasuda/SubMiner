@@ -15,9 +15,23 @@ import { embeddedTitle, folderEpisodes, folderName, isVideoExtra, parseVideos } 
 import { findPoster, readNfo, type LocalDetails } from './sidecars';
 import type { FileRow } from './library-store';
 
+export function uniqueFolders(paths: Iterable<string>) {
+  const roots = new Set<string>();
+  for (const dir of paths) {
+    const resolved = path.resolve(dir);
+    if (![...roots].some((root) => path.relative(root, resolved) === '')) roots.add(resolved);
+  }
+  return roots;
+}
+
 export function inside(dir: string, file: string) {
   const relative = path.relative(dir, file);
-  return !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep);
+  return (
+    relative !== '' &&
+    !path.isAbsolute(relative) &&
+    relative !== '..' &&
+    !relative.startsWith('..' + path.sep)
+  );
 }
 
 type SeriesDirectory = {
@@ -27,24 +41,32 @@ type SeriesDirectory = {
   poster?: string;
 };
 
+export type SidecarCache = Map<
+  string,
+  { stamp: string; entry: Awaited<ReturnType<typeof readNfo>> }
+>;
+
 export async function scanFolders(options: {
   folders: Set<string>;
   previous: Map<string, FileRow>;
   parse: typeof parseVideos;
   cancelled: () => boolean;
-  observe: (dir: string) => void;
+  observe: (dir: string, root: string) => void;
+  sidecars?: SidecarCache;
   offline: (dir: string) => void;
   mounted: (dir: string, device: string, empty: boolean) => boolean;
   add: (row: FileRow, local: LocalDetails, poster?: string, seasonPoster?: string) => void;
 }) {
   const visited = new Set<string>();
   // Prefer the outermost root when a collection and its subfolder were both selected.
-  const roots = [...options.folders].filter(
-    (dir) => ![...options.folders].some((other) => other !== dir && inside(other, dir)),
-  );
-  const dirs: { dir: string; parent?: SeriesDirectory }[] = roots.map((dir) => ({ dir }));
+  const folders = [...uniqueFolders(options.folders)];
+  const roots = folders.filter((dir) => !folders.some((other) => inside(other, dir)));
+  const dirs: { dir: string; root: string; parent?: SeriesDirectory }[] = roots.map((dir) => ({
+    dir,
+    root: dir,
+  }));
   while (dirs.length && !options.cancelled()) {
-    const { dir, parent } = dirs.pop()!;
+    const { dir, root, parent } = dirs.pop()!;
     if (visited.has(dir)) continue;
     const entries = await readdir(dir, { withFileTypes: true }).catch(() => null);
     if (options.cancelled()) break;
@@ -67,7 +89,7 @@ export async function scanFolders(options: {
       }
     }
     visited.add(dir);
-    options.observe(dir);
+    options.observe(dir, root);
     const files = new Map<string, string>();
     const videos: string[] = [];
     const children: string[] = [];
@@ -102,7 +124,7 @@ export async function scanFolders(options: {
         /^(scenes|samples|shorts|clips|other)$/i.test(path.basename(child))
       )
         continue;
-      dirs.push({ dir: child, parent: current });
+      dirs.push({ dir: child, root, parent: current });
     }
     if (!videos.length) continue;
     const seasonInfo = await readNfo(files.get('season.nfo'));
@@ -165,7 +187,7 @@ export async function scanFolders(options: {
           allowYearTitles,
           nfo.details.format,
           [...numberedTitles.keys()].filter((title) => numberedTitles.get(title)! > 1).sort(),
-          13,
+          14,
         ]),
       )
       .digest('hex')
@@ -191,10 +213,18 @@ export async function scanFolders(options: {
             if (info) stamp += ':' + info.size + ':' + info.mtimeMs;
           }
           const old = options.previous.get(file);
+          const prior = sidecar && options.sidecars?.get(file);
+          const entry = sidecar
+            ? prior && prior.stamp === stamp
+              ? prior.entry
+              : await readNfo(sidecar)
+            : null;
+          if (sidecar && entry) options.sidecars?.set(file, { stamp, entry });
+          else options.sidecars?.delete(file);
           return {
             file,
             stem,
-            sidecar,
+            entry,
             stamp,
             probe,
             cached: old?.stamp === stamp ? old : undefined,
@@ -203,9 +233,8 @@ export async function scanFolders(options: {
       );
       const missing = batch.filter((item) => !item.cached).map((item) => item.file);
       const guesses = missing.length ? await options.parse(missing, series, season) : null;
-      for (const { file, stem, sidecar, stamp, probe, cached } of batch) {
+      for (const { file, stem, entry, stamp, probe, cached } of batch) {
         if (options.cancelled()) break;
-        const entry = sidecar ? await readNfo(sidecar) : null;
         const kind = libraryCategory(path.basename(file), season);
         const film = entry?.details.format === 'MOVIE' || nfo.details.format === 'MOVIE';
         const numericTitle =

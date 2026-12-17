@@ -12,7 +12,8 @@ import {
   lookupTitle,
 } from '../../../shared/library-media';
 import { readNfo } from '../library-nfo';
-import { compactCover } from '../cover-thumbnail';
+import { libraryFileMatch } from '../immersion-tracker/library-schema';
+import { fetchCover } from '../cover-thumbnail';
 import type { AnilistRateLimiter } from './rate-limiter';
 import { AnilistRateLimitedError, executeAnilistQuery } from './anilist-graphql';
 import type { DatabaseSync } from '../immersion-tracker/sqlite';
@@ -118,13 +119,7 @@ export async function downloadCoverImage(
   signal?: AbortSignal,
 ): Promise<Buffer | null> {
   try {
-    const timeout = AbortSignal.timeout(12000);
-    const res = await fetch(url, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
-    if (!res.ok) return null;
-    const contentType = res.headers.get('content-type');
-    if (contentType && !contentType.toLowerCase().startsWith('image/')) return null;
-    const arrayBuf = await res.arrayBuffer();
-    return compactCover(Buffer.from(arrayBuf));
+    return await fetchCover(url, signal);
   } catch {
     return null;
   }
@@ -325,7 +320,7 @@ export function createCoverArtFetcher(
               CASE WHEN f.path IS NULL THEN v.parsed_season ELSE f.season END AS season,
               COALESCE(f.title,v.parsed_title) AS title, f.title AS indexedTitle, f.episode AS indexedEpisode
              FROM imm_videos v LEFT JOIN imm_anime a ON a.anime_id=v.anime_id
-             LEFT JOIN home_files f ON f.path=v.source_path WHERE v.video_id=?`,
+             LEFT JOIN home_files f ON ${libraryFileMatch} WHERE v.video_id=?`,
           )
           .get(videoId) as
           | {
@@ -462,7 +457,7 @@ export function createCoverArtFetcher(
           : nfo?.format === 'TV' || parsedInfo?.episode || season
             ? 'series'
             : undefined;
-      const searchTitles = [...new Set([searchBase, cleaned])];
+      const searchTitles = [...new Set([searchBase, cleaned].filter(Boolean))];
       // A short folder alias may omit part of the release's actual title.
       if (file && !nfo?.name && format === 'series' && !lookupTitle(searchBase).year) {
         const stem = path.parse(file).name;

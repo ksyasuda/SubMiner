@@ -97,9 +97,9 @@ export function seasonNumber(name: string) {
 export function libraryDescription(value: string | null | undefined): string | null {
   return (
     value
-      ?.replace(/<br\s*\/?\s*>[ \t]*\r?\n?/gi, '\n')
-      .replace(/<\/p>\s*<p(?:\s[^>]*)?>/gi, '\n\n')
-      .replace(/<\/?(?:i|em|b|strong|p|u|s|span|a)(?:\s[^>]*)?>/gi, '')
+      ?.replace(/<br\s*(?:\/\s*)?>[ \t]*\r?\n?/gi, '\n')
+      .replace(/<\/p>\s*<p(?:\s[^<>]*)?>/gi, '\n\n')
+      .replace(/<\/?(?:i|em|b|strong|p|u|s|span|a)(?:\s[^<>]*)?>/gi, '')
       .replace(/&quot;/g, '"')
       .replace(/&#(?:39|x27);|&apos;/gi, "'")
       .replace(/&amp;/g, '&')

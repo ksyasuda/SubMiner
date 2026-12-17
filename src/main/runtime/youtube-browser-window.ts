@@ -48,6 +48,23 @@ function isHttpUrl(url: string): boolean {
   return url.startsWith('https://') || url.startsWith('http://');
 }
 
+export function allowYoutubeNavigation(value: string): boolean {
+  if (!URL.canParse(value)) return false;
+  const url = new URL(value);
+  return (
+    url.protocol === 'https:' &&
+    !url.port &&
+    !url.username &&
+    !url.password &&
+    (url.hostname === 'youtube.com' ||
+      url.hostname.endsWith('.youtube.com') ||
+      url.hostname === 'accounts.google.com' ||
+      url.hostname === 'consent.google.com' ||
+      url.hostname === 'gds.google.com' ||
+      (url.hostname === 'www.google.com' && /^\/sorry(?:\/|$)/.test(url.pathname)))
+  );
+}
+
 function configureSession(session: Session): void {
   session.setUserAgent(buildYoutubeBrowserUserAgent(session.getUserAgent()));
   session.setPermissionRequestHandler((_webContents, permission, callback) => {
@@ -129,11 +146,21 @@ export function createYoutubeBrowserWindowRuntime(deps: YoutubeBrowserWindowDeps
     });
 
     // Full page loads of a video (e.g. from a redirect) never reach the preload's click hook.
-    webContents.on('will-navigate', (event, url) => {
-      if (!toYoutubeWatchUrl(url)) return;
-      event.preventDefault();
-      sendVideo({ action: 'play', url }, 'will-navigate');
-    });
+    const blocked = new AbortController();
+    function navigate(event: Electron.Event<{ url: string; isMainFrame?: boolean }>) {
+      if (event.isMainFrame === false) return;
+      const { url } = event;
+      if (toYoutubeWatchUrl(url)) {
+        event.preventDefault();
+        sendVideo({ action: 'play', url }, 'will-navigate');
+      } else if (!allowYoutubeNavigation(url)) {
+        event.preventDefault();
+        blocked.abort();
+        if (isHttpUrl(url)) deps.openExternal(url);
+      }
+    }
+    webContents.on('will-navigate', navigate);
+    webContents.on('will-redirect', navigate);
 
     // In-app navigations the preload missed (keyboard shortcuts, script-driven links): stop the
     // page player, hand the video to mpv, and return to the page the user came from.
@@ -175,11 +202,13 @@ export function createYoutubeBrowserWindowRuntime(deps: YoutubeBrowserWindowDeps
       });
     });
 
-    return loadWebPage(webContents, YOUTUBE_BROWSER_HOME_URL).catch((error: unknown) => {
-      if (webContents.isDestroyed()) return;
-      deps.logWarn('Failed to load YouTube in the browser window', error);
-      onFailure?.();
-    });
+    return loadWebPage(webContents, YOUTUBE_BROWSER_HOME_URL, blocked.signal).catch(
+      (error: unknown) => {
+        if (webContents.isDestroyed()) return;
+        deps.logWarn('Failed to load YouTube in the browser window', error);
+        onFailure?.();
+      },
+    );
   }
 
   const open = (): void => {

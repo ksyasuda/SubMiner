@@ -12,7 +12,7 @@ import * as fs from 'node:fs';
 import { createLogger } from '../../logger';
 import { sanitizeMediaTitle, toMediaIdentityPath } from '../../shared/media-identity';
 import { MediaGenerator } from '../../media-generator';
-import { compactCover } from './cover-thumbnail';
+import { compactCover, fetchCover, isProviderCover } from './cover-thumbnail';
 import {
   compactStoredCovers,
   discardYoutubeProbeCache,
@@ -656,6 +656,7 @@ export class ImmersionTrackerService {
       this.maintenanceTimer = null;
     }
     if (this.vacuumTimer) clearTimeout(this.vacuumTimer);
+    this.vacuumTimer = null;
     this.finalizeActiveSession();
     this.isDestroyed = true;
     this.franchiseRelations?.stop();
@@ -1126,7 +1127,7 @@ export class ImmersionTrackerService {
       coverUrl?: string | null;
     },
   ): Promise<void> {
-    const coverBlob = await this.downloadReplacementCover(info.coverUrl);
+    const coverBlob = await this.downloadReplacementCover(info.coverUrl, 'anilist');
     this.requireWriteQueueDrained('reassigning an AniList entry');
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -1213,7 +1214,7 @@ export class ImmersionTrackerService {
     animeId: number,
     details: LiveActionTitleInput & { posterUrl: string | null },
   ): Promise<LiveActionLinkResult> {
-    const coverBlob = await this.downloadReplacementCover(details.posterUrl);
+    const coverBlob = await this.downloadReplacementCover(details.posterUrl, 'tmdb');
     this.requireWriteQueueDrained('linking a TMDB title');
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -1243,13 +1244,15 @@ export class ImmersionTrackerService {
     }
   }
 
-  private async downloadReplacementCover(url: string | null | undefined): Promise<Buffer | null> {
-    if (!url) return null;
+  private async downloadReplacementCover(
+    url: string | null | undefined,
+    provider: 'anilist' | 'tmdb',
+  ): Promise<Buffer | null> {
+    if (url == null) return null;
+    if (!isProviderCover(url, provider)) throw new Error('Invalid provider cover URL');
     const cached = readPoster(this.db, url) ?? this.getCachedPoster(url);
     if (cached) return cached;
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(`Cover download failed: ${response.status}`);
-    return compactCover(Buffer.from(await response.arrayBuffer()));
+    return fetchCover(url);
   }
 
   /** Stores the downloaded replacement against every episode of the entry. */

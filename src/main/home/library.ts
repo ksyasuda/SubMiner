@@ -1,6 +1,8 @@
 import { TmdbApiKeyMissingError } from '../../core/services/tmdb/tmdb-client';
 import { displayDetails } from '../../core/services/immersion-tracker/library-catalog';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { isProviderCover } from '../../core/services/cover-thumbnail';
 import { libraryCategory, libraryDescription, localEpisodeLabel } from '../../shared/library-media';
 import { watch, type FSWatcher } from 'node:fs';
 import { downloadCoverImage } from '../../core/services/anilist/cover-art-fetcher';
@@ -21,7 +23,7 @@ import type {
 } from '../../home/types';
 import { openLibraryStore, type AnimeMetadata, type FileRow, type Info } from './library-store';
 import { parseVideos } from './parse';
-import { inside, scanFolders } from './scan';
+import { inside, scanFolders, uniqueFolders, type SidecarCache } from './scan';
 import { localPoster, type LocalDetails } from './sidecars';
 import { playbackTargets } from './watching';
 
@@ -64,6 +66,7 @@ function merge(show: Show, info: Info) {
 export function createLibrary(dbPath: string, deps: LibraryDeps) {
   const store = openLibraryStore(dbPath, deps.legacyPath);
   const { folders } = store;
+  const sidecars: SidecarCache = new Map();
   const watchers = new Map<string, FSWatcher>();
   const queue = new Set<string>();
   const selectedPosters = new Map<string, string>();
@@ -83,7 +86,6 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
   };
   let files = store.files();
   let shows = new Map<string, Show>();
-  let staging: Map<string, FileRow> | undefined;
   let revision = store.version();
   let metadata = store.metadata();
   let seasons = store.seasons();
@@ -119,10 +121,12 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
     revision = current;
     metadata = store.metadata();
     seasons = store.seasons();
+    episodeTitles = store.episodeTitles();
     for (const [key, show] of shows) {
       const info = metadata.get(key);
       if (!info) continue;
       show.seasons = seasons.get(key);
+      show.episodeTitles = episodeTitles.get(key);
       merge(show, info);
       changed.add(key);
     }
@@ -160,16 +164,21 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
     clearTimeout(timer);
     timer = setTimeout(scan, 650);
   }
-  function observe(dir: string) {
+  const recursive = process.platform === 'win32' || process.platform === 'darwin';
+  function observe(dir: string, root: string) {
+    if (recursive && dir !== root) return;
     if (watchers.has(dir)) return;
     function failed() {
       watchers.get(dir)?.close();
       watchers.delete(dir);
-      warn('Live updates unavailable for ' + dir + '. Use Rescan.');
-      publish();
+      const warning = 'Live updates unavailable for ' + root + '. Use Rescan.';
+      if (!status.warnings.includes(warning)) {
+        warn(warning);
+        publish();
+      }
     }
     try {
-      const watcher = watch(dir, { persistent: false }, (event, name) => {
+      const watcher = watch(dir, { persistent: false, recursive }, (event, name) => {
         if (
           !name?.startsWith('.') &&
           (event === 'rename' || /\.(nfo|png|jpe?g|webp)$/i.test(name ?? ''))
@@ -191,8 +200,7 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
   function needsPoster(info: Info) {
     const url = info.remote?.poster;
     return (!info.local.poster || info.remote?.manual) &&
-      url &&
-      /^https:\/\/(?:[a-z0-9-]+\.anilist\.co|image\.tmdb\.org)\//i.test(url) &&
+      isProviderCover(url) &&
       !store.hasPoster(url)
       ? url
       : null;
@@ -209,8 +217,31 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
     return missingSeasonPosters(key).length || needsMatch(info) || needsPoster(info);
   }
 
-  function saveTitles(show: Show, season: number, entry: EpisodeTitles | null) {
-    store.saveEpisodeTitles(show.key, season, entry);
+  // A different title can change while the filesystem or a provider is busy.
+  // Retry the in-memory update once against the latest catalog under the revision guard.
+  function saveCurrent(save: () => number | null) {
+    const saved = save();
+    if (saved !== null) return saved;
+    refreshCatalog();
+    return save();
+  }
+
+  function saveTitles(
+    show: Show,
+    season: number,
+    entry: EpisodeTitles | null,
+    expected: EpisodeTitles | undefined,
+  ) {
+    const saved = saveCurrent(() =>
+      isDeepStrictEqual(show.episodeTitles?.[season], expected)
+        ? store.saveEpisodeTitles(show.key, season, entry, revision)
+        : null,
+    );
+    if (saved === null) {
+      publish();
+      throw new Error('Library changed. Try again.');
+    }
+    revision = saved;
     const links = (show.episodeTitles ??= {});
     if (entry) links[season] = entry;
     else delete links[season];
@@ -246,8 +277,8 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
     for (const key of queue) {
       const show = shows.get(key)!;
       refreshCatalog();
-      const expected = revision;
-      const info = { ...metadata.get(key)! };
+      const source = metadata.get(key)!;
+      const info = { ...source };
       try {
         if (status.online && needsMatch(info)) {
           const format =
@@ -277,23 +308,23 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
           if (image) store.savePoster(url, image);
           else posterFailed = true;
         }
-        if (posterFailed) info.retryAt = Date.now() + DAY;
+        if (posterFailed) info.retryAt = Date.now() + 15 * 60000;
         else if (info.remote && !needsLookup(key, info)) info.retryAt = null;
       } catch {
         if (signal.aborted) return;
         info.retryAt = Date.now() + 15 * 60000;
         warn('Some metadata could not be loaded. Local playback is available.');
       }
-      const saved = store.saveInfo(key, info, expected);
-      if (saved === null) {
-        scan();
-        return;
-      }
+      const saved = saveCurrent(() =>
+        isDeepStrictEqual(metadata.get(key), source) ? store.saveInfo(key, info, revision) : null,
+      );
       selectedPosters.delete(key);
-      metadata.set(key, info);
-      revision = saved;
-      merge(show, info);
-      changed.add(key);
+      if (saved !== null) {
+        metadata.set(key, info);
+        revision = saved;
+        merge(show, info);
+        changed.add(key);
+      }
       queue.delete(key);
       publish();
     }
@@ -303,7 +334,7 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
       const show = shows.get(key)!;
       try {
         await fillEpisodeTitles(client, show, signal, (season, entry) =>
-          saveTitles(show, season, entry),
+          saveTitles(show, season, entry, show.episodeTitles?.[season]),
         );
       } catch (error) {
         if (signal.aborted) return;
@@ -323,12 +354,22 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
   async function index() {
     const cancelled = () => closed || rescan;
     const nextFiles = new Map<string, FileRow>();
-    staging = nextFiles;
     const nextShows = new Map<string, Show>();
     const nextMetadata = new Map<string, Info>();
     const artwork = new Map<string, { key: string; file: string; season?: number }>();
     const unreachable = new Set<string>();
     let lastPublish = 0;
+    function priorInfo({ key, path: file, season }: FileRow) {
+      const prior = files.get(file);
+      const previous =
+        prior && prior.key !== key && prior.season === season ? metadata.get(prior.key) : undefined;
+      return (
+        metadata.get(key) ??
+        (previous?.remote?.manual ? previous : undefined) ??
+        metadata.get(JSON.stringify([key, 1])) ??
+        metadata.get(JSON.stringify([key, season]))
+      );
+    }
     function add(
       row: FileRow,
       local: LocalDetails,
@@ -339,20 +380,13 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
       const { key, title, path: file, season, episode } = row;
       nextFiles.set(file, row);
       const show: Show = nextShows.get(key) ?? { key, title, episodes: [] };
-      const prior = files.get(file);
-      const previous =
-        prior && prior.key !== key && prior.season === season ? metadata.get(prior.key) : undefined;
-      const old =
-        metadata.get(key) ??
-        (previous?.remote?.manual ? previous : undefined) ??
-        metadata.get(JSON.stringify([key, 1])) ??
-        metadata.get(JSON.stringify([key, season]));
+      const old = offline || poster || seasonPoster ? priorInfo(row) : undefined;
       const info = nextMetadata.get(key) ?? {
         local: {},
-        remote: old?.remote ?? null,
-        retryAt: old?.retryAt ?? null,
+        remote: null,
+        retryAt: null,
       };
-      if (offline && !nextMetadata.has(key)) info.local = old?.local ?? {};
+      if (offline && !nextMetadata.has(key)) info.local = { ...old?.local };
       Object.assign(info.local, local);
       if (poster && !artwork.has(key)) {
         artwork.set(key, { key, file: poster });
@@ -371,12 +405,9 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
         offline,
         category: category(row, local.format || info.local.format),
       });
-      merge(show, info);
       nextShows.set(key, show);
       nextMetadata.set(key, info);
       status.files = nextFiles.size;
-      if (!shows.has(key)) shows.set(key, show);
-      if (shows.get(key) === show) changed.add(key);
       if (Date.now() - lastPublish > 150) {
         publish();
         lastPublish = Date.now();
@@ -389,6 +420,7 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
       parse: deps.parse ?? parseVideos,
       cancelled,
       observe,
+      sidecars,
       mounted: store.mounted,
       add,
       offline: (dir) => {
@@ -397,6 +429,9 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
       },
     });
     if (cancelled()) return;
+    for (const file of sidecars.keys()) {
+      if (!nextFiles.has(file)) sidecars.delete(file);
+    }
     // A missing share can look like an empty local mount point. Only prune
     // absent paths under directories we could actually inspect.
     for (const dir of unreachable) {
@@ -411,19 +446,23 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
         watchers.delete(dir);
       }
     }
-    const corrected = new Set<string>();
-    for (const [key, info] of nextMetadata) {
-      if (!info.remote?.manual && info.local.anilistId !== metadata.get(key)?.local.anilistId) {
-        if (info.local.anilistId) corrected.add(key);
-        info.remote = null;
-        info.retryAt = null;
-        merge(nextShows.get(key)!, info);
+    const committed = saveCurrent(() => {
+      const corrected = new Set<string>();
+      for (const [key, info] of nextMetadata) {
+        const first = nextShows.get(key)!.episodes[0]!;
+        const old = priorInfo(nextFiles.get(first.path)!);
+        info.remote = old?.remote ?? null;
+        info.retryAt = old?.retryAt ?? null;
+        if (!info.remote?.manual && info.local.anilistId !== metadata.get(key)?.local.anilistId) {
+          if (info.local.anilistId) corrected.add(key);
+          info.remote = null;
+          info.retryAt = null;
+        }
       }
-    }
-    const committed = store.commit(files, nextFiles, nextMetadata, revision, corrected);
+      return store.commit(files, nextFiles, nextMetadata, revision, corrected);
+    });
     if (committed === null) {
-      refreshCatalog();
-      rescan = true;
+      scheduleScan();
       return;
     }
     files = nextFiles;
@@ -445,22 +484,32 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
         if (!cancelled()) store.savePoster(id, bytes);
       });
       if (cancelled()) return;
-      const info = metadata.get(key)!;
       status.artwork.done++;
-      if (url !== (season === undefined ? info.local.poster : info.local.seasonPosters?.[season])) {
-        if (season === undefined) info.local.poster = url;
-        else if (url) (info.local.seasonPosters ??= {})[season] = url;
-        else if (info.local.seasonPosters) delete info.local.seasonPosters[season];
-        const saved = store.saveInfo(key, info, revision);
-        if (saved === null) {
-          refreshCatalog();
-          rescan = true;
-          return;
+      const saved = saveCurrent(() => {
+        const info = metadata.get(key)!;
+        if (url === (season === undefined ? info.local.poster : info.local.seasonPosters?.[season]))
+          return revision;
+        const local = { ...info.local };
+        if (season === undefined) local.poster = url;
+        else {
+          local.seasonPosters = { ...local.seasonPosters };
+          if (url) local.seasonPosters[season] = url;
+          else delete local.seasonPosters[season];
         }
-        revision = saved;
-        merge(shows.get(key)!, info);
-        changed.add(key);
+        const updated = { ...info, local };
+        const version = store.saveInfo(key, updated, revision);
+        if (version !== null) {
+          metadata.set(key, updated);
+          merge(shows.get(key)!, updated);
+          changed.add(key);
+        }
+        return version;
+      });
+      if (saved === null) {
+        scheduleScan();
+        return;
       }
+      revision = saved;
       if (Date.now() - lastPublish > 150) {
         publish();
         lastPublish = Date.now();
@@ -530,8 +579,11 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
         });
         show.seasons = seasons.get(key);
         show.episodeTitles = episodeTitles.get(key);
-        if (info) merge(show, info);
         shows.set(key, show);
+      }
+      for (const [key, show] of shows) {
+        const info = metadata.get(key);
+        if (info) merge(show, info);
       }
       publish(true);
     } else publish(initial);
@@ -539,7 +591,6 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
       .catch(() => warn('Scan failed. Check folder permissions and rescan.'))
       .finally(() => {
         status.scanning = false;
-        staging = undefined;
         status.artwork = undefined;
         if (closed) return;
         if (rescan) {
@@ -601,8 +652,9 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
         )
       )
         throw new Error('No missing episodes for this season. Check the season or rescan.');
+      const expected = show.episodeTitles?.[season];
       if (!tmdbId) {
-        saveTitles(show, season, null);
+        saveTitles(show, season, null, expected);
         scan();
         return;
       }
@@ -622,12 +674,13 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
       if (!canLink(key) || shows.get(key) !== show) throw new Error('Library changed. Try again.');
       if (!Object.keys(entry.titles).length)
         throw new Error('No matching episode numbers and titles. Check the TMDB season.');
-      saveTitles(show, season, entry);
+      saveTitles(show, season, entry, expected);
     },
     assign(key: string, details: Details | null, season = 1) {
       if (!canLink(key)) throw new Error('Wait for the folder scan to finish and try again.');
       refreshCatalog();
       const info = { ...metadata.get(key)! };
+      if (!Number.isSafeInteger(season) || season < 1) throw new Error('Unknown season');
       const selection = details ? { ...details, manual: true } : null;
       if (season > 1) {
         if (!shows.get(key)!.episodes.some((ep) => ep.season === season))
@@ -647,9 +700,7 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
       changed.add(key);
       scan();
     },
-    hasFile: (file: string) =>
-      (files.has(file) || Boolean(staging?.has(file))) &&
-      [...folders].some((dir) => inside(dir, file)),
+    hasFile: (file: string) => files.has(file) && [...folders].some((dir) => inside(dir, file)),
     poster(key: string, season?: number) {
       const show = shows.get(key);
       if (season === undefined)
@@ -663,15 +714,19 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
       return url ? store.poster(url) : null;
     },
     add(paths: string[]) {
-      for (const dir of paths) {
+      for (const dir of uniqueFolders([...folders, ...paths])) {
+        if (folders.has(dir)) continue;
         store.addFolder(dir);
         folders.add(dir);
       }
       scan();
     },
     remove(dir: string) {
-      store.removeFolder(dir);
-      folders.delete(dir);
+      for (const root of folders) {
+        if (path.relative(root, dir) !== '') continue;
+        store.removeFolder(root);
+        folders.delete(root);
+      }
       scan();
     },
     setOnline(value: boolean) {

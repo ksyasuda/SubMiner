@@ -1,3 +1,4 @@
+import { AnilistNotFoundError } from './anilist-graphql';
 import { libraryAnchor, type LibraryMatch } from './library-match';
 import { cleanReleaseTitle, lookupTitle } from '../../../shared/library-media';
 import { sanitizeMediaTitle } from '../../../shared/media-identity';
@@ -128,8 +129,11 @@ export async function anilistById(id: number, execute: AnilistQueryExecutor) {
   const response = await execute<{ Media?: AnilistSeasonMedia | null }>(
     `query ($id: Int!) { Media(id: $id, type: ANIME) { ${MEDIA_FIELDS} description(asHtml: false) } }`,
     { id },
-  );
-  return response.Media?.id === id ? response.Media : null;
+  ).catch((error: unknown) => {
+    if (error instanceof AnilistNotFoundError) return null;
+    throw error;
+  });
+  return response?.Media?.id === id ? response.Media : null;
 }
 
 export const ANILIST_SEASON_RELATIONS_QUERY = `

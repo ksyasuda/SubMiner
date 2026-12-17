@@ -4,7 +4,7 @@ import type { Details } from '../../../home/types';
 import { normalizeTitleIdentity } from '../../utils/title-normalization';
 import { cleanupUnusedCoverArtBlobHash } from './query-shared';
 import { recomputeLifetimeAnimeCompleted } from './lifetime';
-import { catalogChanged } from './library-schema';
+import { catalogChanged, libraryFileMatch, libraryPathMatch } from './library-schema';
 import type { DatabaseSync } from './sqlite';
 import type { MediaArtRow } from './types';
 import { clearAnimeCoverArt, upsertCoverArt } from './query-maintenance';
@@ -29,13 +29,22 @@ export function displayDetails(title: string, { remote, local }: Info): Details 
   };
 }
 
+function putPosterHash(db: DatabaseSync, url: string, hash: string) {
+  return db
+    .prepare(
+      `INSERT INTO library_posters VALUES(?,?)
+    ON CONFLICT(url) DO UPDATE SET hash=excluded.hash WHERE hash IS NOT excluded.hash`,
+    )
+    .run(url, hash).changes;
+}
+
 export function storePoster(db: DatabaseSync, url: string, image: Buffer) {
   const hash = createHash('sha256').update(image).digest('hex');
   db.prepare('INSERT OR IGNORE INTO imm_cover_art_blobs(blob_hash,cover_blob) VALUES(?,?)').run(
     hash,
     image,
   );
-  db.prepare('INSERT OR REPLACE INTO library_posters VALUES(?,?)').run(url, hash);
+  putPosterHash(db, url, hash);
 }
 
 export function readPoster(db: DatabaseSync, url: string) {
@@ -48,7 +57,9 @@ export function readPoster(db: DatabaseSync, url: string) {
 }
 
 export function findLibraryFile(db: DatabaseSync, path: string) {
-  return db.prepare('SELECT key,title,season,episode FROM home_files WHERE path=?').get(path) as
+  return db
+    .prepare(`SELECT key,title,season,episode FROM home_files f WHERE ${libraryPathMatch('?')}`)
+    .get(path) as
     | { key: string; title: string; season: number | null; episode: number | null }
     | undefined;
 }
@@ -87,7 +98,7 @@ function watched(db: DatabaseSync, animeId: number) {
     m.cover_url poster,m.cover_blob_hash hash,CASE WHEN f.path IS NULL THEN v.parsed_season ELSE f.season END season,v.parsed_title parsed,f.key
     FROM imm_anime a JOIN imm_videos v ON v.anime_id=a.anime_id
     LEFT JOIN library_bindings b ON b.anime_id=a.anime_id
-    LEFT JOIN home_files f ON f.path=v.source_path AND v.anime_assignment_locked=0
+    LEFT JOIN home_files f ON ${libraryFileMatch} AND v.anime_assignment_locked=0
     LEFT JOIN imm_media_art m ON m.video_id=(
       SELECT art.video_id FROM imm_media_art art JOIN imm_videos av USING(video_id)
       JOIN imm_anime owner ON owner.anime_id=av.anime_id
@@ -118,7 +129,7 @@ function bind(db: DatabaseSync, row: Watched, manual = false, reindex = false) {
       !moved ||
       db
         .prepare(
-          `SELECT 1 FROM imm_videos v JOIN home_files f ON f.path=v.source_path
+          `SELECT 1 FROM imm_videos v JOIN home_files f ON ${libraryFileMatch}
       WHERE v.anime_id=? AND v.anime_assignment_locked=0 AND f.key IS NOT NULL AND
         (f.key IS NOT ? OR MAX(1,COALESCE(f.season,1))<>?) LIMIT 1`,
         )
@@ -126,7 +137,12 @@ function bind(db: DatabaseSync, row: Watched, manual = false, reindex = false) {
     ) {
       if (manual && !old.manual)
         db.prepare('UPDATE library_bindings SET manual=1 WHERE anime_id=?').run(row.id);
-      return { ...old, manual: manual ? 1 : old.manual, seasonChanged: false };
+      return {
+        ...old,
+        manual: manual ? 1 : old.manual,
+        seasonChanged: false,
+        changed: manual && !old.manual,
+      };
     }
   }
   let key =
@@ -163,7 +179,7 @@ function bind(db: DatabaseSync, row: Watched, manual = false, reindex = false) {
     season,
     binding.manual,
   );
-  return { ...binding, seasonChanged };
+  return { ...binding, seasonChanged, changed: true };
 }
 
 // Capture a newly created target's own key before it gains the source's videos.
@@ -192,13 +208,15 @@ export function getSeason(db: DatabaseSync, key: string, season: number): Detail
 }
 
 export function setSeason(db: DatabaseSync, key: string, season: number, details: Details | null) {
-  if (details)
-    db.prepare('INSERT OR REPLACE INTO library_seasons VALUES(?,?,?)').run(
-      key,
-      season,
-      JSON.stringify(details),
-    );
-  else db.prepare('DELETE FROM library_seasons WHERE key=? AND season=?').run(key, season);
+  if (!details)
+    return db.prepare('DELETE FROM library_seasons WHERE key=? AND season=?').run(key, season)
+      .changes;
+  return db
+    .prepare(
+      `INSERT INTO library_seasons VALUES(?,?,?)
+    ON CONFLICT(key,season) DO UPDATE SET data=excluded.data WHERE data IS NOT excluded.data`,
+    )
+    .run(key, season, JSON.stringify(details)).changes;
 }
 
 // Keep Stats' identity columns for grouping and sync. Descriptions and cover
@@ -337,8 +355,10 @@ export function publishStats(
   const old = b.season === 1 ? info?.remote : getSeason(db, b.key, b.season);
   if (!manual && old?.manual && info) {
     apply(db, b, info);
+    if (b.changed) catalogChanged(db);
     return;
   }
+  let changes = Number(b.changed);
   const kind = row.tmdb ? 'live_action' : row.anilist ? 'anime' : null;
   // Legacy AniList matches predate the provider discriminator. Upgrade them
   // without dropping details, but never transfer them to a same-numbered TMDB ID.
@@ -358,11 +378,7 @@ export function publishStats(
       .get(row.id, row.anilist) as { url: string; hash: string | null } | undefined;
     if (remote) {
       providerPoster = remote.url;
-      if (remote.hash)
-        db.prepare('INSERT OR REPLACE INTO library_posters VALUES(?,?)').run(
-          remote.url,
-          remote.hash,
-        );
+      if (remote.hash) changes += putPosterHash(db, remote.url, remote.hash);
     }
   }
   const details: Details = {
@@ -378,17 +394,20 @@ export function publishStats(
       : (row.poster ?? fallback?.poster ?? null),
     manual: manual || !!b.manual,
   };
-  if (row.poster && row.hash)
-    db.prepare('INSERT OR REPLACE INTO library_posters VALUES(?,?)').run(row.poster, row.hash);
+  if (row.poster && row.hash) changes += putPosterHash(db, row.poster, row.hash);
   if (b.season === 1) {
-    db.prepare(
-      `INSERT INTO library_titles(key,data,local) VALUES(?,?,'{}') ON CONFLICT(key) DO UPDATE SET data=excluded.data,retryAt=NULL`,
-    ).run(b.key, JSON.stringify(details));
+    changes += db
+      .prepare(
+        `INSERT INTO library_titles(key,data,local) VALUES(?,?,'{}')
+       ON CONFLICT(key) DO UPDATE SET data=excluded.data,retryAt=NULL
+       WHERE data IS NOT excluded.data OR retryAt IS NOT NULL`,
+      )
+      .run(b.key, JSON.stringify(details)).changes;
   } else {
-    db.prepare("INSERT OR IGNORE INTO library_titles(key,data,local) VALUES(?,'null','{}')").run(
-      b.key,
-    );
-    setSeason(db, b.key, b.season, details);
+    changes += db
+      .prepare("INSERT OR IGNORE INTO library_titles(key,data,local) VALUES(?,'null','{}')")
+      .run(b.key).changes;
+    changes += setSeason(db, b.key, b.season, details);
   }
   if (old?.poster && old.poster !== details.poster) {
     const previous = db.prepare('SELECT hash FROM library_posters WHERE url=?').get(old.poster) as
@@ -404,8 +423,9 @@ export function publishStats(
       cleanupUnusedCoverArtBlobHash(db, previous.hash);
     }
   }
-  db.prepare('UPDATE imm_anime SET description=NULL WHERE anime_id=?').run(id);
-  catalogChanged(db);
+  if (row.description !== null)
+    db.prepare('UPDATE imm_anime SET description=NULL WHERE anime_id=?').run(id);
+  if (changes) catalogChanged(db);
 }
 
 export function bindWatched(db: DatabaseSync, id: number) {
@@ -477,7 +497,7 @@ export function reconcileLibrary(db: DatabaseSync) {
     .prepare(
       `SELECT DISTINCT v.anime_id id FROM imm_videos v JOIN imm_anime a ON a.anime_id=v.anime_id
     LEFT JOIN library_bindings b ON b.anime_id=v.anime_id
-    LEFT JOIN home_files f ON f.path=v.source_path WHERE a.media_kind!='youtube' AND (b.anime_id IS NULL OR
+    LEFT JOIN home_files f ON ${libraryFileMatch} WHERE a.media_kind!='youtube' AND (b.anime_id IS NULL OR
       (v.anime_assignment_locked=0 AND f.key IS NOT NULL AND (f.key<>b.key OR MAX(1,COALESCE(f.season,1))<>b.season) AND NOT EXISTS (
         SELECT 1 FROM library_bindings other WHERE other.key=f.key AND other.season=MAX(1,COALESCE(f.season,1)) AND other.anime_id<>v.anime_id)))
     ORDER BY v.anime_id`,

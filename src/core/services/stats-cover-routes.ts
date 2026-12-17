@@ -40,6 +40,7 @@ function coverResponse(bytes: Uint8Array<ArrayBuffer>, ifNoneMatch: string | und
   const headers: Record<string, string> = {
     'Content-Type': detectImageContentType(bytes),
     'Cache-Control': 'no-cache',
+    'X-Content-Type-Options': 'nosniff',
     ETag: etag,
   };
   if (ifNoneMatchHits(ifNoneMatch, etag)) {
@@ -48,7 +49,8 @@ function coverResponse(bytes: Uint8Array<ArrayBuffer>, ifNoneMatch: string | und
   return new Response(bytes, { headers });
 }
 
-function createLimitedTaskRunner(maxConcurrentTasks: number): (task: () => Promise<void>) => void {
+function createLimitedTaskRunner(maxConcurrentTasks: number) {
+  const pending = new Set<string>();
   const queue: Array<() => Promise<void>> = [];
   let activeTasks = 0;
 
@@ -66,8 +68,10 @@ function createLimitedTaskRunner(maxConcurrentTasks: number): (task: () => Promi
     }
   };
 
-  return (task: () => Promise<void>): void => {
-    queue.push(task);
+  return (key: string, task: () => Promise<void>): void => {
+    if (pending.has(key)) return;
+    pending.add(key);
+    queue.push(() => task().finally(() => pending.delete(key)));
     drain();
   };
 }
@@ -89,7 +93,7 @@ export function registerStatsCoverRoutes(app: Hono, tracker: ImmersionTrackerSer
       animeIds.map(async (animeId) => {
         const art = await tracker.getAnimeCoverArt(animeId);
         if (!art?.coverBlob || art.coverUrl?.startsWith('local:')) {
-          enqueueAnimeCoverBackfill(async () => {
+          enqueueAnimeCoverBackfill('anime:' + animeId, async () => {
             await tracker.ensureAnimeCoverArt(animeId);
           });
         }
@@ -100,7 +104,7 @@ export function registerStatsCoverRoutes(app: Hono, tracker: ImmersionTrackerSer
       videoIds.map(async (videoId) => {
         const art = await tracker.getCoverArt(videoId);
         if (art?.coverUrl?.startsWith('local:'))
-          enqueueAnimeCoverBackfill(async () => {
+          enqueueAnimeCoverBackfill('video:' + videoId, async () => {
             await tracker.ensureCoverArt(videoId);
           });
         media[videoId] = coverImagePayload(art);
@@ -115,7 +119,7 @@ export function registerStatsCoverRoutes(app: Hono, tracker: ImmersionTrackerSer
     if (animeId === null) return c.body(null, 400);
     let art = await tracker.getAnimeCoverArt(animeId);
     if (art?.coverBlob && art.coverUrl?.startsWith('local:')) {
-      enqueueAnimeCoverBackfill(async () => {
+      enqueueAnimeCoverBackfill('anime:' + animeId, async () => {
         await tracker.ensureAnimeCoverArt(animeId);
       });
     } else if (!art?.coverBlob) {
@@ -131,7 +135,7 @@ export function registerStatsCoverRoutes(app: Hono, tracker: ImmersionTrackerSer
     if (videoId === null) return c.body(null, 400);
     let art = await tracker.getCoverArt(videoId);
     if (art?.coverBlob && art.coverUrl?.startsWith('local:')) {
-      enqueueAnimeCoverBackfill(async () => {
+      enqueueAnimeCoverBackfill('video:' + videoId, async () => {
         await tracker.ensureCoverArt(videoId);
       });
     } else if (!art?.coverBlob) {
