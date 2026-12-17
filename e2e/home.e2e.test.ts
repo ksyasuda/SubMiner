@@ -185,6 +185,14 @@ test(
       await waitUntil(webVisible, { description: 'Jellyfin visible' });
       const headerHeight = await main.evaluate(`${views}[0].getBounds().y`);
       assert.ok(Number(headerHeight) > 0);
+      // macOS can still be entering native fullscreen when the page and view
+      // already report fullscreen. Subscribe before the request to catch both transitions.
+      if (process.platform === 'darwin') {
+        await main.evaluate(`${homeWindow}
+          .once('enter-full-screen', () => { globalThis.homeFullscreen = true; })
+          .once('leave-full-screen', () => { globalThis.homeFullscreen = false; });
+          true`);
+      }
       await web.send('Runtime.evaluate', {
         expression: 'void document.documentElement.requestFullscreen()',
         userGesture: true,
@@ -196,10 +204,20 @@ test(
       await web.waitFor('Boolean(document.fullscreenElement)', {
         description: 'Jellyfin entered fullscreen',
       });
+      if (process.platform === 'darwin') {
+        await main.waitFor('globalThis.homeFullscreen === true', {
+          description: 'Home finished entering native fullscreen',
+        });
+      }
       await web.evaluate('void document.exitFullscreen()');
       await web.waitFor('!document.fullscreenElement', {
         description: 'Jellyfin exited fullscreen',
       });
+      if (process.platform === 'darwin') {
+        await main.waitFor('globalThis.homeFullscreen === false', {
+          description: 'Home finished leaving native fullscreen',
+        });
+      }
       await main.waitFor(`${views}[0].getBounds().y === ${headerHeight}`, {
         description: 'header restored after fullscreen',
       });
