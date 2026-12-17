@@ -55,7 +55,7 @@ export function libraryCategory(name: string, season?: number | null): LibraryCa
 // A bare title number such as Tokyo 2040 must survive provider matching.
 export function markReleaseYear(title: string) {
   return title.replace(
-    /[ ._]((?:19|20)\d{2})(?=[ ._]+(?:1080[pi]|720p|2160p|BluRay|WEBRip|s\d+e\d+)(?:$|[ ._-]))/i,
+    /[ ._]((?:19|20)\d{2})(?=[ ._]+(?:1080[pi]|720p|2160p|BluRay|WEBRip|s\d+e\d+)(?:\b|_))/i,
     (match, year: string) => (Number(year) <= new Date().getFullYear() ? ' (' + year + ')' : match),
   );
 }

@@ -162,7 +162,7 @@ export async function scanFolders(options: {
           bareNumbers === 1,
           nfo.details.format,
           [...numberedTitles.keys()].filter((title) => numberedTitles.get(title)! > 1).sort(),
-          11,
+          12,
         ]),
       )
       .digest('hex')

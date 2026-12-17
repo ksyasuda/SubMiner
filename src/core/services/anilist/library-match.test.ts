@@ -98,6 +98,12 @@ test('release tags, numbered films, TV episode titles and credits are distinguis
     assert.equal(libraryCategory(file), 'movie');
     assert.deepEqual(lookupTitle(cleanReleaseTitle(file)), { title: 'Perfect Blue', year: 1997 });
   }
+  for (const file of ['Perfect Blue 1997 1080p[x265].mkv', 'Perfect.Blue.1997.1080p(x265).mkv']) {
+    assert.equal(libraryCategory(file), 'movie');
+    assert.deepEqual(lookupTitle(cleanReleaseTitle(file)), { title: 'Perfect Blue', year: 1997 });
+  }
+  assert.equal(libraryCategory('Perfect Blue 1997 1080px265.mkv'), 'episode');
+  assert.equal(libraryCategory('Show.S01E01.2020.1080p[x265].mkv'), 'episode');
   assert.equal(libraryCategory('Show.S01E01.2020.1080p.mkv'), 'episode');
   assert.equal(cleanReleaseTitle('Show - 1080p Bluray 10bit x265 AAC'), 'Show');
   assert.equal(libraryCategory('Show_S01E01 - Invite Me to a Movie.mkv'), 'episode');
