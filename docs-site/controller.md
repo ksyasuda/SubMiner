@@ -5,7 +5,7 @@ description: Connect a gamepad, remap buttons and stick directions, and use comb
 
 # Controller setup
 
-Use a gamepad to look up words and mine cards. For keyboard controls, see [keyboard-only mining](/shortcuts#keyboard-only-mining).
+Use a gamepad to look up words and mine cards. For keyboard controls, see [Keyboard shortcuts](/shortcuts).
 
 1. Enable controller support under **Settings → Input → Controller** (or set `controller.enabled` to `true` in `config.jsonc`).
 2. Connect a controller and press a button. SubMiner uses the first one it sees and announces it through [`ankiConnect.behavior.notificationType`](/configuration#ankiconnect).
@@ -60,7 +60,7 @@ The translation button and all **Subtitles** controls work in any mode. **Previo
 
 **Previous Entry** and **Next Entry** move one word entry at a time in the open popup, and Mine Card then mines the selected entry. They send Yomitan's default `Alt+Up` / `Alt+Down` entry shortcuts, so they stop working if you rebind those in Yomitan's keyboard settings. If you assign them to the D-pad, click **Clear** on the **Popup Scroll (D-pad)** row too, or the D-pad will also scroll the popup.
 
-If a word crosses a token boundary, bind **Toggle Character Navigation** under **Navigation**. It works like [the keyboard's C key](/shortcuts#keyboard-only-mining).
+If a word crosses a token boundary, bind **Toggle Character Navigation** under **Navigation**. Like pressing `C` in keyboard-only mode, this switches between selecting whole words and individual characters.
 
 In `Alt+C`, [Review media timing](/anki-integration#with-a-controller) and [Duplicate card (field grouping)](/anki-integration#field-grouping-with-a-controller) each have their own controls.
 
