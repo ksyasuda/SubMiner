@@ -6,6 +6,7 @@ import {
   cleanReleaseTitle,
   libraryCategory,
   libraryDescription,
+  lookupTitle,
 } from '../../../shared/library-media';
 
 test('library matching rejects unrelated hits, ambiguous aliases and close fuzzy ties', async () => {
@@ -89,6 +90,13 @@ test('library matching rejects unrelated hits, ambiguous aliases and close fuzzy
   }
 });
 test('release tags, numbered films, TV episode titles and credits are distinguished', () => {
+  for (const separator of ['.', '_', ' ']) {
+    const file =
+      ['Perfect', 'Blue', '1997', '1080p', 'BluRay', 'x264-GRP'].join(separator) + '.mkv';
+    assert.equal(libraryCategory(file), 'movie');
+    assert.deepEqual(lookupTitle(cleanReleaseTitle(file)), { title: 'Perfect Blue', year: 1997 });
+  }
+  assert.equal(libraryCategory('Show.S01E01.2020.1080p.mkv'), 'episode');
   assert.equal(cleanReleaseTitle('Show - 1080p Bluray 10bit x265 AAC'), 'Show');
   assert.equal(libraryCategory('Show_S01E01 - Invite Me to a Movie.mkv'), 'episode');
   assert.equal(libraryCategory('Show - 05 - Movie Night.mkv'), 'episode');

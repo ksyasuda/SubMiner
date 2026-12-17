@@ -1,4 +1,9 @@
-import { cleanReleaseTitle, numberedRelease, filmTitle } from '../../shared/library-media';
+import {
+  cleanReleaseTitle,
+  numberedRelease,
+  filmTitle,
+  markReleaseYear,
+} from '../../shared/library-media';
 import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -81,7 +86,7 @@ export function folderName(dir: string) {
 // Resolve explicit episode markers locally. For "S01E01 - Pilot" the text
 // following the marker describes the episode, never the series.
 function explicit(file: string, series: string | null, season: number | null): Parsed | null {
-  const stem = path.parse(file).name;
+  const stem = markReleaseYear(path.parse(file).name);
   const marker = episodeMarker.exec(stem);
   if (!marker) {
     const release = numberedRelease(stem);

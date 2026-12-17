@@ -153,7 +153,7 @@ export async function scanFolders(options: {
           season,
           collection,
           [...numberedTitles.keys()].filter((title) => numberedTitles.get(title)! > 1).sort(),
-          9,
+          10,
         ]),
       )
       .digest('hex')
@@ -222,6 +222,13 @@ export async function scanFolders(options: {
             /^.+\s+[1-9]\d{1,2}$/.test(cleaned) &&
             numberedTitles.get(parsed.title) === 1 &&
             series !== parsed.title;
+          const datedEpisode =
+            !declaredSeries &&
+            series &&
+            kind === 'episode' &&
+            parsed.episode !== null &&
+            lookupTitle(parsed.title).year &&
+            normalizeTitleIdentity(series) === normalizeTitleIdentity(parsed.title);
           const fileTitle =
             release && parsed.season === null
               ? release.title
@@ -244,6 +251,7 @@ export async function scanFolders(options: {
               ? entry.series || parent?.nfo.series || folderName(path.dirname(dir))
               : null) ||
             entry?.series ||
+            (datedEpisode && parsed.title) ||
             (fileTitle &&
             series &&
             normalizeTitleIdentity(lookupTitle(series).title) === normalizeTitleIdentity(fileTitle)

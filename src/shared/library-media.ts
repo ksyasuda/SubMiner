@@ -40,12 +40,7 @@ export function libraryCategory(name: string, season?: number | null): LibraryCa
   )
     return 'credits';
   if (release && season !== 0 && !/\bSpecials?$/i.test(release.title)) return 'episode';
-  if (
-    season == null &&
-    !marker &&
-    (filmTitle(stem) || /\s(?:19|20)\d{2}[ ._]+(?:1080p|720p|2160p|BluRay|WEBRip)\b/i.test(stem))
-  )
-    return 'movie';
+  if (season == null && !marker && filmTitle(stem)) return 'movie';
   if (
     /(?:^|[ ._-])(?:movie|gekijouban|trilogy)(?:$|[ ._-])|劇場版/i.test(name) ||
     (!season && /[ ._]I{1,3}[ ._]+-[ ._]+(?=[^ ._\d])/.test(name))
@@ -56,9 +51,18 @@ export function libraryCategory(name: string, season?: number | null): LibraryCa
   return 'episode';
 }
 
+// Preserve release-year evidence before stripping the quality or episode marker.
+// A bare title number such as Tokyo 2040 must survive provider matching.
+export function markReleaseYear(title: string) {
+  return title.replace(
+    /[ ._]((?:19|20)\d{2})(?=[ ._]+(?:1080[pi]|720p|2160p|BluRay|WEBRip|s\d+e\d+)(?:$|[ ._-]))/i,
+    (match, year: string) => (Number(year) <= new Date().getFullYear() ? ' (' + year + ')' : match),
+  );
+}
+
 export function cleanReleaseTitle(title: string) {
   return (
-    title
+    markReleaseYear(title)
       .replace(/^(?:\s*\[[^\]]+\]\s*)+/, '')
       .replace(/\s*\[((?:19|20)\d{2})\]/g, ' ($1)')
       .replace(/\s*\[[^\]]*\]/g, ' ')

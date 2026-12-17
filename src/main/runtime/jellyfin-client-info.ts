@@ -25,12 +25,11 @@ export function createGetResolvedJellyfinConfigHandler(deps: {
     const envUserId = deps.getEnv('SUBMINER_JELLYFIN_USER_ID')?.trim() ?? '';
     const saved = deps.loadStoredSession();
     // Sessions saved before server binding used the most recent login as the first server.
-    const server = saved?.serverUrl || jellyfin.recentServers?.[0];
+    const server = normalizeJellyfinServerUrl(
+      saved?.serverUrl || jellyfin.recentServers?.[0] || '',
+    );
     const stored =
-      server &&
-      normalizeJellyfinServerUrl(server) !== normalizeJellyfinServerUrl(jellyfin.serverUrl)
-        ? null
-        : saved;
+      server && server === normalizeJellyfinServerUrl(jellyfin.serverUrl) ? saved : null;
     const storedToken = stored?.accessToken?.trim() ?? '';
     const storedUserId = stored?.userId?.trim() ?? '';
 

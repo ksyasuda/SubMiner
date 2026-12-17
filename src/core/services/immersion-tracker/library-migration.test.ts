@@ -119,7 +119,8 @@ test('reconciliation follows season edits and merges preserve catalog descriptio
     db.exec(`INSERT INTO imm_anime(anime_id,normalized_title_key,canonical_title,anilist_id,description) VALUES
         (1,'a','A',99,'First'), (2,'b','B',123,'Plot');
       INSERT INTO imm_videos(video_id,video_key,anime_id,canonical_title,source_type,source_path,duration_ms)
-        VALUES (1,'a',1,'A',1,'/a',100),(2,'b',2,'B',1,'/b',100);
+        VALUES (1,'a',1,'A',1,'/a',100),(2,'b',2,'B',1,'/b',100),
+          (3,'synced',1,'A',1,'/remote/a',100);
       INSERT INTO home_files(key,title,path,season,episode) VALUES('a','A','/a',1,1);`);
     reconcileLibrary(db);
     db.exec("UPDATE home_files SET key='renamed', season=2");

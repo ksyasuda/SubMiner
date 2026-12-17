@@ -110,7 +110,7 @@ function getBinding(db: DatabaseSync, id: number) {
 function bind(db: DatabaseSync, row: Watched, manual = false, reindex = false) {
   const old = getBinding(db, row.id);
   // A merge or episode move must not let a source file reassign the survivor.
-  // Only reindex when the remaining files agree on a new Home identity.
+  // Only indexed files can vote on the new identity. Synced paths may be remote.
   const season = row.season && row.season > 1 ? row.season : 1;
   if (old) {
     const moved = reindex && row.key && (row.key !== old.key || season !== old.season);
@@ -118,8 +118,8 @@ function bind(db: DatabaseSync, row: Watched, manual = false, reindex = false) {
       !moved ||
       db
         .prepare(
-          `SELECT 1 FROM imm_videos v LEFT JOIN home_files f ON f.path=v.source_path
-      WHERE v.anime_id=? AND v.anime_assignment_locked=0 AND
+          `SELECT 1 FROM imm_videos v JOIN home_files f ON f.path=v.source_path
+      WHERE v.anime_id=? AND v.anime_assignment_locked=0 AND f.key IS NOT NULL AND
         (f.key IS NOT ? OR MAX(1,COALESCE(f.season,1))<>?) LIMIT 1`,
         )
         .get(row.id, row.key, season)

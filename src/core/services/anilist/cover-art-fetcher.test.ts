@@ -3,7 +3,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { createCoverArtFetcher, stripFilenameTags } from './cover-art-fetcher.js';
+import {
+  createCoverArtFetcher,
+  downloadCoverImage,
+  stripFilenameTags,
+} from './cover-art-fetcher.js';
 import { Database } from '../immersion-tracker/sqlite.js';
 import {
   applyPragmas,
@@ -25,6 +29,22 @@ function makeDbPath(): string {
 function cleanupDbPath(dbPath: string): void {
   fs.rmSync(path.dirname(dbPath), { recursive: true, force: true });
 }
+
+test('cover downloads reject successful HTML responses and accept images without headers', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () =>
+      new Response('<html>Sign in</html>', {
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      })) as typeof fetch;
+    assert.equal(await downloadCoverImage('https://images.test/cover'), null);
+    const jpeg = Buffer.from([255, 216, 255, 217]);
+    globalThis.fetch = (async () => new Response(jpeg)) as typeof fetch;
+    assert.deepEqual(await downloadCoverImage('https://images.test/cover'), jpeg);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 
 test('stripFilenameTags normalizes common media-title formats', () => {
   assert.equal(

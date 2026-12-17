@@ -74,6 +74,8 @@ test('mixed folders, numeric roots and fractional recaps preserve distinct playb
       'Flat/Flat S01E01',
       'Flat/Flat S02E01',
       'Movies/Perfect Blue 1997 1080p BluRay',
+      'Movies/Kimi.no.Na.wa.2016.1080p.BluRay.x264',
+      'Urusei.Yatsura.2022/Urusei.Yatsura.2022.S01E01.1080p.WEB',
       'Shows/Apple S01E01',
       'Shows/Apple S01E02 - Interview',
       'Shows/86 - 03 - Trailer',
@@ -133,6 +135,8 @@ test('mixed folders, numeric roots and fractional recaps preserve distinct playb
     assert.equal(home.poster('flat', 2), 'data:image/jpeg;base64,/9j/AQ==');
     assert.deepEqual(numbers('Apple'), [1, 2]);
     assert.deepEqual(numbers('Orange'), [2]);
+    assert.deepEqual(numbers('Urusei Yatsura (2022)'), [1]);
+    assert.equal(shows.get('Kimi no Na wa (2016)')?.episodes[0]?.category, 'movie');
     assert.deepEqual(numbers('Overlord'), [5, 6]);
     assert.deepEqual(numbers('Movie Night'), [1, 2]);
     assert.deepEqual(numbers('91 Days'), [5]);
@@ -143,7 +147,7 @@ test('mixed folders, numeric roots and fractional recaps preserve distinct playb
       'special',
     );
     const movies = [...shows.values()].filter((show) => show.episodes[0]?.category === 'movie');
-    assert.equal(movies.length, 5);
+    assert.equal(movies.length, 6);
     assert.ok(
       movies.every((show) => show.episodes.length === 1 && show.episodes[0]?.episode === null),
     );

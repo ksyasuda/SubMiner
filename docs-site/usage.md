@@ -45,7 +45,9 @@ Home groups seasons under one show card. For example, `Show/Season-01/S01E01-Pil
 
 If a show has both `Season 2` and `Second Season` folders, Home gives the named release its own card to avoid mixing up their episode numbers. An explicit season in `season.nfo` or a filename such as `S03E01.mkv` takes precedence.
 
-Put release years in parentheses or brackets to distinguish remakes, for example `Show (2023)`. Home keeps bare numbers in titles such as `Bubblegum Crisis Tokyo 2040`. For a file named `Movie.mkv`, Home uses its folder name. In mixed folders, give each title its own poster named after the video, such as `Movie (2023)-poster.jpg`. Home skips trailers and featurettes marked with `-trailer` or `-featurette` and folders such as `extras` and `trailers`.
+Put release years in parentheses or brackets to distinguish remakes, for example `Show (2023)`. Home also recognizes a release year before a quality or episode marker, as in `Perfect.Blue.1997.1080p.mkv` or `Show.2023.S01E01.mkv`. It keeps bare numbers in titles such as `Bubblegum Crisis Tokyo 2040`. For a file named `Movie.mkv`, Home uses its folder name.
+
+In mixed folders, give each title its own poster named after the video, such as `Movie (2023)-poster.jpg`. Home skips trailers and featurettes marked with `-trailer` or `-featurette` and folders such as `extras` and `trailers`.
 
 Home reads local Jellyfin artwork such as `poster.jpg`, `folder.png` and season posters such as `season02-poster.jpg`, along with `tvshow.nfo`, `movie.nfo`, `season.nfo` and episode NFO files named after the video. Local details take precedence. A multi-season card uses the series poster, and selecting a season shows its own poster when available. Stats can still match a watched show to AniList or TMDB while keeping your local poster. Changes appear while Home is open. Use **Rescan** if a network folder misses a change.
 

@@ -15,7 +15,7 @@ You need a Jellyfin server (Jellyfin 12 is supported) and your username and pass
 2. Choose **Set up Jellyfin** on [Home](/usage#desktop-home), click **Configure Jellyfin** in the tray menu or run `subminer jellyfin`.
 3. Enter the **Server URL** (for example `http://127.0.0.1:8096`), **Username**, and **Password**, then click **Login**.
 
-SubMiner stores an encrypted session token, not your password, and turns the integration on. Reopen the same window to switch servers or log out.
+SubMiner saves a session token for the server you signed into and turns the integration on. Reopen the same window to switch servers or log out. If an older login has no recorded server and no recent server history, sign in again to connect it to your server.
 
 ## Jellyfin Web in Home
 

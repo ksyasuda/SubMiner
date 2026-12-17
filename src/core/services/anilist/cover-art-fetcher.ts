@@ -119,6 +119,8 @@ export async function downloadCoverImage(
     const timeout = AbortSignal.timeout(12000);
     const res = await fetch(url, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
     if (!res.ok) return null;
+    const contentType = res.headers.get('content-type');
+    if (contentType && !contentType.toLowerCase().startsWith('image/')) return null;
     const arrayBuf = await res.arrayBuffer();
     return compactCover(Buffer.from(arrayBuf));
   } catch {
