@@ -43,8 +43,11 @@ internal outcomes, or the `skip-changelog` label when appropriate.
 
 ## Publishing between releases
 
-The [Docs Pages workflow](../../.github/workflows/docs-pages.yml) deploys on relevant
-main pushes, stable tags and manual runs. Prerelease tags skip deployment.
+The [Docs Pages workflow](../../.github/workflows/docs-pages.yml) runs the docs tests
+and versioned build on pull requests to main that touch the deployment paths.
+This checks links from refreshed guides to release pages before merge. PRs run
+without archive credentials and skip deployment. Relevant main pushes, stable
+tags and manual runs deploy the site. Prerelease tags skip deployment.
 
 - The root site starts from the latest stable tag. Each deployment replaces the
   [selected guides](../../docs-site/.vitepress/stable-pages.ts) from the checkout.
@@ -63,5 +66,5 @@ For stable-guide or deployment changes, also check `bun run docs:build:versioned
 with release tags available and R2 credentials **unset**. The [builder](../../scripts/build-versioned-docs.ts)
 can upload missing archives whenever credentials are present. A local run without
 them skips archive sync and checks the rendered stable site under `.tmp/docs-versioned-site/`.
-CI requires archive access. See [deployment setup](../../docs-site/README.md#stable-archives-in-r2)
+Deployments require archive access. See [deployment setup](../../docs-site/README.md#stable-archives-in-r2)
 for bucket bindings and credential names.
