@@ -66,7 +66,9 @@ lifetime summaries commit together with the affected daily and monthly totals.
 [Retention](../../src/core/services/immersion-tracker/rollup-archive.ts) moves
 expired counters into `imm_archived_daily` and then `imm_archived_monthly` as
 daily history expires. Each counter contributes once. Schema 29 infers older
-history from saved totals and retained sessions. Older rollups lack a timezone.
+history from saved totals and retained sessions. Early schema 29 databases
+with only a daily archive keep their counters while setup adds missing
+columns and fills gaps once. Older rollups lack a timezone.
 The last processed sample can be a session's start time, so the cutoff
 includes that session. Later sessions count toward the saved period only
 if it was refreshed at or after their start, as can happen during sync.

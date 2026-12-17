@@ -284,52 +284,32 @@ export function archiveExpiredDays(db: DatabaseSync, cutoffDay: number): void {
   db.prepare('DELETE FROM imm_archived_daily WHERE rollup_day < ?').run(cutoffDay);
 }
 
-function hasArchive(db: Pick<DatabaseSync, 'prepare'>): boolean {
-  return Boolean(
-    db
-      .prepare(
-        `SELECT COUNT(*) FROM sqlite_master WHERE type='table'
-        AND name IN ('imm_archived_sessions','imm_archived_daily','imm_archived_monthly')
-        HAVING COUNT(*)=3`,
-      )
-      .get(),
-  );
+function archiveLayout(db: Pick<DatabaseSync, 'prepare'>) {
+  const columns = db.prepare('SELECT name FROM pragma_table_info(?)');
+  const daily = columns.all('imm_archived_daily') as { name: string }[];
+  const sessions = columns.all('imm_archived_sessions') as { name: string }[];
+  const hasMonthly = Boolean(columns.get('imm_archived_monthly'));
+  const hasRate = daily.some((column) => column.name === 'legacy_hit_rate');
+  const hasFolded = sessions.some((column) => column.name === 'folded');
+  const hasPending = sessions.some((column) => column.name === 'details_pending');
+  return {
+    ready: hasRate && hasFolded && hasPending && hasMonthly,
+    hasDaily: daily.length > 0,
+    hasSessions: sessions.length > 0,
+    hasMonthly,
+    hasRate,
+    hasFolded,
+    hasPending,
+  };
 }
 
 export function ensureRollupArchive(db: DatabaseSync): void {
-  if (!hasArchive(db) || !hasArchiveMetadata(db))
-    immediateTransaction(db, () => initializeRollupArchive(db));
-}
-
-function hasArchiveMetadata(db: Pick<DatabaseSync, 'prepare'>): boolean {
-  return Boolean(
-    db
-      .prepare(
-        "SELECT 1 FROM pragma_table_info('imm_archived_sessions') WHERE name='details_pending'",
-      )
-      .get(),
-  );
+  if (!archiveLayout(db).ready) immediateTransaction(db, () => initializeRollupArchive(db));
 }
 
 export function initializeRollupArchive(db: Pick<DatabaseSync, 'prepare'>): void {
-  if (hasArchive(db)) {
-    // Earlier schema 29 builds already inferred the legacy archive. Never
-    // run that inference again, or assume old UUIDs lack lifetime credit.
-    if (!hasArchiveMetadata(db)) {
-      db.prepare('ALTER TABLE imm_archived_daily ADD COLUMN legacy_hit_rate REAL').run();
-      db.prepare(
-        'ALTER TABLE imm_archived_sessions ADD COLUMN folded INTEGER NOT NULL DEFAULT 0',
-      ).run();
-      db.prepare(
-        'ALTER TABLE imm_archived_sessions ADD COLUMN details_pending INTEGER NOT NULL DEFAULT 0',
-      ).run();
-      db.prepare(
-        `UPDATE imm_archived_sessions AS s SET folded=1 WHERE NOT EXISTS (
-        SELECT 1 FROM imm_archived_daily d WHERE d.video_id=s.video_id AND d.rollup_day=s.rollup_day)`,
-      ).run();
-    }
-    return;
-  }
+  const archive = archiveLayout(db);
+  if (archive.ready) return;
   db.prepare(
     `CREATE TABLE IF NOT EXISTS imm_archived_daily(
     rollup_day INTEGER NOT NULL, video_id INTEGER NOT NULL REFERENCES imm_videos(video_id) ON DELETE CASCADE,
@@ -338,9 +318,17 @@ export function initializeRollupArchive(db: Pick<DatabaseSync, 'prepare'>): void
     PRIMARY KEY(rollup_day,video_id)
   ) WITHOUT ROWID`,
   ).run();
-  const hasDaily = db.prepare('SELECT 1 FROM imm_daily_rollups LIMIT 1').get();
-  const hasMonthly = db.prepare('SELECT 1 FROM imm_monthly_rollups LIMIT 1').get();
-  if (hasDaily) {
+  if (archive.hasDaily && !archive.hasRate) {
+    db.prepare('ALTER TABLE imm_archived_daily ADD COLUMN legacy_hit_rate REAL').run();
+  }
+  // The first schema 29 build only archived days. Fill gaps in that
+  // archive once, without inferring history again for later builds.
+  const inferDaily =
+    (!archive.hasDaily || (!archive.hasRate && !archive.hasMonthly)) &&
+    db.prepare('SELECT 1 FROM imm_daily_rollups LIMIT 1').get();
+  const inferMonthly =
+    !archive.hasMonthly && db.prepare('SELECT 1 FROM imm_monthly_rollups LIMIT 1').get();
+  if (inferDaily) {
     const query = legacyArchiveQuery(db, 'day');
     db.prepare(`INSERT OR IGNORE INTO imm_archived_daily ${query.sql}`).run(...query.params);
   }
@@ -352,6 +340,20 @@ export function initializeRollupArchive(db: Pick<DatabaseSync, 'prepare'>): void
     rollup_day INTEGER NOT NULL, folded INTEGER NOT NULL DEFAULT 0, details_pending INTEGER NOT NULL DEFAULT 0
   ) WITHOUT ROWID`,
   ).run();
+  if (archive.hasSessions && !archive.hasFolded) {
+    db.prepare(
+      'ALTER TABLE imm_archived_sessions ADD COLUMN folded INTEGER NOT NULL DEFAULT 0',
+    ).run();
+    db.prepare(
+      `UPDATE imm_archived_sessions AS s SET folded=1 WHERE NOT EXISTS (
+      SELECT 1 FROM imm_archived_daily d WHERE d.video_id=s.video_id AND d.rollup_day=s.rollup_day)`,
+    ).run();
+  }
+  if (archive.hasSessions && !archive.hasPending) {
+    db.prepare(
+      'ALTER TABLE imm_archived_sessions ADD COLUMN details_pending INTEGER NOT NULL DEFAULT 0',
+    ).run();
+  }
   db.prepare(
     `CREATE TABLE IF NOT EXISTS imm_archived_monthly(
     rollup_month INTEGER NOT NULL, video_id INTEGER NOT NULL REFERENCES imm_videos(video_id) ON DELETE CASCADE,
@@ -360,11 +362,11 @@ export function initializeRollupArchive(db: Pick<DatabaseSync, 'prepare'>): void
     PRIMARY KEY(rollup_month,video_id)
   ) WITHOUT ROWID`,
   ).run();
-  if (hasMonthly) {
+  if (inferMonthly) {
     const query = legacyArchiveQuery(db, 'month');
     db.prepare(`INSERT OR IGNORE INTO imm_archived_monthly ${query.sql}`).run(...query.params);
   }
-  if (hasDaily || hasMonthly) {
+  if (inferDaily || inferMonthly) {
     // An incremental refresh cannot remove old dates, especially after
     // telemetry expires. Queue the normal background timezone rebuild.
     db.prepare(

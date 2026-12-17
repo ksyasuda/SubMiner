@@ -451,6 +451,63 @@ test('a shifted session contributes its metrics only once on a partly expired da
   });
 });
 
+test('an early schema 29 daily-only archive upgrades once without replacing expired counters', () => {
+  const db = new Database(':memory:');
+  try {
+    ensureSchema(db);
+    db.exec(`DROP TABLE imm_archived_sessions;
+      DROP TABLE imm_archived_monthly;
+      ALTER TABLE imm_archived_daily DROP COLUMN legacy_hit_rate;
+      INSERT INTO imm_videos(video_id,video_key,canonical_title,source_type,duration_ms) VALUES(1,'a','A',1,0);
+      INSERT INTO imm_archived_daily VALUES(20458,1,1,0,0,0,5,4,3);
+      INSERT INTO imm_daily_rollups(rollup_day,video_id,total_sessions,total_cards,lookup_hit_rate)
+        VALUES(20458,1,1,5,0.75),(20459,1,1,2,0.5);`);
+    ensureSchema(db);
+    // Recreating a missing sibling must not infer a new expired day.
+    db.exec(`DROP TABLE imm_archived_sessions;
+      INSERT INTO imm_daily_rollups(rollup_day,video_id,total_sessions,total_cards) VALUES(20460,1,1,9)`);
+    ensureSchema(db);
+    ensureSchema(db);
+    assert.deepEqual(
+      db
+        .prepare(
+          'SELECT total_cards,lookups,hits,legacy_hit_rate FROM imm_archived_daily ORDER BY rollup_day',
+        )
+        .all(),
+      [
+        { total_cards: 5, lookups: 4, hits: 3, legacy_hit_rate: null },
+        { total_cards: 2, lookups: null, hits: null, legacy_hit_rate: 0.5 },
+      ],
+    );
+  } finally {
+    db.close();
+  }
+});
+
+test('schema 29 repairs missing archive columns without resetting existing session flags', () => {
+  const db = new Database(':memory:');
+  try {
+    ensureSchema(db);
+    db.exec(`INSERT INTO imm_videos(video_id,video_key,canonical_title,source_type,duration_ms) VALUES(1,'a','A',1,0);
+      INSERT INTO imm_archived_sessions(session_uuid,video_id,rollup_day,details_pending) VALUES('old',1,20458,1);
+      ALTER TABLE imm_archived_sessions DROP COLUMN folded;
+      ALTER TABLE imm_archived_daily DROP COLUMN legacy_hit_rate;`);
+    ensureRollupArchive(db);
+    assert.deepEqual(db.prepare('SELECT folded,details_pending FROM imm_archived_sessions').all(), [
+      { folded: 1, details_pending: 1 },
+    ]);
+    db.exec(`ALTER TABLE imm_archived_sessions DROP COLUMN details_pending;
+      UPDATE imm_archived_sessions SET folded=0;`);
+    ensureRollupArchive(db);
+    assert.deepEqual(db.prepare('SELECT folded,details_pending FROM imm_archived_sessions').all(), [
+      { folded: 0, details_pending: 0 },
+    ]);
+    assert.deepEqual(db.prepare('SELECT legacy_hit_rate FROM imm_archived_daily').all(), []);
+  } finally {
+    db.close();
+  }
+});
+
 test('legacy daily history survives a missing or rebuilt lifetime ledger and later lookups', () => {
   const db = new Database(':memory:');
   try {
