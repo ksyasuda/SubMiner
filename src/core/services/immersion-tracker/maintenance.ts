@@ -1,6 +1,12 @@
-import type { DatabaseSync } from './sqlite';
+import { immediateTransaction, type DatabaseSync } from './sqlite';
+import { archiveExpiredDays, archiveExpiredSessions, SESSION_DAY_SQL } from './rollup-archive';
 import { nowMs } from './time';
-import { makePlaceholders, subtractDbTimestamp, toDbTimestamp } from './query-shared';
+import {
+  forEachIdChunk,
+  makePlaceholders,
+  subtractDbTimestamp,
+  toDbTimestamp,
+} from './query-shared';
 
 const ROLLUP_STATE_KEY = 'last_rollup_sample_ms';
 const DAILY_MS = 86_400_000;
@@ -87,15 +93,14 @@ export function pruneRawRetention(
         }
       ).changes
     : 0;
-  const deletedEndedSessions = Number.isFinite(policy.sessionsRetentionMs)
-    ? (
-        db
-          .prepare(`DELETE FROM imm_sessions WHERE ended_at_ms IS NOT NULL AND ended_at_ms < ?`)
-          .run(resolveCutoff(policy.sessionsRetentionMs, policy.sessionsRetentionDays)) as {
-          changes: number;
-        }
-      ).changes
-    : 0;
+  let deletedEndedSessions = 0;
+  if (Number.isFinite(policy.sessionsRetentionMs)) {
+    const cutoff = resolveCutoff(policy.sessionsRetentionMs, policy.sessionsRetentionDays);
+    archiveExpiredSessions(db, cutoff);
+    deletedEndedSessions = db
+      .prepare('DELETE FROM imm_sessions WHERE ended_at_ms IS NOT NULL AND ended_at_ms < ?')
+      .run(cutoff).changes;
+  }
 
   return {
     deletedSessionEvents,
@@ -104,14 +109,24 @@ export function pruneRawRetention(
   };
 }
 
+export interface RollupRetention {
+  dailyRollupRetentionMs: number;
+  monthlyRollupRetentionMs: number;
+}
+
 export function pruneRollupRetention(
   db: DatabaseSync,
   currentMs: number,
-  policy: {
-    dailyRollupRetentionMs: number;
-    monthlyRollupRetentionMs: number;
-  },
+  policy: RollupRetention,
 ): { deletedDailyRows: number; deletedMonthlyRows: number } {
+  if (Number.isFinite(policy.dailyRollupRetentionMs)) {
+    archiveExpiredDays(db, Math.floor((currentMs - policy.dailyRollupRetentionMs) / DAILY_MS));
+  }
+  if (Number.isFinite(policy.monthlyRollupRetentionMs)) {
+    db.prepare('DELETE FROM imm_archived_monthly WHERE rollup_month < ?').run(
+      toMonthKey(currentMs - policy.monthlyRollupRetentionMs),
+    );
+  }
   const deletedDailyRows = Number.isFinite(policy.dailyRollupRetentionMs)
     ? (
         db
@@ -152,16 +167,37 @@ function setLastRollupSampleMs(db: DatabaseSync, sampleMs: number | bigint | str
   ).run(ROLLUP_STATE_KEY, sampleMs);
 }
 
-function resetRollups(db: DatabaseSync): void {
-  db.exec(`
-    DELETE FROM imm_daily_rollups;
-    DELETE FROM imm_monthly_rollups;
-  `);
-  setLastRollupSampleMs(db, ZERO_ID);
+function saveRollupZone(db: DatabaseSync, zone: string): void {
+  db.prepare(
+    "INSERT OR REPLACE INTO imm_rollup_state(state_key,state_value) VALUES('rollup_timezone',?)",
+  ).run(zone);
 }
 
+// Archived counters keep their original dates. Retained sessions use the
+// current timezone. Only active sessions need a telemetry scan. Daily queries
+// pass a null month to exclude counters that outlived their daily detail.
+const ROLLUP_TOTALS_SQL = `
+  WITH metrics(sessions,minutes,lines,tokens,cards,lookups,hits,legacy_rate) AS (
+    SELECT total_sessions,total_active_min,total_lines_seen,total_tokens_seen,total_cards,lookups,hits,legacy_hit_rate
+    FROM imm_archived_daily WHERE video_id=? AND rollup_day>=? AND rollup_day<?
+    UNION ALL
+    SELECT 1,COALESCE(MAX(t.active_watched_ms),s.active_watched_ms,0)/60000.0,
+      COALESCE(MAX(t.lines_seen),s.lines_seen,0),COALESCE(MAX(t.tokens_seen),s.tokens_seen,0),
+      COALESCE(MAX(t.cards_mined),s.cards_mined,0),COALESCE(MAX(t.lookup_count),s.lookup_count,0),
+      COALESCE(MAX(t.lookup_hits),s.lookup_hits,0),NULL
+    FROM imm_sessions s LEFT JOIN imm_session_telemetry t ON t.session_id=CASE WHEN s.ended_at_ms IS NULL THEN s.session_id END
+    WHERE s.video_id=? AND ${SESSION_DAY_SQL}>=? AND ${SESSION_DAY_SQL}<?
+    GROUP BY s.session_id
+    UNION ALL
+    SELECT total_sessions,total_active_min,total_lines_seen,total_tokens_seen,total_cards,NULL,NULL,NULL
+    FROM imm_archived_monthly WHERE video_id=? AND rollup_month=?
+  ), totals AS (
+    SELECT SUM(sessions) sessions,SUM(minutes) minutes,SUM(lines) lines,SUM(tokens) tokens,
+      SUM(cards) cards,SUM(lookups) lookups,SUM(hits) hits,MAX(legacy_rate) legacy_rate FROM metrics
+  )`;
+
 function upsertDailyRollupsForGroups(
-  db: DatabaseSync,
+  db: Pick<DatabaseSync, 'prepare'>,
   groups: Array<{ rollupDay: number; videoId: number }>,
   rollupNowMs: number | string,
 ): void {
@@ -170,62 +206,15 @@ function upsertDailyRollupsForGroups(
   }
 
   const upsertStmt = db.prepare(`
-    WITH matching_sessions AS (
-      SELECT *
-      FROM imm_sessions
-      WHERE CAST(julianday(CAST(started_at_ms AS REAL) / 1000, 'unixepoch', 'localtime') - 2440587.5 AS INTEGER) = ?
-        AND video_id = ?
-    ),
-    session_metrics AS (
-      SELECT
-        t.session_id,
-        MAX(t.active_watched_ms) AS max_active_ms,
-        MAX(t.lines_seen) AS max_lines,
-        MAX(t.tokens_seen) AS max_tokens,
-        MAX(t.cards_mined) AS max_cards,
-        MAX(t.lookup_count) AS max_lookups,
-        MAX(t.lookup_hits) AS max_hits
-      FROM imm_session_telemetry t
-      JOIN matching_sessions s
-        ON s.session_id = t.session_id
-      GROUP BY t.session_id
-    )
+    ${ROLLUP_TOTALS_SQL}
     INSERT INTO imm_daily_rollups (
-      rollup_day, video_id, total_sessions, total_active_min, total_lines_seen,
-      total_tokens_seen, total_cards, cards_per_hour,
-      tokens_per_min, lookup_hit_rate, CREATED_DATE, LAST_UPDATE_DATE
+      rollup_day, video_id, total_sessions, total_active_min, total_lines_seen, total_tokens_seen,
+      total_cards, cards_per_hour, tokens_per_min, lookup_hit_rate, CREATED_DATE, LAST_UPDATE_DATE
     )
-    SELECT
-      CAST(julianday(s.started_at_ms / 1000, 'unixepoch', 'localtime') - 2440587.5 AS INTEGER) AS rollup_day,
-      s.video_id AS video_id,
-      COUNT(DISTINCT s.session_id) AS total_sessions,
-      COALESCE(SUM(COALESCE(sm.max_active_ms, s.active_watched_ms)), 0) / 60000.0 AS total_active_min,
-      COALESCE(SUM(COALESCE(sm.max_lines, s.lines_seen)), 0) AS total_lines_seen,
-      COALESCE(SUM(COALESCE(sm.max_tokens, s.tokens_seen)), 0) AS total_tokens_seen,
-      COALESCE(SUM(COALESCE(sm.max_cards, s.cards_mined)), 0) AS total_cards,
-      CASE
-        WHEN COALESCE(SUM(COALESCE(sm.max_active_ms, s.active_watched_ms)), 0) > 0
-          THEN (COALESCE(SUM(COALESCE(sm.max_cards, s.cards_mined)), 0) * 60.0)
-            / (COALESCE(SUM(COALESCE(sm.max_active_ms, s.active_watched_ms)), 0) / 60000.0)
-        ELSE NULL
-      END AS cards_per_hour,
-      CASE
-        WHEN COALESCE(SUM(COALESCE(sm.max_active_ms, s.active_watched_ms)), 0) > 0
-          THEN COALESCE(SUM(COALESCE(sm.max_tokens, s.tokens_seen)), 0)
-            / (COALESCE(SUM(COALESCE(sm.max_active_ms, s.active_watched_ms)), 0) / 60000.0)
-        ELSE NULL
-      END AS tokens_per_min,
-      CASE
-        WHEN COALESCE(SUM(COALESCE(sm.max_lookups, s.lookup_count)), 0) > 0
-          THEN CAST(COALESCE(SUM(COALESCE(sm.max_hits, s.lookup_hits)), 0) AS REAL)
-            / CAST(COALESCE(SUM(COALESCE(sm.max_lookups, s.lookup_count)), 0) AS REAL)
-        ELSE NULL
-      END AS lookup_hit_rate,
-      ? AS CREATED_DATE,
-      ? AS LAST_UPDATE_DATE
-    FROM matching_sessions s
-    LEFT JOIN session_metrics sm ON s.session_id = sm.session_id
-    GROUP BY rollup_day, s.video_id
+    SELECT ?, ?, sessions, minutes, lines, tokens, cards,
+      cards*60.0/NULLIF(minutes,0), tokens*1.0/NULLIF(minutes,0),
+      CASE WHEN lookups IS NULL THEN legacy_rate ELSE hits*1.0/NULLIF(lookups,0) END, ?, ?
+    FROM totals WHERE sessions > 0
     ON CONFLICT (rollup_day, video_id) DO UPDATE SET
       total_sessions = excluded.total_sessions,
       total_active_min = excluded.total_active_min,
@@ -240,12 +229,25 @@ function upsertDailyRollupsForGroups(
   `);
 
   for (const { rollupDay, videoId } of groups) {
-    upsertStmt.run(rollupDay, videoId, rollupNowMs, rollupNowMs);
+    upsertStmt.run(
+      videoId,
+      rollupDay,
+      rollupDay + 1,
+      videoId,
+      rollupDay,
+      rollupDay + 1,
+      videoId,
+      null,
+      rollupDay,
+      videoId,
+      rollupNowMs,
+      rollupNowMs,
+    );
   }
 }
 
 function upsertMonthlyRollupsForGroups(
-  db: DatabaseSync,
+  db: Pick<DatabaseSync, 'prepare'>,
   groups: Array<{ rollupMonth: number; videoId: number }>,
   rollupNowMs: number | string,
 ): void {
@@ -254,41 +256,13 @@ function upsertMonthlyRollupsForGroups(
   }
 
   const upsertStmt = db.prepare(`
-    WITH matching_sessions AS (
-      SELECT *
-      FROM imm_sessions
-      WHERE CAST(strftime('%Y%m', CAST(started_at_ms AS REAL) / 1000, 'unixepoch', 'localtime') AS INTEGER) = ?
-        AND video_id = ?
-    ),
-    session_metrics AS (
-      SELECT
-        t.session_id,
-        MAX(t.active_watched_ms) AS max_active_ms,
-        MAX(t.lines_seen) AS max_lines,
-        MAX(t.tokens_seen) AS max_tokens,
-        MAX(t.cards_mined) AS max_cards
-      FROM imm_session_telemetry t
-      JOIN matching_sessions s
-        ON s.session_id = t.session_id
-      GROUP BY t.session_id
-    )
+    ${ROLLUP_TOTALS_SQL}
     INSERT INTO imm_monthly_rollups (
       rollup_month, video_id, total_sessions, total_active_min, total_lines_seen,
       total_tokens_seen, total_cards, CREATED_DATE, LAST_UPDATE_DATE
     )
-    SELECT
-      CAST(strftime('%Y%m', s.started_at_ms / 1000, 'unixepoch', 'localtime') AS INTEGER) AS rollup_month,
-      s.video_id AS video_id,
-      COUNT(DISTINCT s.session_id) AS total_sessions,
-      COALESCE(SUM(COALESCE(sm.max_active_ms, s.active_watched_ms)), 0) / 60000.0 AS total_active_min,
-      COALESCE(SUM(COALESCE(sm.max_lines, s.lines_seen)), 0) AS total_lines_seen,
-      COALESCE(SUM(COALESCE(sm.max_tokens, s.tokens_seen)), 0) AS total_tokens_seen,
-      COALESCE(SUM(COALESCE(sm.max_cards, s.cards_mined)), 0) AS total_cards,
-      ? AS CREATED_DATE,
-      ? AS LAST_UPDATE_DATE
-    FROM matching_sessions s
-    LEFT JOIN session_metrics sm ON s.session_id = sm.session_id
-    GROUP BY rollup_month, s.video_id
+    SELECT ?, ?, sessions, minutes, lines, tokens, cards, ?, ?
+    FROM totals WHERE sessions > 0
     ON CONFLICT (rollup_month, video_id) DO UPDATE SET
       total_sessions = excluded.total_sessions,
       total_active_min = excluded.total_active_min,
@@ -300,11 +274,31 @@ function upsertMonthlyRollupsForGroups(
   `);
 
   for (const { rollupMonth, videoId } of groups) {
-    upsertStmt.run(rollupMonth, videoId, rollupNowMs, rollupNowMs);
+    const year = Math.floor(rollupMonth / 100);
+    const month = rollupMonth % 100;
+    const firstDay = Date.UTC(year, month - 1, 1) / DAILY_MS;
+    const nextMonth = Date.UTC(year, month, 1) / DAILY_MS;
+    upsertStmt.run(
+      videoId,
+      firstDay,
+      nextMonth,
+      videoId,
+      firstDay,
+      nextMonth,
+      videoId,
+      rollupMonth,
+      rollupMonth,
+      videoId,
+      rollupNowMs,
+      rollupNowMs,
+    );
   }
 }
 
-export function getRollupGroupsForSessions(db: DatabaseSync, sessionIds: number[]): RollupGroup[] {
+export function getRollupGroupsForSessions(
+  db: Pick<DatabaseSync, 'prepare'>,
+  sessionIds: number[],
+): RollupGroup[] {
   if (sessionIds.length === 0) {
     return [];
   }
@@ -330,11 +324,24 @@ export function getRollupGroupsForSessions(db: DatabaseSync, sessionIds: number[
   }));
 }
 
+// Call inside the same write transaction as finalization or sync.
+export function refreshSessionRollups(
+  db: Pick<DatabaseSync, 'prepare'>,
+  sessionIds: number[],
+): number {
+  const groups: RollupGroup[] = [];
+  forEachIdChunk(sessionIds, (chunk) => groups.push(...getRollupGroupsForSessions(db, chunk)));
+  const unique = dedupeGroups(groups);
+  refreshRollupsForGroupsInTransaction(db, unique);
+  return unique.length;
+}
+
 export function refreshRollupsForGroupsInTransaction(
-  db: DatabaseSync,
+  db: Pick<DatabaseSync, 'prepare'>,
   groups: RollupGroup[],
+  extraMonths: Array<{ rollupMonth: number; videoId: number }> = [],
 ): void {
-  if (groups.length === 0) {
+  if (!groups.length && !extraMonths.length) {
     return;
   }
 
@@ -345,12 +352,10 @@ export function refreshRollupsForGroupsInTransaction(
       videoId: group.videoId,
     })),
   );
-  const monthlyGroups = dedupeGroups(
-    groups.map((group) => ({
-      rollupMonth: group.rollupMonth,
-      videoId: group.videoId,
-    })),
-  );
+  const monthlyGroups = dedupeGroups([
+    ...extraMonths,
+    ...groups.map(({ rollupMonth, videoId }) => ({ rollupMonth, videoId })),
+  ]);
   const deleteDailyStmt = db.prepare(
     'DELETE FROM imm_daily_rollups WHERE rollup_day = ? AND video_id = ?',
   );
@@ -381,10 +386,10 @@ function getAffectedRollupGroups(
             CAST(julianday(s.started_at_ms / 1000, 'unixepoch', 'localtime') - 2440587.5 AS INTEGER) AS rollup_day,
             CAST(strftime('%Y%m', s.started_at_ms / 1000, 'unixepoch', 'localtime') AS INTEGER) AS rollup_month,
             s.video_id AS video_id
-          FROM imm_session_telemetry t
-          JOIN imm_sessions s
-            ON s.session_id = t.session_id
-          WHERE t.sample_ms >= ?
+          FROM imm_sessions s
+          WHERE s.session_id IN (
+            SELECT t.session_id FROM imm_session_telemetry t WHERE t.sample_ms >= ?
+          )
         `,
       )
       .all(lastRollupSampleMs) as unknown as RollupGroupRow[]
@@ -411,18 +416,36 @@ function dedupeGroups<T extends { rollupDay?: number; rollupMonth?: number; vide
   return result;
 }
 
-export function runRollupMaintenance(db: DatabaseSync, forceRebuild = false): void {
-  if (forceRebuild) {
-    db.exec('BEGIN IMMEDIATE');
-    try {
+function savedRollupZone(db: DatabaseSync): string | undefined {
+  const previous = db
+    .prepare("SELECT state_value FROM imm_rollup_state WHERE state_key='rollup_timezone'")
+    .get() as RollupStateRow | undefined;
+  return previous?.state_value;
+}
+
+export function rollupZoneChanged(db: DatabaseSync): boolean {
+  const previous = savedRollupZone(db);
+  return previous !== undefined && previous !== Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+export function runRollupMaintenance(
+  db: DatabaseSync,
+  forceRebuild = false,
+  retention?: RollupRetention,
+): void {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const previous = savedRollupZone(db);
+  if (forceRebuild || (previous && previous !== zone)) {
+    // Only a change of timezone can move existing sessions between calendar
+    // buckets. Revisit the old dates too, including the previous month.
+    immediateTransaction(db, () => {
       rebuildRollupsInTransaction(db);
-      db.exec('COMMIT');
-    } catch (error) {
-      db.exec('ROLLBACK');
-      throw error;
-    }
+      if (retention) pruneRollupRetention(db, nowMs(), retention);
+      saveRollupZone(db, zone);
+    });
     return;
   }
+  if (!previous) immediateTransaction(db, () => saveRollupZone(db, zone));
 
   const rollupNowMs = toDbTimestamp(nowMs());
   const lastRollupSampleMs = getLastRollupSampleMs(db);
@@ -430,18 +453,10 @@ export function runRollupMaintenance(db: DatabaseSync, forceRebuild = false): vo
   const maxSampleRow = db
     .prepare('SELECT MAX(sample_ms) AS maxSampleMs FROM imm_session_telemetry')
     .get() as unknown as RollupTelemetryResult | null;
-  if (!maxSampleRow?.maxSampleMs) {
-    if (forceRebuild) {
-      setLastRollupSampleMs(db, ZERO_ID);
-    }
-    return;
-  }
+  if (!maxSampleRow?.maxSampleMs) return;
 
   const affectedGroups = getAffectedRollupGroups(db, lastRollupSampleMs);
-  if (!forceRebuild && affectedGroups.length === 0) {
-    return;
-  }
-
+  if (!affectedGroups.length) return;
   const dailyGroups = dedupeGroups(
     affectedGroups.map((group) => ({
       rollupDay: group.rollupDay,
@@ -468,38 +483,33 @@ export function runRollupMaintenance(db: DatabaseSync, forceRebuild = false): vo
 }
 
 export function rebuildRollupsInTransaction(db: DatabaseSync): void {
-  const rollupNowMs = toDbTimestamp(nowMs());
-  const maxSampleRow = db
+  // A legacy timezone shift can leave an old month with no daily rows.
+  // Recompute it too, including any monthly-only history in the archive.
+  const months = db
+    .prepare(
+      'SELECT rollup_month AS rollupMonth,video_id AS videoId FROM imm_monthly_rollups WHERE video_id IS NOT NULL',
+    )
+    .all() as Array<{ rollupMonth: number; videoId: number }>;
+  const groups = db
+    .prepare(
+      `SELECT rollup_day,video_id FROM imm_daily_rollups WHERE video_id IS NOT NULL
+    UNION SELECT rollup_day,video_id FROM imm_archived_daily
+    UNION SELECT ${SESSION_DAY_SQL},s.video_id FROM imm_sessions s`,
+    )
+    .all() as Array<{ rollup_day: number; video_id: number }>;
+  refreshRollupsForGroupsInTransaction(
+    db,
+    groups.map(({ rollup_day, video_id }) => ({
+      rollupDay: rollup_day,
+      rollupMonth: toMonthKey(rollup_day * DAILY_MS),
+      videoId: video_id,
+    })),
+    months,
+  );
+  const row = db
     .prepare('SELECT MAX(sample_ms) AS maxSampleMs FROM imm_session_telemetry')
-    .get() as unknown as RollupTelemetryResult | null;
-
-  resetRollups(db);
-  if (!maxSampleRow?.maxSampleMs) {
-    return;
-  }
-
-  const affectedGroups = getAffectedRollupGroups(db, ZERO_ID);
-  if (affectedGroups.length === 0) {
-    setLastRollupSampleMs(db, toDbTimestamp(maxSampleRow.maxSampleMs ?? ZERO_ID));
-    return;
-  }
-
-  const dailyGroups = dedupeGroups(
-    affectedGroups.map((group) => ({
-      rollupDay: group.rollupDay,
-      videoId: group.videoId,
-    })),
-  );
-  const monthlyGroups = dedupeGroups(
-    affectedGroups.map((group) => ({
-      rollupMonth: group.rollupMonth,
-      videoId: group.videoId,
-    })),
-  );
-
-  upsertDailyRollupsForGroups(db, dailyGroups, rollupNowMs);
-  upsertMonthlyRollupsForGroups(db, monthlyGroups, rollupNowMs);
-  setLastRollupSampleMs(db, toDbTimestamp(maxSampleRow.maxSampleMs ?? ZERO_ID));
+    .get() as RollupTelemetryResult;
+  setLastRollupSampleMs(db, row.maxSampleMs ?? ZERO_ID);
 }
 
 export function runOptimizeMaintenance(db: DatabaseSync): void {

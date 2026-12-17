@@ -53,11 +53,15 @@ function parseControlArgs(argv: string[], userDataPath: string): StatsDaemonCont
 }
 
 async function waitForDaemonResponse(responsePath: string): Promise<StatsCliCommandResponse> {
-  const deadline = Date.now() + STATS_DAEMON_RESPONSE_TIMEOUT_MS;
+  let deadline = Date.now() + STATS_DAEMON_RESPONSE_TIMEOUT_MS;
   while (Date.now() < deadline) {
     try {
       if (fs.existsSync(responsePath)) {
-        return JSON.parse(fs.readFileSync(responsePath, 'utf8')) as StatsCliCommandResponse;
+        const response = JSON.parse(
+          fs.readFileSync(responsePath, 'utf8'),
+        ) as StatsCliCommandResponse;
+        if (!response.waitingForDatabase) return response;
+        deadline = response.waitingForDatabase + STATS_DAEMON_RESPONSE_TIMEOUT_MS;
       }
     } catch {
       // retry until timeout

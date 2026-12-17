@@ -25,6 +25,27 @@ function makeDbPath(): string {
   return path.join(dir, 'immersion.sqlite');
 }
 
+test('startup repairs a missing trigger and requests a rebuild for missed words', () => {
+  const dbPath = makeDbPath();
+  const db = new Database(dbPath);
+  try {
+    ensureSchema(db);
+    db.exec(`DROP TRIGGER imm_words_lexical_rollup_insert;
+      INSERT INTO imm_words(headword, word, reading, first_seen, last_seen, frequency)
+      VALUES ('猫', '猫', 'ねこ', 1700000000, 1700000000, 1)`);
+    ensureSchema(db);
+    assert.equal(areLexicalDailyRollupsReady(db), false);
+    rebuildLexicalDailyRollups(db);
+    assert.equal(getLexicalDailyRollups(db)[0]?.wordCount, 1);
+    db.exec(`INSERT INTO imm_words(headword, word, reading, first_seen, last_seen, frequency)
+      VALUES ('犬', '犬', 'いぬ', 1700000000, 1700000000, 1)`);
+    assert.equal(getLexicalDailyRollups(db)[0]?.wordCount, 2);
+  } finally {
+    db.close();
+    fs.rmSync(path.dirname(dbPath), { recursive: true, force: true });
+  }
+});
+
 test('lexical daily rollups follow first-seen corrections and deletions', () => {
   const dbPath = makeDbPath();
   const db = new Database(dbPath);
@@ -484,7 +505,7 @@ test('cleanupVocabularyStats re-derives visibility for a repaired word', async (
   }
 });
 
-test('cleanupVocabularyStats re-derives visibility for a merged duplicate', async () => {
+test('cleanupVocabularyStats removes excluded merged duplicates from vocabulary and rollups', async () => {
   const dbPath = makeDbPath();
   const db = new Database(dbPath);
 
@@ -533,7 +554,7 @@ test('cleanupVocabularyStats re-derives visibility for a merged duplicate', asyn
           : null,
     });
 
-    assertPersistedVisibilityMatchesPredicate(db);
+    assert.deepEqual(db.prepare('SELECT word FROM imm_words').all(), []);
     assert.equal(getVocabularySummary(db, null).uniqueWords, 0);
     assert.deepEqual(getLexicalDailyRollups(db), []);
   } finally {
@@ -658,3 +679,39 @@ test('lexical rollup rebuild preserves the original error when rollback also fai
 
   assert.throws(() => rebuildLexicalDailyRollups(db), originalError);
 });
+
+for (const first of [true, false]) {
+  test(`cleanup rechecks a duplicate scanned ${first ? 'before' : 'after'} a merge fills its POS`, async () => {
+    const db = new Database(':memory:');
+    try {
+      ensureSchema(db);
+      const base = { word: 'だった', partOfSpeech: 'other', pos1: '助動詞', pos2: '' };
+      const destination = () =>
+        insertWord(
+          db,
+          { ...base, headword: 'だ', reading: 'だ', partOfSpeech: 'noun', pos1: '' },
+          1,
+        );
+      if (first) destination();
+      const legacy = insertWord(db, { ...base, headword: 'だった', reading: '' }, 1);
+      if (!first) destination();
+      const summary = await cleanupVocabularyStats(db, {
+        resolveLegacyPos: async (row) =>
+          row.id === legacy
+            ? {
+                headword: 'だ',
+                reading: 'だ',
+                partOfSpeech: 'other',
+                pos1: '助動詞',
+                pos2: '助動詞-ダ',
+                pos3: '',
+              }
+            : null,
+      });
+      assert.equal(summary.kept, 0);
+      assert.deepEqual(db.prepare('SELECT word FROM imm_words').all(), []);
+    } finally {
+      db.close();
+    }
+  });
+}

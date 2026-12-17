@@ -8,6 +8,7 @@ import { shouldForwardLogLevel } from '../types.js';
 import type { LauncherCommandContext } from './context.js';
 
 type StatsCommandResponse = {
+  waitingForDatabase?: number;
   ok: boolean;
   url?: string;
   error?: string;
@@ -56,7 +57,8 @@ const defaultDeps: StatsCommandDeps = {
   waitForStatsResponse: async (responsePath, signal) => {
     const timeoutMs = resolveStatsStartupTimeoutMs();
     const pollMs = Math.min(100, Math.max(10, Math.floor(timeoutMs / 10)));
-    const deadline = nowMs() + timeoutMs;
+    let deadline = nowMs() + timeoutMs;
+    let lastProgress = 0;
     while (nowMs() < deadline) {
       if (signal?.aborted) {
         return {
@@ -66,7 +68,14 @@ const defaultDeps: StatsCommandDeps = {
       }
       try {
         if (fs.existsSync(responsePath)) {
-          return JSON.parse(fs.readFileSync(responsePath, 'utf8')) as StatsCommandResponse;
+          const response = JSON.parse(
+            fs.readFileSync(responsePath, 'utf8'),
+          ) as StatsCommandResponse;
+          if (!response.waitingForDatabase) return response;
+          if (response.waitingForDatabase > lastProgress) {
+            lastProgress = response.waitingForDatabase;
+            deadline = nowMs() + timeoutMs;
+          }
         }
       } catch {
         // retry until timeout

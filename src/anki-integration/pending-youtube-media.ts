@@ -22,14 +22,19 @@ function trimToNonEmptyString(value: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-function getYoutubeVideoId(rawUrl: string): string | null {
+export function getYoutubeVideoId(rawUrl: string): string | null {
   try {
     const parsed = new URL(rawUrl);
     const host = parsed.hostname.toLowerCase();
     if (host === 'youtu.be' || host.endsWith('.youtu.be')) {
       return trimToNonEmptyString(parsed.pathname.replace(/^\/+/, '').split('/')[0]);
     }
-    if (host === 'youtube.com' || host.endsWith('.youtube.com')) {
+    if (
+      host === 'youtube.com' ||
+      host.endsWith('.youtube.com') ||
+      host === 'youtube-nocookie.com' ||
+      host.endsWith('.youtube-nocookie.com')
+    ) {
       const watchId = trimToNonEmptyString(parsed.searchParams.get('v'));
       if (watchId) {
         return watchId;

@@ -68,11 +68,13 @@ import { findDuplicateNoteIds as findDuplicateNoteIdsForAnkiIntegration } from '
 import { CardCreationService } from './anki-integration/card-creation';
 import { FieldGroupingService } from './anki-integration/field-grouping';
 import { FieldGroupingMergeCollaborator } from './anki-integration/field-grouping-merge';
-import { NoteUpdateWorkflow } from './anki-integration/note-update-workflow';
+import { NoteUpdateWorkflow, type NoteMediaSource } from './anki-integration/note-update-workflow';
 import { FieldGroupingWorkflow } from './anki-integration/field-grouping-workflow';
 import { resolveAnimatedImageLeadInSeconds } from './anki-integration/animated-image-sync';
 import { AnkiIntegrationRuntime, normalizeAnkiIntegrationConfig } from './anki-integration/runtime';
 import {
+  captureMediaSource,
+  captureYoutubeCacheUrl,
   resolveAudioStreamIndexForMediaGeneration,
   resolveMediaGenerationInput,
   resolveMediaGenerationInputPath,
@@ -91,12 +93,6 @@ const log = createLogger('anki').child('integration');
 interface NoteInfo {
   noteId: number;
   fields: Record<string, { value: string }>;
-}
-
-function trimToNonEmptyString(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
 }
 
 function stripRubyReadingText(value: string): string {
@@ -413,14 +409,14 @@ export class AnkiIntegration {
     }
   }
 
-  private getMediaResolverOptions(): MediaGenerationInputResolverOptions {
+  private getMediaResolverOptions(source: NoteMediaSource): MediaGenerationInputResolverOptions {
     const options: MediaGenerationInputResolverOptions = {
       logDebug: (message) => log.debug(message),
     };
     if (this.getCachedMediaPath) {
       options.getCachedMediaPath = this.getCachedMediaPath;
     }
-    if (this.shouldRequireRemoteMediaCache?.()) {
+    if (source.requiredCacheUrl) {
       options.remoteCacheMode = 'required';
     }
     return options;
@@ -464,10 +460,7 @@ export class AnkiIntegration {
           ),
       },
       getConfig: () => this.config,
-      getCurrentVideoPath: () => this.getCurrentYoutubeMediaSourceUrl(),
       getCachedMediaPath: this.getCachedMediaPath,
-      shouldRequireRemoteMediaCache: () => this.shouldRequireRemoteMediaCache?.() === true,
-      getSubtitleMediaRange: (context) => this.getSubtitleMediaRange(context),
       resolveConfiguredFieldName: (noteInfo, ...preferredNames) =>
         this.resolveConfiguredFieldName(noteInfo, ...preferredNames),
       mergeFieldValue: (existing, newValue, overwrite) =>
@@ -589,7 +582,7 @@ export class AnkiIntegration {
       getMpvClient: () => this.mpvClient,
       ...(this.getCachedMediaPath ? { getCachedMediaPath: this.getCachedMediaPath } : {}),
       shouldRequireRemoteMediaCache: () => this.shouldRequireRemoteMediaCache?.() === true,
-      getYoutubeMediaSourceUrl: () => this.getCurrentYoutubeMediaSourceUrl(),
+      getYoutubeMediaSourceUrl: this.getYoutubeMediaSourceUrl ?? undefined,
       queuePendingYoutubeMediaUpdate: (job) => this.queuePendingYoutubeMediaUpdate(job),
       getDeck: () => this.config.deck,
       client: {
@@ -769,15 +762,17 @@ export class AnkiIntegration {
       mergeFieldValue: (existing, newValue, overwrite) =>
         this.mergeFieldValue(existing, newValue, overwrite),
       generateAudioFilename: () => this.generateAudioFilename(),
-      generateAudio: (context) => this.generateAudio(context),
+      captureMediaSource: () => this.captureNoteMediaSource(),
+      generateAudio: (context, source) => this.generateAudio(context, source),
       generateImageFilename: () => this.generateImageFilename(),
-      generateImage: (animatedLeadInSeconds, context) =>
-        this.generateImage(animatedLeadInSeconds, context),
+      generateImage: (animatedLeadInSeconds, context, source) =>
+        this.generateImage(animatedLeadInSeconds, context, source),
       formatMiscInfoPattern: (fallbackFilename, startTimeSeconds) =>
         this.formatMiscInfoPattern(fallbackFilename, startTimeSeconds),
       consumeSubtitleMiningContext: () => this.consumeSubtitleMiningContext(),
       captureSubtitleMediaContext: () => captureLiveSubtitleMiningContext(this.mpvClient),
-      queuePendingYoutubeMediaUpdate: (job) => this.queuePendingYoutubeMediaUpdateForNote(job),
+      queuePendingYoutubeMediaUpdate: (job, source) =>
+        this.queuePendingYoutubeMediaUpdateForNote(job, source),
       addConfiguredTagsToNote: (noteId) => this.addConfiguredTagsToNote(noteId),
       showNotification: (noteId, label, notice) => this.showNotification(noteId, label, notice),
       showOsdNotification: (message) => this.showStatusNotification(message),
@@ -1133,21 +1128,24 @@ export class AnkiIntegration {
     this.pendingYoutubeMediaQueue.enqueue(job);
   }
 
-  private async queuePendingYoutubeMediaUpdateForNote(job: {
-    noteId: number;
-    noteInfo: NoteInfo;
-    context?: SubtitleMiningContext;
-    label: string | number;
-  }): Promise<boolean> {
-    return this.pendingYoutubeMediaQueue.queueFromNote(job);
-  }
-
-  private async getCurrentYoutubeMediaSourceUrl(): Promise<string> {
-    return (
-      trimToNonEmptyString(await this.getYoutubeMediaSourceUrl?.()) ??
-      trimToNonEmptyString(this.mpvClient.currentVideoPath) ??
-      ''
-    );
+  private async queuePendingYoutubeMediaUpdateForNote(
+    job: {
+      noteId: number;
+      noteInfo: NoteInfo;
+      context?: SubtitleMiningContext;
+      label: string | number;
+    },
+    source = this.captureNoteMediaSource(),
+  ): Promise<boolean> {
+    if (!source.requiredCacheUrl) return false;
+    const range = job.context ? this.getSubtitleMediaRange(job.context) : source.range;
+    return this.pendingYoutubeMediaQueue.queueFromNote({
+      ...job,
+      sourceUrl: await source.requiredCacheUrl,
+      ...range,
+      screenshotTime: job.context ? job.context.screenshotTime : source.position,
+      mediaPaddingSeconds: job.context?.mediaPaddingSeconds,
+    });
   }
 
   private async getMpvVolumeScale(): Promise<number | undefined> {
@@ -1169,28 +1167,42 @@ export class AnkiIntegration {
     await this.pendingYoutubeMediaQueue.handleFailed(sourceUrl, options);
   }
 
-  private async generateAudio(context?: SubtitleMiningContext): Promise<Buffer | null> {
+  private captureNoteMediaSource(): NoteMediaSource {
+    const source = captureMediaSource(this.mpvClient);
+    return {
+      ...source,
+      range: this.getSubtitleMediaRange(),
+      requiredCacheUrl: this.shouldRequireRemoteMediaCache?.()
+        ? captureYoutubeCacheUrl(source.sourcePath, this.getYoutubeMediaSourceUrl ?? undefined)
+        : undefined,
+    };
+  }
+
+  private async generateAudio(
+    context?: SubtitleMiningContext,
+    source = this.captureNoteMediaSource(),
+  ): Promise<Buffer | null> {
     const mpvClient = this.mpvClient;
-    if (!mpvClient || !mpvClient.currentVideoPath) {
+    const sourcePath = source.requiredCacheUrl ? await source.requiredCacheUrl : source.sourcePath;
+    if (!sourcePath) {
       return null;
     }
 
-    const videoPath = await resolveMediaGenerationInput(
-      mpvClient,
-      'audio',
-      this.getMediaResolverOptions(),
-    );
+    const videoPath = await resolveMediaGenerationInput(mpvClient, 'audio', {
+      ...this.getMediaResolverOptions(source),
+      sourcePath,
+    });
     if (!videoPath) {
       return null;
     }
-    const { startTime, endTime } = this.getSubtitleMediaRange(context);
+    const { startTime, endTime } = context ? this.getSubtitleMediaRange(context) : source.range;
 
     return this.mediaGenerator.generateAudio(
       videoPath,
       startTime,
       endTime,
       context?.mediaPaddingSeconds ?? this.config.media?.audioPadding,
-      resolveAudioStreamIndexForMediaGeneration(videoPath, this.mpvClient.currentAudioStreamIndex),
+      resolveAudioStreamIndexForMediaGeneration(videoPath, source.audioStreamIndex),
       this.config.media?.normalizeAudio !== false,
       await this.getMpvVolumeScale(),
     );
@@ -1199,25 +1211,26 @@ export class AnkiIntegration {
   private async generateImage(
     animatedLeadInSeconds = 0,
     context?: SubtitleMiningContext,
+    source = this.captureNoteMediaSource(),
   ): Promise<Buffer | null> {
-    if (!this.mpvClient || !this.mpvClient.currentVideoPath) {
+    const sourcePath = source.requiredCacheUrl ? await source.requiredCacheUrl : source.sourcePath;
+    if (!sourcePath) {
       return null;
     }
 
-    const videoPath = await resolveMediaGenerationInput(
-      this.mpvClient,
-      'video',
-      this.getMediaResolverOptions(),
-    );
+    const videoPath = await resolveMediaGenerationInput(this.mpvClient, 'video', {
+      ...this.getMediaResolverOptions(source),
+      sourcePath,
+    });
     if (!videoPath) {
       return null;
     }
-    const mediaRange = this.getSubtitleMediaRange(context);
+    const mediaRange = context ? this.getSubtitleMediaRange(context) : source.range;
     const timestamp =
       context?.screenshotTime ??
       (context
         ? mediaRange.startTime + (mediaRange.endTime - mediaRange.startTime) / 2
-        : this.mpvClient.currentTimePos || 0);
+        : source.position);
 
     if (this.config.media?.imageType === 'avif') {
       return this.mediaGenerator.generateAnimatedImage(
@@ -1756,10 +1769,12 @@ export class AnkiIntegration {
       miscInfoValue?: string;
     } = {};
 
-    if (this.config.media?.generateAudio !== false && this.mpvClient?.currentVideoPath) {
+    const source = this.captureNoteMediaSource();
+    const { sourcePath } = source;
+    if (this.config.media?.generateAudio !== false && sourcePath) {
       try {
         const audioFilename = this.generateAudioFilename();
-        const audioBuffer = await this.generateAudio();
+        const audioBuffer = await this.generateAudio(undefined, source);
         if (audioBuffer) {
           await this.client.storeMediaFile(audioFilename, audioBuffer);
           result.audioField = this.getPreferredSentenceAudioFieldName();
@@ -1776,13 +1791,13 @@ export class AnkiIntegration {
       }
     }
 
-    if (this.config.media?.generateImage !== false && this.mpvClient?.currentVideoPath) {
+    if (this.config.media?.generateImage !== false && sourcePath) {
       try {
         const animatedLeadInSeconds = noteInfo
           ? await this.getAnimatedImageLeadInSeconds(noteInfo)
           : 0;
         const imageFilename = this.generateImageFilename();
-        const imageBuffer = await this.generateImage(animatedLeadInSeconds);
+        const imageBuffer = await this.generateImage(animatedLeadInSeconds, undefined, source);
         if (imageBuffer) {
           await this.client.storeMediaFile(imageFilename, imageBuffer);
           result.imageField = this.config.fields?.image || DEFAULT_ANKI_CONNECT_CONFIG.fields.image;

@@ -7,7 +7,7 @@ import path from 'node:path';
 import type { Args } from '../types.js';
 import type { LauncherCommandContext } from './context.js';
 import { registerCleanup, runPlaybackCommandWithDeps } from './playback-command.js';
-import { state, type startMpv } from '../mpv.js';
+import { state, StatsMigrationCancelled, type startMpv } from '../mpv.js';
 import { makeLauncherArgs } from '../test-support/args.js';
 import { withEnv } from '../test-support/env.js';
 
@@ -85,6 +85,9 @@ function makeHarness(
   const overlayCalls: Array<{ extraAppArgs: string[]; configDir?: string }> = [];
   const deps: PlaybackDeps = {
     ensurePlaybackSetupReady: async () => {},
+    migrateBeforePlayback: () => {
+      events.push('migrate');
+    },
     ensureRuntimePluginReady: async () => {
       events.push('plugin');
     },
@@ -139,6 +142,24 @@ test('playback cleanup signal handlers are registered once across repeated sessi
   registerCleanup(context);
 
   assert.deepEqual(registeredSignals, ['SIGINT', 'SIGTERM']);
+});
+
+test('cold playback waits for Stats migration and respects cancellation', async () => {
+  const cold = makeHarness();
+  await cold.run();
+  assertRanInOrder(cold.events, 'migrate', 'startMpv', 'startOverlay');
+  const running = makeHarness({ deps: { isAppControlServerAvailable: async () => true } });
+  await running.run();
+  assert.ok(!running.events.includes('migrate'));
+  const failed = makeHarness({
+    deps: {
+      migrateBeforePlayback: () => {
+        throw new StatsMigrationCancelled('cancelled');
+      },
+    },
+  });
+  await assert.rejects(failed.run(), /cancelled/);
+  assert.ok(!failed.events.includes('startMpv'));
 });
 
 test('youtube playback launches overlay with app-owned youtube flow args', async () => {

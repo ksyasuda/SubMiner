@@ -124,7 +124,7 @@ test('NoteUpdateWorkflow preserves stats cards discovered by polling', async () 
     fields: { Expression: { value: '猫' }, Sentence: { value: '猫がいる。' } },
   };
   deps.client.notesInfo = async () => [note];
-  deps.captureSubtitleMediaContext = () => assert.fail('Must not capture current playback');
+  deps.consumeSubtitleMiningContext = () => assert.fail('Must not consume queued mining context');
   deps.findDuplicateNote = async () => assert.fail('Must not regroup a stats card');
   let cachedNote: NoteUpdateWorkflowNoteInfo | undefined;
   deps.appendKnownWordsFromNoteInfo = (value) => {
@@ -550,6 +550,11 @@ test('NoteUpdateWorkflow snapshots one media range for audio and image without a
     },
     behavior: {},
   });
+  const readNotes = harness.deps.client.notesInfo;
+  harness.deps.client.notesInfo = async (ids) => {
+    assert.equal(captureCalls, 1, 'capture live timings before requesting note details');
+    return readNotes(ids);
+  };
   harness.deps.captureSubtitleMediaContext = () => {
     captureCalls += 1;
     return capturedContext;

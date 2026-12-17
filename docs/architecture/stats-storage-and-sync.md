@@ -13,7 +13,10 @@ The [stats assembly](../../src/main/assemblies/stats.ts) wires the tracker, wind
 and in-app server. Background commands take a separate path through
 [daemon entry](../../src/stats-daemon-entry.ts), [control](../../src/stats-daemon-control.ts)
 and the [runner](../../src/stats-daemon-runner.ts). The app and daemon coordinate
-through `stats-daemon.json`. [Server routing](../../src/main/runtime/stats-server-routing.ts)
+through `stats-daemon.json`. When startup waits on a database or maintenance
+lock, the runner writes a `waitingForDatabase` timestamp to the response file.
+Each new timestamp extends the launcher and daemon control timeouts.
+[Server routing](../../src/main/runtime/stats-server-routing.ts)
 discards stale state, reuses a live background server or starts the local server.
 For port conflicts or shutdown hangs, run the [compiled smoke test](../workflow/verification.md#compiled-runtime-smoke).
 
@@ -38,6 +41,114 @@ together. The [trends guide](./stats-trends-data-flow.md) explains chart aggrega
   For merges, moves, AniList reassignments and `stats cleanup -l`, use
   `repairLifetimeSummariesFromMedia` over the per-video ledger. Reserve a full
   reconstruction from retained sessions for empty-table bootstrap.
+
+## Stats compaction
+
+Schema 29 keeps automatic known-word totals in session and telemetry rows. Sync skips
+type 3 events, including snapshots from peers still cleaning up. The indexed rows and
+a pending flag in `imm_rollup_state` let [compaction](../../src/core/services/immersion-tracker/compaction.ts)
+resume after any batch or before the final vacuum. The same table stores successful
+vacuum and space check times across restarts.
+
+The [launcher probe](../../launcher/stats-migration.ts) invokes the headless app
+through `--sync-cli migrate-stats` for cold playback. Failure warns and allows playback.
+Explicit cancellation stops the launch. Desktop and daemon trackers start an
+[idle child process](../../src/core/services/immersion-tracker/idle-compaction.ts)
+after five minutes without a session. Disconnect ends playback immediately. Brief
+path clears during playlist changes have a 500 ms grace period. Raw retention waits
+until legacy lookup rows are gone so it cannot bypass batched deletion on startup.
+
+Playback, dashboard edits, local sync and shutdown can terminate the child during a
+vacuum. The [playback writer](../../src/core/services/immersion-tracker/playback-writer.ts)
+buffers each session until its transaction succeeds. Final events, counters and
+lifetime summaries commit together with the affected daily and monthly totals.
+
+[Retention](../../src/core/services/immersion-tracker/rollup-archive.ts) moves
+expired counters into `imm_archived_daily` and then `imm_archived_monthly` as
+daily history expires. Each counter contributes once. Schema 29 infers older
+history from saved totals and retained sessions. Early schema 29 databases
+with only a daily archive keep their counters while setup adds missing
+columns and fills gaps once. Repairing historical totals queues a rebuild
+even if the saved timezone already matches the current one. Older rollups
+lack a timezone.
+The last processed sample can be a session's start time, so the cutoff
+includes that session. Later sessions count toward the saved period only
+if it was refreshed at or after their start, as can happen during sync.
+A zero sample time means the global cutoff is unknown.
+
+For sessions still playing at the later of the last sample and the period's
+refresh time, the upgrade subtracts the highest counters recorded by then.
+If those samples have expired, it falls back to the session counters, so
+the historical split can be approximate. The rebuild adds the full session
+once.
+
+The upgrade looks for dates with more retained sessions than the saved totals
+account for. It follows possible timezone shifts from those dates
+to nearby dates with a surplus. Consecutive shifts can leave a date in the
+middle with an unchanged count. The same check applies to months, where
+expired daily activity already accounts for part of the monthly total.
+Legacy snapshots use the same rules. The archive subtracts the counters
+of identified shifts, including unique matches on all saved metrics.
+Matching zero counters alone cannot establish that a session moved.
+Each shortfall is allocated once, even if a date-line change maps one local
+day to two saved days. When several shifts reach the same date, each
+displaces a distinct retained session after the date's own shortfall is
+accounted for. A shift stops if it returns to a date it already visited.
+For a partial shift the upgrade takes the
+earliest sessions for a previous date or the latest for a later date. This is
+an estimate because the old totals lack session IDs. Saved lookup hit rates
+survive on archive-only days. When raw counts exist, those determine the rate.
+
+The cold CLI migration finishes the initial trend rebuild before playback.
+An interrupted rebuild leaves the timezone marked `unknown` so the next
+cold launch retries even if compaction finished. Desktop and daemon launches
+use a cancellable child process for this work and later timezone changes.
+It revisits old months even if their daily rows have expired. Only active
+sessions need telemetry during the rebuild. The transaction updates the saved timezone after
+rebuilding and applying retention. New sessions update their own dates on
+finalization even while the rebuild is pending.
+
+For each newly expired session, `imm_archived_sessions` keeps its UUID, video
+ID and local day for the lifetime of the video. Sync and recovery check these
+IDs before replay. The `folded` flag records which sessions moved into monthly
+totals. A late daily row can still fall before the monthly cutoff. Sync copies
+disjoint archived totals and their IDs before merging retained sessions. It
+marks imported IDs as `details_pending` until a peer supplies a full session.
+That import replaces the archived contribution, restores the session details
+and credits lifetime totals once. Locally expired IDs stay final. Local totals
+win when archives overlap or a month no longer has enough daily detail to
+rule out overlap. Older databases cannot recover the UUIDs of sessions that
+were already pruned.
+
+If shutdown cannot flush, tracker startup, CLI migration or a compaction run
+replays private files in `<db>.pending/` by session UUID before
+reconciling interrupted sessions. After detecting a dead owner, reconciliation
+checks for newly published files under the writer lock. Replay commits each
+session with its Jellyfin metadata and refreshes the affected days and months,
+even for samples older than the last rollup. Invalid entries are isolated and
+the original file is kept with a `.bad` suffix. Startup and sync share a
+maintenance lock. Snapshots replay pending activity on the copy, and merges
+replay local activity before importing a peer's sessions.
+Recovered videos awaiting metadata are recorded in `imm_rollup_state` so the
+tracker can link them even if a headless process performed recovery. Later syncs
+fill missing library links and rebuild the affected series or channel totals
+without replacing local assignments. When a video is identified after playback,
+its subtitle lines and lifetime totals follow the new series or channel.
+
+Startup installs vocabulary trend triggers in one transaction. A missing trigger
+invalidates the rollup version so the background rebuild includes missed words
+and kanji.
+
+Each tracker holds a unique [SQLite owner lock](../../src/core/services/immersion-tracker/session-owner.ts)
+during playback. The OS releases the lock on exit. Reconciliation and cascading
+deletes check it while holding the database writer. Dashboard and background
+tasks finish network and tokenizer work before acquiring a write transaction,
+and retry contention asynchronously.
+
+The `.maintenance` SQLite sidecar serializes cleanup, snapshots and merges across
+processes. Cold playback waits up to three seconds for this lock. Snapshots from
+read-only directories can use SQLite's read transaction alone. Idle work retries contention with backoff up to one hour. A space
+check suppresses further checks for a day only when compaction was unnecessary.
 
 ## Library identity
 
@@ -68,8 +179,8 @@ connect the UI and scheduler to [the sync flow](../../src/core/services/stats-sy
    fall back to temp helpers without `--transfer-cache`.
 3. [Merge](../../src/core/services/stats-sync/merge.ts) checks both schemas, opens
    the incoming snapshot read-only and applies a local transaction. Map natural
-   identities to local IDs, skip unfinished and known sessions, apply lexical
-   deltas, refresh affected rollups and copy remote-only rollups. Replaying the
+   identities to local IDs, copy missing archived days, skip unfinished and known
+   sessions, apply lexical deltas and refresh affected rollups. Replaying the
    same snapshot must leave counts unchanged.
 4. Franchise overrides use the latest `group_override_updated_at`, including
    clears. The AniList ID needs no remapping. Each peer rebuilds its own relation

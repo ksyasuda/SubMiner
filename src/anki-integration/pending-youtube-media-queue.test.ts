@@ -28,10 +28,7 @@ function createDeps(
         media: { generateAudio: true, generateImage: true },
         fields: {},
       }) as AnkiConnectConfig,
-    getCurrentVideoPath: () => 'https://www.youtube.com/watch?v=abc123',
     getCachedMediaPath: async () => null,
-    shouldRequireRemoteMediaCache: () => true,
-    getSubtitleMediaRange: () => ({ startTime: 1, endTime: 2 }),
     resolveConfiguredFieldName: (note, ...names) =>
       names.find((name) => name && name in note.fields) ?? null,
     mergeFieldValue: (_existing, newValue) => newValue,
@@ -77,14 +74,11 @@ test('queued media keeps a chosen screenshot separate from the reviewed audio ra
       noteId: 42,
       noteInfo: { noteId: 42, fields: {} },
       label: 'test',
-      context: {
-        source: 'overlay',
-        text: '字幕',
-        startTime: 1,
-        endTime: 2,
-        mediaPaddingSeconds: 0,
-        screenshotTime: 3.125,
-      },
+      sourceUrl: 'https://www.youtube.com/watch?v=abc123',
+      startTime: 1,
+      endTime: 2,
+      mediaPaddingSeconds: 0,
+      screenshotTime: 3.125,
     }),
     true,
   );
@@ -102,6 +96,9 @@ test('PendingYoutubeMediaQueue treats cache lookup failures as an immediate gene
   const queue = new PendingYoutubeMediaQueue(deps);
 
   const queued = await queue.queueFromNote({
+    sourceUrl: 'https://www.youtube.com/watch?v=abc123',
+    startTime: 1,
+    endTime: 2,
     noteId: 42,
     noteInfo: { noteId: 42, fields: {} },
     label: 'demo',
@@ -197,6 +194,9 @@ test('PendingYoutubeMediaQueue defaults missing media flags to enabled when queu
   const queue = new PendingYoutubeMediaQueue(deps);
 
   const queued = await queue.queueFromNote({
+    sourceUrl: 'https://www.youtube.com/watch?v=abc123',
+    startTime: 1,
+    endTime: 2,
     noteId: 42,
     noteInfo: { noteId: 42, fields: { ExpressionAudio: { value: '' } } },
     label: 'demo',

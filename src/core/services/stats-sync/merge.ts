@@ -1,4 +1,7 @@
 import fs from 'node:fs';
+import { initializeRollupArchive } from '../immersion-tracker/rollup-archive';
+import { recoverForSync } from '../immersion-tracker/playback-writer';
+import { withMaintenanceLock } from '../immersion-tracker/compaction-file';
 import {
   LexiconResolver,
   mergeAnime,
@@ -34,6 +37,10 @@ export function mergeSnapshotIntoDb(localDbPath: string, snapshotPath: string): 
     throw new Error(`Snapshot database not found: ${snapshotPath}`);
   }
 
+  return withMaintenanceLock(localDbPath, 'sync', (file) => mergeSnapshot(file, snapshotPath));
+}
+
+function mergeSnapshot(localDbPath: string, snapshotPath: string): SyncMergeSummary {
   const remote = openLibsqlSyncDb(snapshotPath, { readonly: true });
   let local: SyncDb;
   try {
@@ -45,17 +52,20 @@ export function mergeSnapshotIntoDb(localDbPath: string, snapshotPath: string): 
   try {
     assertMergeableSchema(remote, 'Snapshot');
     assertMergeableSchema(local, 'Local');
+    recoverForSync(localDbPath);
 
     const summary = createEmptyMergeSummary();
     local.exec('PRAGMA foreign_keys = ON');
     local.exec('PRAGMA busy_timeout = 5000');
     local.exec('BEGIN IMMEDIATE');
     try {
+      initializeRollupArchive({ prepare: (sql) => local.query(sql) });
       const animeIdMap = mergeAnime(local, remote, summary);
       const { videoIdMap, addedVideoIds } = mergeVideos(local, remote, animeIdMap, summary);
       mergeMediaMetadata(local, remote, videoIdMap, addedVideoIds);
       mergeExcludedWords(local, remote, summary);
 
+      copyRemoteOnlyRollups(local, remote, videoIdMap, summary);
       const lexicon = new LexiconResolver(local, remote, summary);
       const { newSessionIds } = mergeSessions(
         local,
@@ -67,7 +77,6 @@ export function mergeSnapshotIntoDb(localDbPath: string, snapshotPath: string): 
       );
       lexicon.applyFrequencyDeltas();
       refreshRollupsForNewSessions(local, newSessionIds, summary);
-      copyRemoteOnlyRollups(local, remote, videoIdMap, summary);
 
       local.exec('COMMIT');
       return summary;

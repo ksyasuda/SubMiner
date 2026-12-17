@@ -188,6 +188,8 @@ export class MpvIpcClient implements MpvClient {
       socketFactory: deps.socketFactory,
       connectTimeoutMs: deps.connectTimeoutMs,
       onConnect: () => {
+        // Preserve the previous path for in-flight mining until a fresh connection.
+        this.currentVideoPath = '';
         this.enforceSecondarySubVisibilityHidden = true;
         this.connected = true;
         this.connecting = false;

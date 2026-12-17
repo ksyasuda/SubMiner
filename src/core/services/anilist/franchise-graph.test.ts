@@ -203,7 +203,9 @@ test('a cancelled walk starts no further request and drops the in-flight result'
     {
       seeds,
       isFresh: () => false,
-      onBatch: (nodes) => batches.push(nodes.length),
+      onBatch: (nodes) => {
+        batches.push(nodes.length);
+      },
       isCancelled: () => cancelled,
     },
   );

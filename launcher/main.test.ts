@@ -223,10 +223,8 @@ function assertSucceeded(result: RunResult): void {
   assert.equal(result.status, 0, `stdout:\n${result.stdout}\nstderr:\n${result.stderr}`);
 }
 
-/** Script for a fake app that answers `--stats-response-path` after `sleepSeconds`. */
-function statsResponderScript(
-  options: { sleepSeconds?: number; captureEnv?: string } = {},
-): string {
+/** Fake app that can report database waits before answering `--stats-response-path`. */
+function statsResponderScript(options: { captureEnv?: string; progress?: boolean } = {}): string {
   return `set -eu
 response_path=""
 prev=""
@@ -245,7 +243,15 @@ for arg in "$@"; do
       ;;
   esac
 done
-${options.captureEnv ? `if [ -n "$${options.captureEnv}" ]; then\n  printf '%s\\n' "$@" > "$${options.captureEnv}"\nfi\n` : ''}${options.sleepSeconds ? `sleep ${options.sleepSeconds}\n` : ''}mkdir -p "$(dirname "$response_path")"
+${
+  options.progress
+    ? `for attempt in 1 2 3 4; do
+  printf '{"ok":false,"waitingForDatabase":%s}' "$attempt" > "$response_path"
+  sleep 0.2
+done
+`
+    : ''
+}${options.captureEnv ? `if [ -n "$${options.captureEnv}" ]; then\n  printf '%s\\n' "$@" > "$${options.captureEnv}"\nfi\n` : ''}mkdir -p "$(dirname "$response_path")"
 printf '%s' '{"ok":true,"url":"http://127.0.0.1:5175"}' > "$response_path"
 exit 0
 `;
@@ -594,20 +600,20 @@ test(
 );
 
 test(
-  'stats command tolerates slower dashboard startup before timing out',
+  'stats command renews its startup timeout on database wait progress',
   { timeout: 10000 },
   () => {
     withSandbox((sandbox) => {
       const appPath = makeFakeApp(sandbox.root, {
         name: 'fake-subminer-slow.sh',
         preflight: false,
-        body: statsResponderScript({ sleepSeconds: 0.2 }),
+        body: statsResponderScript({ progress: true }),
       });
 
       const result = runLauncher(['stats'], {
         ...sandbox.env,
         SUBMINER_APPIMAGE_PATH: appPath,
-        SUBMINER_STATS_STARTUP_TIMEOUT_MS: '2000',
+        SUBMINER_STATS_STARTUP_TIMEOUT_MS: '600',
       });
 
       assertSucceeded(result);

@@ -606,7 +606,7 @@ Records watch sessions, subtitle lines, and mining in a local SQLite database th
 | `immersionTracking.retention.sessionsDays`       | `0`          | Days to keep sessions                                             |
 | `immersionTracking.retention.dailyRollupsDays`   | `0`          | Days to keep daily rollups                                        |
 | `immersionTracking.retention.monthlyRollupsDays` | `0`          | Days to keep monthly rollups                                      |
-| `immersionTracking.retention.vacuumIntervalDays` | `0`          | Days between `VACUUM` runs. `0` disables                          |
+| `immersionTracking.retention.vacuumIntervalDays` | `0`          | Minimum days between scheduled compactions. `0` disables them       |
 | `immersionTracking.lifetimeSummaries.global`     | `true`       | Keep all-time totals                                              |
 | `immersionTracking.lifetimeSummaries.anime`      | `true`       | Keep per-show totals                                              |
 | `immersionTracking.lifetimeSummaries.media`      | `true`       | Keep per-file totals                                              |

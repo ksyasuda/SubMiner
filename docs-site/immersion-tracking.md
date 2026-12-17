@@ -145,11 +145,27 @@ Leave out `--lookback-days` to scan all history. Word and kanji counts are corre
 
 `subminer stats rebuild` and `subminer stats backfill` run the same lifetime repair as `cleanup -l`.
 
+## Database maintenance
+
+Schema 29 removes the individual hit or miss events for automatic known-word checks. Stats still records the totals and keeps Yomitan lookups and mined cards. The session events API loses the individual automatic checks. [Back up your database](/backup) before upgrading if you need that detail. Update and open SubMiner on both machines before syncing.
+
+When you launch a video from the CLI with SubMiner closed, the terminal shows migration progress, including the one-time rebuild of daily and monthly trends, before playback. If maintenance fails, the launcher warns you and continues playback. Tracking may be unavailable until the database is accessible again. Press Ctrl+C to cancel playback as well.
+
+The desktop app and Stats daemon start cleanup after five minutes without playback. Closing mpv ends the session even if SubMiner stays in the tray. Starting playback or quitting stops local background cleanup. Completed batches stay saved, and unfinished work resumes when idle. After removing old checks, SubMiner compacts the database once, even when scheduled compaction is disabled.
+
+Set `immersionTracking.retention.vacuumIntervalDays` to the minimum days between scheduled compactions. The default `0` disables them. SubMiner checks at most daily during idle time and runs `VACUUM` when estimated unused space reaches both 50 MiB and 15% of the database.
+
+If another process is writing to the database, SubMiner retries tracker startup in the background and picks up the current video when the database becomes available. Once tracking starts, SubMiner buffers playback activity across episode changes while writes are blocked. If you quit during that time, SubMiner saves the outstanding activity in a private folder beside the database (for example, `immersion.sqlite.pending/`) and imports it on the next startup. Keep that folder with the database if you move it before recovery.
+
+Sync includes pending activity even before you reopen SubMiner. If an episode synced before SubMiner identified its series or channel, the next sync after identification fills in the missing library entry. SubMiner also credits vocabulary and cards to the series or channel when identification finishes after playback. If a recovery file contains an invalid session, SubMiner imports the valid sessions and keeps the original file with a `.bad` suffix for inspection.
+
 ## Retention
 
 The default `balanced` preset keeps everything. With `immersionTracking.retentionMode` set to `preset`, change `immersionTracking.retentionPreset` to `minimal` for 14 days of sessions or `deep-history` for 60. Explicit `immersionTracking.retention.*Days` values override the preset, including `0` (keep all). Remove explicit overrides to use the preset durations. [Back up your history](/backup) before shortening retention.
 
-Lifetime totals and vocabulary counts are stored separately and stay exact when old sessions are pruned.
+Lifetime totals and vocabulary counts are stored separately and stay exact when old sessions are pruned. Monthly totals keep activity after its daily details expire. If you change timezones, SubMiner recalculates dates for retained sessions in the background. Expired activity stays on its original day. Older databases did not record the timezone. If one old total combines expired sessions and sessions that changed dates, SubMiner can only estimate how much activity belongs on each date.
+
+When a session expires, SubMiner keeps its ID, video ID and calendar day until you delete the video. This prevents another machine with longer retention from restoring sessions you let expire. If sync first brings in only a historical total, a later sync with a machine that has the full session can fill in its subtitles and vocabulary without counting it twice. If archived totals overlap and SubMiner cannot separate them, sync keeps the local totals. Sessions that expired before this upgrade no longer have IDs to compare.
 
 Deleting retained sessions preserves earlier word and kanji discovery dates from pruned history. New occurrences record observation time so deletion can update their dates exactly. Older history used write time, so an earlier discovery date is preserved when its origin cannot be determined.
 

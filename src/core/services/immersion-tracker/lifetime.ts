@@ -1,4 +1,6 @@
-import type { DatabaseSync } from './sqlite';
+import { refreshSessionRollups } from './maintenance';
+import { hasLiveOwner } from './session-owner';
+import { immediateTransaction, type DatabaseSync } from './sqlite';
 import { finalizeSessionRecord } from './session';
 import { nowMs } from './time';
 import { forEachIdChunk, makePlaceholders, toDbTimestamp } from './query-shared';
@@ -114,31 +116,27 @@ function hasRetainedPriorSession(
   return Boolean(row);
 }
 
-function isFirstSessionForLocalDay(
-  db: DatabaseSync,
+// Playback can finish out of order. Only sessions already counted in the
+// lifetime ledger contribute a day, regardless of which one started first.
+export function isFirstSessionForLocalDay(
+  db: Pick<DatabaseSync, 'prepare'>,
   currentSessionId: number,
-  startedAtMs: number,
+  startedAtMs: number | string,
 ): boolean {
-  const row = db
+  return !db
     .prepare(
       `
-      SELECT 1 AS found
-      FROM imm_sessions
-      WHERE session_id != ?
-        AND CAST(
-          julianday(CAST(started_at_ms AS REAL) / 1000, 'unixepoch', 'localtime') - 2440587.5
-          AS INTEGER
-        ) = CAST(
-          julianday(CAST(? AS REAL) / 1000, 'unixepoch', 'localtime') - 2440587.5
-          AS INTEGER
-        )
-        AND (
-          CAST(started_at_ms AS REAL) < CAST(? AS REAL)
-          OR (
-            CAST(started_at_ms AS REAL) = CAST(? AS REAL)
-            AND session_id < ?
-          )
-        )
+      SELECT 1 FROM imm_sessions s
+      JOIN imm_lifetime_applied_sessions a ON a.session_id=s.session_id
+      WHERE s.session_id != ?
+        AND CAST(julianday(CAST(s.started_at_ms AS REAL) / 1000, 'unixepoch', 'localtime') - 2440587.5 AS INTEGER)
+          = CAST(julianday(CAST(? AS REAL) / 1000, 'unixepoch', 'localtime') - 2440587.5 AS INTEGER)
+      UNION ALL
+      SELECT 1 FROM imm_archived_daily
+      WHERE rollup_day=CAST(julianday(CAST(? AS REAL)/1000, 'unixepoch', 'localtime') - 2440587.5 AS INTEGER)
+      UNION ALL
+      SELECT 1 FROM imm_archived_sessions
+      WHERE rollup_day=CAST(julianday(CAST(? AS REAL)/1000, 'unixepoch', 'localtime') - 2440587.5 AS INTEGER)
       LIMIT 1
     `,
     )
@@ -147,9 +145,7 @@ function isFirstSessionForLocalDay(
       toDbTimestamp(startedAtMs),
       toDbTimestamp(startedAtMs),
       toDbTimestamp(startedAtMs),
-      currentSessionId,
-    ) as { found: number } | null;
-  return !row;
+    );
 }
 
 function resetLifetimeSummaries(db: DatabaseSync, nowMs: number): void {
@@ -362,6 +358,7 @@ function getRetainedStaleActiveSessions(db: DatabaseSync): RetainedSessionRow[] 
       `
       SELECT
         s.session_id AS sessionId,
+        owner.state_value AS ownerId,
         s.video_id AS videoId,
         s.started_at_ms AS startedAtMs,
         COALESCE(t.sample_ms, s.LAST_UPDATE_DATE, s.started_at_ms) AS endedAtMs,
@@ -380,6 +377,7 @@ function getRetainedStaleActiveSessions(db: DatabaseSync): RetainedSessionRow[] 
         COALESCE(t.seek_backward_count, s.seek_backward_count, 0) AS seekBackwardCount,
         COALESCE(t.media_buffer_events, s.media_buffer_events, 0) AS mediaBufferEvents
       FROM imm_sessions s
+      LEFT JOIN imm_rollup_state owner ON owner.state_key = 'active_owner:' || s.session_id
       LEFT JOIN imm_session_telemetry t
         ON t.telemetry_id = (
           SELECT telemetry_id
@@ -394,17 +392,20 @@ function getRetainedStaleActiveSessions(db: DatabaseSync): RetainedSessionRow[] 
     )
     .all() as Array<
     Omit<RetainedSessionRow, 'startedAtMs' | 'endedAtMs' | 'lastMediaMs'> & {
+      ownerId: string | null;
       startedAtMs: number | string;
       endedAtMs: number | string;
       lastMediaMs: number | string | null;
     }
   >;
-  return rows.map((row) => ({
-    ...row,
-    startedAtMs: row.startedAtMs,
-    endedAtMs: row.endedAtMs,
-    lastMediaMs: row.lastMediaMs === null ? null : Number(row.lastMediaMs),
-  })) as RetainedSessionRow[];
+  return rows
+    .filter((row) => !hasLiveOwner(db, row.ownerId))
+    .map((row) => ({
+      ...row,
+      startedAtMs: row.startedAtMs,
+      endedAtMs: row.endedAtMs,
+      lastMediaMs: row.lastMediaMs === null ? null : Number(row.lastMediaMs),
+    })) as RetainedSessionRow[];
 }
 
 function upsertLifetimeMedia(
@@ -928,7 +929,9 @@ export function applyLifetimeRemovals(db: DatabaseSync, plan: LifetimeRemovalPla
           .prepare(
             `SELECT DISTINCT ${LOCAL_DAY_EXPR} AS dayKey
              FROM imm_sessions
-             WHERE ended_at_ms IS NOT NULL`,
+             WHERE ended_at_ms IS NOT NULL
+             UNION SELECT rollup_day FROM imm_archived_daily
+             UNION SELECT rollup_day FROM imm_archived_sessions`,
           )
           .all() as Array<{ dayKey: number }>
       ).map((row) => row.dayKey),
@@ -949,7 +952,7 @@ export function applyLifetimeRemovals(db: DatabaseSync, plan: LifetimeRemovalPla
  * after merges, moves, and deletes. Anime with no media rows left are dropped.
  */
 export function recomputeLifetimeAnimeFromMedia(
-  db: DatabaseSync,
+  db: Pick<DatabaseSync, 'prepare'>,
   animeIds: number[],
   updatedAtMs = toDbTimestamp(nowMs()),
 ): void {
@@ -1140,7 +1143,7 @@ export function recomputeLifetimeAnimeAggregatesInTransaction(db: DatabaseSync):
  * history that may outlive the raw sessions and media rows available for aggregation.
  */
 export function recomputeLifetimeAnimeCompleted(
-  db: DatabaseSync,
+  db: Pick<DatabaseSync, 'prepare'>,
   updatedAtMs = toDbTimestamp(nowMs()),
 ): void {
   db.prepare(
@@ -1170,62 +1173,67 @@ export function recomputeLifetimeAnimeCompleted(
  * the full rebuild instead.
  */
 export function repairLifetimeSummariesFromMedia(db: DatabaseSync): LifetimeRepairSummary {
-  const repairedAtMs = nowMs();
-  let transactionStarted = false;
-  try {
-    db.exec('BEGIN IMMEDIATE');
-    transactionStarted = true;
-    if (shouldBackfillLifetimeSummaries(db)) {
-      const rebuilt = rebuildLifetimeSummariesInTransaction(db, repairedAtMs);
-      const animeRow = db
-        .prepare('SELECT COUNT(*) AS count FROM imm_lifetime_anime')
-        .get() as ExistenceRow;
-      db.exec('COMMIT');
-      return { recomputedAnime: Number(animeRow.count), repairedAtMs: rebuilt.rebuiltAtMs };
-    }
-
-    const animeIds = new Set<number>();
-    for (const row of db
-      .prepare('SELECT DISTINCT anime_id AS animeId FROM imm_videos WHERE anime_id IS NOT NULL')
-      .all() as Array<{ animeId: number }>) {
-      animeIds.add(row.animeId);
-    }
-    for (const row of db
-      .prepare('SELECT anime_id AS animeId FROM imm_lifetime_anime')
-      .all() as Array<{ animeId: number }>) {
-      animeIds.add(row.animeId);
-    }
-    const updatedAtMs = toDbTimestamp(repairedAtMs);
-    recomputeLifetimeAnimeFromMedia(db, [...animeIds], updatedAtMs);
-    recomputeLifetimeGlobalFromSummaries(db, { updatedAtMs });
-    db.exec('COMMIT');
-    return { recomputedAnime: animeIds.size, repairedAtMs };
-  } catch (error) {
-    if (transactionStarted) db.exec('ROLLBACK');
-    throw error;
-  }
+  return immediateTransaction(db, () => repairLifetimeSummariesInTransaction(db));
 }
 
-export function reconcileStaleActiveSessions(db: DatabaseSync): number {
-  const sessions = getRetainedStaleActiveSessions(db);
-  if (sessions.length === 0) {
-    return 0;
+export function repairLifetimeSummariesInTransaction(db: DatabaseSync): LifetimeRepairSummary {
+  const repairedAtMs = nowMs();
+  if (shouldBackfillLifetimeSummaries(db)) {
+    const rebuilt = rebuildLifetimeSummariesInTransaction(db, repairedAtMs);
+    const animeRow = db
+      .prepare('SELECT COUNT(*) AS count FROM imm_lifetime_anime')
+      .get() as ExistenceRow;
+
+    return { recomputedAnime: Number(animeRow.count), repairedAtMs: rebuilt.rebuiltAtMs };
   }
 
-  db.exec('BEGIN');
+  const animeIds = new Set<number>();
+  for (const row of db
+    .prepare('SELECT DISTINCT anime_id AS animeId FROM imm_videos WHERE anime_id IS NOT NULL')
+    .all() as Array<{ animeId: number }>) {
+    animeIds.add(row.animeId);
+  }
+  for (const row of db
+    .prepare('SELECT anime_id AS animeId FROM imm_lifetime_anime')
+    .all() as Array<{ animeId: number }>) {
+    animeIds.add(row.animeId);
+  }
+  const updatedAtMs = toDbTimestamp(repairedAtMs);
+  recomputeLifetimeAnimeFromMedia(db, [...animeIds], updatedAtMs);
+  recomputeLifetimeGlobalFromSummaries(db, { updatedAtMs });
+
+  return { recomputedAnime: animeIds.size, repairedAtMs };
+}
+
+export function reconcileStaleActiveSessions(
+  db: DatabaseSync,
+  canFinalize: () => boolean = () => true,
+): number {
+  db.exec('BEGIN IMMEDIATE');
   try {
+    const sessions = getRetainedStaleActiveSessions(db);
+    if (sessions.length && !canFinalize()) {
+      db.exec('ROLLBACK');
+      return 0;
+    }
     for (const session of sessions) {
       const state = toRebuildSessionState(session);
       finalizeSessionRecord(db, state, session.endedAtMs);
       applySessionLifetimeSummary(db, state, session.endedAtMs);
+      db.prepare('DELETE FROM imm_rollup_state WHERE state_key=?').run(
+        'active_owner:' + state.sessionId,
+      );
     }
+    refreshSessionRollups(
+      db,
+      sessions.map((session) => session.sessionId),
+    );
     db.exec('COMMIT');
+    return sessions.length;
   } catch (error) {
     db.exec('ROLLBACK');
     throw error;
   }
-
-  return sessions.length;
 }
 
 export function shouldBackfillLifetimeSummaries(db: DatabaseSync): boolean {

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { resolveConfigFilePath } from '../../../config/path-resolution';
 import { parseConfigContent } from '../../../config/parse';
+import { isObject } from '../../../config/resolve/shared';
 import { getDefaultConfigDir } from '../../../shared/setup-state';
 
 /**
@@ -13,6 +14,17 @@ import { getDefaultConfigDir } from '../../../shared/setup-state';
  * bun launcher can import it.
  */
 export function resolveImmersionDbPath(): string {
+  return readTrackingConfig().dbPath;
+}
+
+export function resolvePlaybackStatsConfig() {
+  if (process.env.SUBMINER_DISABLE_IMMERSION_TRACKING === '1') return null;
+  const config = readTrackingConfig();
+  return config.enabled ? config : null;
+}
+
+function readTrackingConfig() {
+  let enabled = true;
   const configPath = resolveConfigFilePath({
     appDataDir: process.env.APPDATA,
     xdgConfigHome: process.env.XDG_CONFIG_HOME,
@@ -20,21 +32,25 @@ export function resolveImmersionDbPath(): string {
     existsSync: fs.existsSync,
   });
   let configured = '';
+  let tracking: Record<string, unknown> = {};
   try {
     const parsed = parseConfigContent(configPath, fs.readFileSync(configPath, 'utf8'));
-    const tracking =
-      parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-        ? (parsed as Record<string, unknown>).immersionTracking
-        : null;
-    if (tracking && typeof tracking === 'object' && !Array.isArray(tracking)) {
-      const dbPath = (tracking as Record<string, unknown>).dbPath;
+    if (isObject(parsed) && isObject(parsed.immersionTracking)) {
+      tracking = parsed.immersionTracking;
+      enabled = tracking.enabled !== false;
+      const dbPath = tracking.dbPath;
       if (typeof dbPath === 'string') configured = dbPath.trim();
     }
   } catch {
-    // no config or unreadable config → default location
+    // History can fall back to the default path. Avoid migrating an unknown profile.
+    if (fs.existsSync(configPath)) enabled = false;
   }
-  if (configured) {
-    return configured.startsWith('~') ? path.join(os.homedir(), configured.slice(1)) : configured;
-  }
-  return path.join(getDefaultConfigDir(), 'immersion.sqlite');
+  const dbPath = configured.startsWith('~')
+    ? path.join(os.homedir(), configured.slice(1))
+    : configured;
+  return {
+    enabled,
+    tracking,
+    dbPath: dbPath || path.join(getDefaultConfigDir(), 'immersion.sqlite'),
+  };
 }

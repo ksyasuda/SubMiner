@@ -1,120 +1,15 @@
+import { legacyArchiveQuery } from '../immersion-tracker/rollup-archive';
 import { selectAll, type SyncDb } from './libsql-driver';
-import { nowDbTimestamp, tableExists, type SyncMergeSummary } from './shared';
+import {
+  refreshRollupsForGroupsInTransaction,
+  refreshSessionRollups,
+  toMonthKey,
+  type RollupGroup,
+} from '../immersion-tracker/maintenance';
+import { tableExists, type SyncMergeSummary } from './shared';
 
 const LOCAL_DAY_EXPR = `CAST(julianday(CAST(started_at_ms AS REAL) / 1000, 'unixepoch', 'localtime') - 2440587.5 AS INTEGER)`;
 const LOCAL_MONTH_EXPR = `CAST(strftime('%Y%m', CAST(started_at_ms AS REAL) / 1000, 'unixepoch', 'localtime') AS INTEGER)`;
-
-// Ported from upsertDailyRollupsForGroups / upsertMonthlyRollupsForGroups in
-// src/core/services/immersion-tracker/maintenance.ts — must stay in sync.
-const DAILY_ROLLUP_UPSERT = `
-  WITH matching_sessions AS (
-    SELECT * FROM imm_sessions
-    WHERE ${LOCAL_DAY_EXPR} = ? AND video_id = ?
-  ),
-  session_metrics AS (
-    SELECT
-      t.session_id,
-      MAX(t.active_watched_ms) AS max_active_ms,
-      MAX(t.lines_seen) AS max_lines,
-      MAX(t.tokens_seen) AS max_tokens,
-      MAX(t.cards_mined) AS max_cards,
-      MAX(t.lookup_count) AS max_lookups,
-      MAX(t.lookup_hits) AS max_hits
-    FROM imm_session_telemetry t
-    JOIN matching_sessions s ON s.session_id = t.session_id
-    GROUP BY t.session_id
-  )
-  INSERT INTO imm_daily_rollups (
-    rollup_day, video_id, total_sessions, total_active_min, total_lines_seen,
-    total_tokens_seen, total_cards, cards_per_hour, tokens_per_min, lookup_hit_rate,
-    CREATED_DATE, LAST_UPDATE_DATE
-  )
-  SELECT
-    ${LOCAL_DAY_EXPR.replace('started_at_ms', 's.started_at_ms')} AS rollup_day,
-    s.video_id AS video_id,
-    COUNT(DISTINCT s.session_id) AS total_sessions,
-    COALESCE(SUM(COALESCE(sm.max_active_ms, s.active_watched_ms)), 0) / 60000.0 AS total_active_min,
-    COALESCE(SUM(COALESCE(sm.max_lines, s.lines_seen)), 0) AS total_lines_seen,
-    COALESCE(SUM(COALESCE(sm.max_tokens, s.tokens_seen)), 0) AS total_tokens_seen,
-    COALESCE(SUM(COALESCE(sm.max_cards, s.cards_mined)), 0) AS total_cards,
-    CASE
-      WHEN COALESCE(SUM(COALESCE(sm.max_active_ms, s.active_watched_ms)), 0) > 0
-        THEN (COALESCE(SUM(COALESCE(sm.max_cards, s.cards_mined)), 0) * 60.0)
-          / (COALESCE(SUM(COALESCE(sm.max_active_ms, s.active_watched_ms)), 0) / 60000.0)
-      ELSE NULL
-    END AS cards_per_hour,
-    CASE
-      WHEN COALESCE(SUM(COALESCE(sm.max_active_ms, s.active_watched_ms)), 0) > 0
-        THEN COALESCE(SUM(COALESCE(sm.max_tokens, s.tokens_seen)), 0)
-          / (COALESCE(SUM(COALESCE(sm.max_active_ms, s.active_watched_ms)), 0) / 60000.0)
-      ELSE NULL
-    END AS tokens_per_min,
-    CASE
-      WHEN COALESCE(SUM(COALESCE(sm.max_lookups, s.lookup_count)), 0) > 0
-        THEN CAST(COALESCE(SUM(COALESCE(sm.max_hits, s.lookup_hits)), 0) AS REAL)
-          / CAST(COALESCE(SUM(COALESCE(sm.max_lookups, s.lookup_count)), 0) AS REAL)
-      ELSE NULL
-    END AS lookup_hit_rate,
-    ? AS CREATED_DATE,
-    ? AS LAST_UPDATE_DATE
-  FROM matching_sessions s
-  LEFT JOIN session_metrics sm ON s.session_id = sm.session_id
-  GROUP BY rollup_day, s.video_id
-  ON CONFLICT (rollup_day, video_id) DO UPDATE SET
-    total_sessions = excluded.total_sessions,
-    total_active_min = excluded.total_active_min,
-    total_lines_seen = excluded.total_lines_seen,
-    total_tokens_seen = excluded.total_tokens_seen,
-    total_cards = excluded.total_cards,
-    cards_per_hour = excluded.cards_per_hour,
-    tokens_per_min = excluded.tokens_per_min,
-    lookup_hit_rate = excluded.lookup_hit_rate,
-    CREATED_DATE = COALESCE(imm_daily_rollups.CREATED_DATE, excluded.CREATED_DATE),
-    LAST_UPDATE_DATE = excluded.LAST_UPDATE_DATE
-`;
-
-const MONTHLY_ROLLUP_UPSERT = `
-  WITH matching_sessions AS (
-    SELECT * FROM imm_sessions
-    WHERE ${LOCAL_MONTH_EXPR} = ? AND video_id = ?
-  ),
-  session_metrics AS (
-    SELECT
-      t.session_id,
-      MAX(t.active_watched_ms) AS max_active_ms,
-      MAX(t.lines_seen) AS max_lines,
-      MAX(t.tokens_seen) AS max_tokens,
-      MAX(t.cards_mined) AS max_cards
-    FROM imm_session_telemetry t
-    JOIN matching_sessions s ON s.session_id = t.session_id
-    GROUP BY t.session_id
-  )
-  INSERT INTO imm_monthly_rollups (
-    rollup_month, video_id, total_sessions, total_active_min, total_lines_seen,
-    total_tokens_seen, total_cards, CREATED_DATE, LAST_UPDATE_DATE
-  )
-  SELECT
-    ${LOCAL_MONTH_EXPR.replace('started_at_ms', 's.started_at_ms')} AS rollup_month,
-    s.video_id AS video_id,
-    COUNT(DISTINCT s.session_id) AS total_sessions,
-    COALESCE(SUM(COALESCE(sm.max_active_ms, s.active_watched_ms)), 0) / 60000.0 AS total_active_min,
-    COALESCE(SUM(COALESCE(sm.max_lines, s.lines_seen)), 0) AS total_lines_seen,
-    COALESCE(SUM(COALESCE(sm.max_tokens, s.tokens_seen)), 0) AS total_tokens_seen,
-    COALESCE(SUM(COALESCE(sm.max_cards, s.cards_mined)), 0) AS total_cards,
-    ? AS CREATED_DATE,
-    ? AS LAST_UPDATE_DATE
-  FROM matching_sessions s
-  LEFT JOIN session_metrics sm ON s.session_id = sm.session_id
-  GROUP BY rollup_month, s.video_id
-  ON CONFLICT (rollup_month, video_id) DO UPDATE SET
-    total_sessions = excluded.total_sessions,
-    total_active_min = excluded.total_active_min,
-    total_lines_seen = excluded.total_lines_seen,
-    total_tokens_seen = excluded.total_tokens_seen,
-    total_cards = excluded.total_cards,
-    CREATED_DATE = COALESCE(imm_monthly_rollups.CREATED_DATE, excluded.CREATED_DATE),
-    LAST_UPDATE_DATE = excluded.LAST_UPDATE_DATE
-`;
 
 /**
  * Recompute daily/monthly rollup groups touched by the newly merged sessions
@@ -127,57 +22,25 @@ export function refreshRollupsForNewSessions(
   newSessionIds: number[],
   summary: SyncMergeSummary,
 ): void {
-  if (newSessionIds.length === 0) return;
-
-  const groups = new Map<string, { day: number; month: number; videoId: number }>();
-  for (let offset = 0; offset < newSessionIds.length; offset += 500) {
-    const chunk = newSessionIds.slice(offset, offset + 500);
-    const rows = selectAll(
-      local,
-      `SELECT DISTINCT ${LOCAL_DAY_EXPR} AS rollup_day, ${LOCAL_MONTH_EXPR} AS rollup_month, video_id
-       FROM imm_sessions WHERE session_id IN (${chunk.map(() => '?').join(',')})`,
-      chunk,
-    );
-    for (const row of rows) {
-      const day = Number(row.rollup_day);
-      const month = Number(row.rollup_month);
-      const videoId = Number(row.video_id);
-      groups.set(`${day}-${videoId}`, { day, month, videoId });
-    }
-  }
-
-  const stampMs = nowDbTimestamp();
-  const deleteDaily = local.query(
-    'DELETE FROM imm_daily_rollups WHERE rollup_day = ? AND video_id = ?',
+  summary.rollupGroupsRecomputed += refreshSessionRollups(
+    { prepare: (sql) => local.query(sql) },
+    newSessionIds,
   );
-  const deleteMonthly = local.query(
-    'DELETE FROM imm_monthly_rollups WHERE rollup_month = ? AND video_id = ?',
-  );
-  const upsertDaily = local.query(DAILY_ROLLUP_UPSERT);
-  const upsertMonthly = local.query(MONTHLY_ROLLUP_UPSERT);
-
-  const monthlyGroups = new Set<string>();
-  for (const { day, month, videoId } of groups.values()) {
-    deleteDaily.run(day, videoId);
-    upsertDaily.run(day, videoId, stampMs, stampMs);
-    summary.rollupGroupsRecomputed += 1;
-    const monthKey = `${month}-${videoId}`;
-    if (!monthlyGroups.has(monthKey)) {
-      monthlyGroups.add(monthKey);
-      deleteMonthly.run(month, videoId);
-      upsertMonthly.run(month, videoId, stampMs, stampMs);
-    }
-  }
 }
 
-/**
- * Sessions are pruned after a retention window, but rollups are kept much
- * longer — the remote's older rollup history can't be reconstructed from
- * merged sessions. Copy remote rollup rows for groups where the local DB has
- * neither a rollup row nor any sessions (i.e. history only the remote knows).
- * Groups both machines have data for are never summed, to avoid
- * double-counting sessions that earlier syncs already shared.
- */
+export function readActiveDays(local: SyncDb): Set<number> {
+  const rows = selectAll(
+    local,
+    `SELECT ${LOCAL_DAY_EXPR} AS day FROM imm_sessions WHERE ended_at_ms IS NOT NULL
+    UNION SELECT rollup_day FROM imm_archived_daily
+    UNION SELECT rollup_day FROM imm_archived_sessions`,
+  );
+  return new Set(rows.map((row) => Number(row.day)));
+}
+
+// Copy a peer's expired history before importing its retained sessions.
+// Only disjoint groups can be combined. Older archives have no identities,
+// and even a known overlap cannot be subtracted from a combined total.
 export function copyRemoteOnlyRollups(
   local: SyncDb,
   remote: SyncDb,
@@ -192,75 +55,146 @@ export function copyRemoteOnlyRollups(
   const localDaySessions = local.query(
     `SELECT 1 FROM imm_sessions WHERE video_id = ? AND ${LOCAL_DAY_EXPR} = ? LIMIT 1`,
   );
-  const localMonthSessions = local.query(
-    `SELECT 1 FROM imm_sessions WHERE video_id = ? AND ${LOCAL_MONTH_EXPR} = ? LIMIT 1`,
-  );
-  // rollup_day is a *local* epoch day, so anchor it at local noon (+43200)
-  // before reading its month back: plain UTC midnight lands in the previous
-  // civil month for the 1st of a month at any negative UTC offset.
-  const localMonthSessionsForDay = local.query(
-    `SELECT 1 FROM imm_sessions
-     WHERE video_id = ?
-       AND ${LOCAL_MONTH_EXPR} = CAST(strftime('%Y%m', CAST(? AS INTEGER) * 86400 + 43200, 'unixepoch', 'localtime') AS INTEGER)
-     LIMIT 1`,
-  );
-  const insertDaily = local.query(
-    `INSERT INTO imm_daily_rollups (
-       rollup_day, video_id, total_sessions, total_active_min, total_lines_seen,
-       total_tokens_seen, total_cards, cards_per_hour, tokens_per_min, lookup_hit_rate,
-       CREATED_DATE, LAST_UPDATE_DATE
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  );
-  for (const row of selectAll(remote, 'SELECT * FROM imm_daily_rollups')) {
-    if (row.video_id === null) continue;
-    const localVideoId = videoIdMap.get(Number(row.video_id));
-    if (localVideoId === undefined) continue;
-    if (localDailyExists.get(row.rollup_day, localVideoId)) continue;
-    if (localDaySessions.get(localVideoId, row.rollup_day)) continue;
-    if (localMonthSessionsForDay.get(localVideoId, row.rollup_day)) continue;
-    insertDaily.run(
-      row.rollup_day,
-      localVideoId,
-      row.total_sessions,
-      row.total_active_min,
-      row.total_lines_seen,
-      row.total_tokens_seen,
-      row.total_cards,
-      row.cards_per_hour,
-      row.tokens_per_min,
-      row.lookup_hit_rate,
-      row.CREATED_DATE,
-      row.LAST_UPDATE_DATE,
-    );
-    summary.dailyRollupsCopied += 1;
+  const hasDaily = tableExists(remote, 'imm_archived_daily');
+  const hasMonthly = tableExists(remote, 'imm_archived_monthly');
+  const source = { prepare: (sql: string) => remote.query(sql) };
+  const daily = hasDaily ? undefined : legacyArchiveQuery(source, 'day');
+  const rows = daily
+    ? selectAll(remote, daily.sql, daily.params)
+    : selectAll(remote, 'SELECT * FROM imm_archived_daily');
+  const dailyKeys = new Set(rows.map((row) => `${row.video_id}:${row.rollup_day}`));
+  const identities = tableExists(remote, 'imm_archived_sessions')
+    ? selectAll(remote, 'SELECT * FROM imm_archived_sessions')
+    : [];
+  const known = local.query(`SELECT 1 FROM imm_sessions WHERE session_uuid=?
+    UNION ALL SELECT 1 FROM imm_archived_sessions WHERE session_uuid=? LIMIT 1`);
+  const overlappingDays = new Set<string>();
+  // A late session can expire into a daily row below an existing monthly
+  // cutoff. Preserve its actual membership, even when another session from
+  // the same date was folded into the month earlier.
+  const isDaily = (row: (typeof identities)[number]) =>
+    Number(row.folded ?? 0) === 0 && dailyKeys.has(`${row.video_id}:${row.rollup_day}`);
+  const firstOverlap = new Map<string, number>();
+  const copiedDays = new Set<string>();
+  const copiedMonths = new Map<string, number>();
+  for (const identity of identities) {
+    const { session_uuid, video_id, rollup_day } = identity;
+    if (!known.get(session_uuid, session_uuid)) continue;
+    if (isDaily(identity)) overlappingDays.add(`${video_id}:${rollup_day}`);
+    else {
+      const key = `${video_id}:${toMonthKey(Number(rollup_day) * 86400000)}`;
+      firstOverlap.set(key, Math.min(firstOverlap.get(key) ?? Infinity, Number(rollup_day)));
+    }
   }
 
-  const localMonthlyExists = local.query(
-    'SELECT 1 FROM imm_monthly_rollups WHERE rollup_month = ? AND video_id = ? LIMIT 1',
-  );
-  const insertMonthly = local.query(
-    `INSERT INTO imm_monthly_rollups (
-       rollup_month, video_id, total_sessions, total_active_min, total_lines_seen,
-       total_tokens_seen, total_cards, CREATED_DATE, LAST_UPDATE_DATE
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  );
-  for (const row of selectAll(remote, 'SELECT * FROM imm_monthly_rollups')) {
-    if (row.video_id === null) continue;
-    const localVideoId = videoIdMap.get(Number(row.video_id));
-    if (localVideoId === undefined) continue;
-    if (localMonthlyExists.get(row.rollup_month, localVideoId)) continue;
-    if (localMonthSessions.get(localVideoId, row.rollup_month)) continue;
-    insertMonthly.run(
-      row.rollup_month,
-      localVideoId,
-      row.total_sessions,
-      row.total_active_min,
-      row.total_lines_seen,
-      row.total_tokens_seen,
-      row.total_cards,
-      row.CREATED_DATE,
-      row.LAST_UPDATE_DATE,
-    );
-    summary.monthlyRollupsCopied += 1;
+  // Copy a monthly remainder only into an empty local month. It will be
+  // included again when later imports cause this month to be recalculated.
+  const localMonth =
+    local.query(`SELECT 1 FROM imm_monthly_rollups WHERE video_id=? AND rollup_month=?
+    UNION ALL SELECT 1 FROM imm_sessions WHERE video_id=? AND ${LOCAL_MONTH_EXPR}=? LIMIT 1`);
+  const insertMonth = local.query(`INSERT OR IGNORE INTO imm_archived_monthly
+    (rollup_month,video_id,through_day,total_sessions,total_active_min,total_lines_seen,total_tokens_seen,total_cards)
+    VALUES(?,?,?,?,?,?,?,?)`);
+  const monthly = hasMonthly ? undefined : legacyArchiveQuery(source, 'month', daily);
+  const months = monthly
+    ? selectAll(remote, monthly.sql, monthly.params)
+    : selectAll(remote, 'SELECT * FROM imm_archived_monthly');
+  const monthGroups: Array<{ rollupMonth: number; videoId: number }> = [];
+  for (const row of months) {
+    const videoId = videoIdMap.get(Number(row.video_id));
+    const key = `${row.video_id}:${row.rollup_month}`;
+    if (
+      videoId === undefined ||
+      (firstOverlap.get(key) ?? Infinity) <= Number(row.through_day) ||
+      localMonth.get(videoId, row.rollup_month, videoId, row.rollup_month)
+    )
+      continue;
+    if (
+      !insertMonth.run(
+        row.rollup_month,
+        videoId,
+        row.through_day,
+        row.total_sessions,
+        row.total_active_min,
+        row.total_lines_seen,
+        row.total_tokens_seen,
+        row.total_cards,
+      ).changes
+    )
+      continue;
+    copiedMonths.set(key, Number(row.through_day));
+    monthGroups.push({ videoId, rollupMonth: Number(row.rollup_month) });
+    summary.monthlyRollupsCopied++;
   }
+  const monthCoversDay = local.query(
+    'SELECT 1 FROM imm_archived_monthly WHERE video_id=? AND rollup_month=? AND through_day>=?',
+  );
+  const insertArchive = local.query(`INSERT OR IGNORE INTO imm_archived_daily
+    (rollup_day,video_id,total_sessions,total_active_min,total_lines_seen,total_tokens_seen,total_cards,lookups,hits,legacy_hit_rate)
+    VALUES(?,?,?,?,?,?,?,?,?,?)`);
+  const copied: RollupGroup[] = [];
+  const activeDays = rows.length || copiedMonths.size ? readActiveDays(local) : new Set<number>();
+  const initialDays = activeDays.size;
+  for (const row of rows) {
+    const videoId = videoIdMap.get(Number(row.video_id));
+    if (
+      videoId === undefined ||
+      overlappingDays.has(`${row.video_id}:${row.rollup_day}`) ||
+      (!copiedMonths.has(`${row.video_id}:${toMonthKey(Number(row.rollup_day) * 86400000)}`) &&
+        monthCoversDay.get(
+          videoId,
+          toMonthKey(Number(row.rollup_day) * 86400000),
+          row.rollup_day,
+        )) ||
+      localDailyExists.get(row.rollup_day, videoId) ||
+      localDaySessions.get(videoId, row.rollup_day)
+    )
+      continue;
+    if (
+      !insertArchive.run(
+        row.rollup_day,
+        videoId,
+        row.total_sessions,
+        row.total_active_min,
+        row.total_lines_seen,
+        row.total_tokens_seen,
+        row.total_cards,
+        row.lookups ?? null,
+        row.hits ?? null,
+        row.legacy_hit_rate ?? null,
+      ).changes
+    )
+      continue;
+    const rollupDay = Number(row.rollup_day);
+    copiedDays.add(`${row.video_id}:${rollupDay}`);
+    activeDays.add(rollupDay);
+    copied.push({ videoId, rollupDay, rollupMonth: toMonthKey(rollupDay * 86400000) });
+    summary.dailyRollupsCopied++;
+  }
+  const remember = local.query(
+    'INSERT OR IGNORE INTO imm_archived_sessions(session_uuid,video_id,rollup_day,folded,details_pending) VALUES(?,?,?,?,1)',
+  );
+  for (const identity of identities) {
+    const { session_uuid, video_id, rollup_day } = identity;
+    const through = copiedMonths.get(`${video_id}:${toMonthKey(Number(rollup_day) * 86400000)}`);
+    if (
+      isDaily(identity)
+        ? copiedDays.has(`${video_id}:${rollup_day}`)
+        : through !== undefined && Number(rollup_day) <= through
+    ) {
+      activeDays.add(Number(rollup_day));
+      remember.run(
+        session_uuid,
+        videoIdMap.get(Number(video_id)),
+        rollup_day,
+        isDaily(identity) ? 0 : 1,
+      );
+    }
+  }
+  if (activeDays.size > initialDays) {
+    local
+      .query('UPDATE imm_lifetime_global SET active_days=active_days+? WHERE global_id=1')
+      .run(activeDays.size - initialDays);
+  }
+  refreshRollupsForGroupsInTransaction({ prepare: (sql) => local.query(sql) }, copied, monthGroups);
 }

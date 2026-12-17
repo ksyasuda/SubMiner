@@ -402,11 +402,14 @@ test('MpvIpcClient warns again after MPV reconnects and disconnects later', () =
   const callbacks = (client as any).transport.callbacks;
   callbacks.onConnect();
 
+  client.currentVideoPath = '/tmp/episode.mkv';
   const messages = captureWarnLogs(() => {
     callbacks.onClose();
+    assert.equal(client.currentVideoPath, '/tmp/episode.mkv', 'in-flight mining can finish');
     callbacks.onError(Object.assign(new Error('connect ENOENT /tmp/mpv.sock'), { code: 'ENOENT' }));
     callbacks.onClose();
     callbacks.onConnect();
+    assert.equal(client.currentVideoPath, '', 'reconnect must wait for the fresh path');
     callbacks.onClose();
     callbacks.onError(Object.assign(new Error('connect ENOENT /tmp/mpv.sock'), { code: 'ENOENT' }));
     callbacks.onClose();

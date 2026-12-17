@@ -20,6 +20,7 @@ interface RefresherLogger {
 export interface FranchiseRelationRefresherDeps {
   db: DatabaseSync;
   fetcher: AnilistRelationFetcher;
+  retryTransaction?: (write: () => void) => Promise<void>;
   logger: RefresherLogger;
   now?: () => number;
 }
@@ -64,7 +65,12 @@ export function createFranchiseRelationRefresher(
       known,
       isFresh: (node) => now() - node.fetchedAtMs < FRANCHISE_RELATION_STALE_MS,
       fetchNodes: (ids) => deps.fetcher.fetchMedia(ids),
-      onBatch: (nodes) => writeAnilistRelationNodes(deps.db, nodes),
+      onBatch: (nodes) => {
+        const write = () => {
+          if (!stopped) writeAnilistRelationNodes(deps.db, nodes);
+        };
+        return deps.retryTransaction ? deps.retryTransaction(write) : write();
+      },
       isCancelled: () => stopped,
       now,
       maxDepth: FRANCHISE_WALK_MAX_DEPTH,

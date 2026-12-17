@@ -1,5 +1,7 @@
 import path from 'node:path';
 import * as fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { withMaintenanceLock } from './immersion-tracker/compaction-file';
 import { createLogger } from '../../logger';
 import { sanitizeMediaTitle, toMediaIdentityPath } from '../../shared/media-identity';
 import { MediaGenerator } from '../../media-generator';
@@ -21,32 +23,40 @@ import {
   pruneRawRetention,
   pruneRollupRetention,
   runOptimizeMaintenance,
+  rollupZoneChanged,
   runRollupMaintenance,
 } from './immersion-tracker/maintenance';
-import { Database, type DatabaseSync } from './immersion-tracker/sqlite';
-import { finalizeSessionRecord, startSessionRecord } from './immersion-tracker/session';
+import { hasLegacyLookupEvents } from './immersion-tracker/compaction';
+import { IdleCompaction } from './immersion-tracker/idle-compaction';
+import {
+  Database,
+  tryImmediateWrite,
+  immediateTransaction,
+  isDatabaseBusy,
+  type DatabaseSync,
+} from './immersion-tracker/sqlite';
+import {
+  PlaybackWriter,
+  recoverPlayback,
+  savePendingPlayback,
+  type Playback,
+  type FinishedPlayback,
+} from './immersion-tracker/playback-writer';
 import {
   applyPragmas,
-  createTrackerPreparedStatements,
   ensureSchema,
   findManualDirectoryAnimeAssignment,
   getManualAnimeAssignment,
-  executeQueuedWrite,
   getOrCreateAnimeRecord,
-  getOrCreateVideoRecord,
   linkVideoToAnimeRecord,
   linkYoutubeVideoToAnimeRecord,
-  type TrackerPreparedStatements,
   updateVideoMetadataRecord,
   updateVideoTitleRecord,
   upsertYoutubeVideoMetadata,
 } from './immersion-tracker/storage';
 import {
-  applySessionLifetimeSummary,
-  reconcileStaleActiveSessions,
   rebuildLifetimeSummaries as rebuildLifetimeSummaryTables,
   rebuildLifetimeSummariesInTransaction,
-  recomputeLifetimeAnimeCompleted,
   recomputeLifetimeAnimeFromMedia,
   recomputeLifetimeGlobalFromSummaries,
   repairLifetimeSummariesFromMedia,
@@ -136,6 +146,10 @@ import {
   type DuplicateSubtitleLineCleanupOptions,
   type DuplicateSubtitleLineCleanupSummary,
 } from './immersion-tracker/duplicate-line-cleanup';
+import {
+  storeJellyfinMetadata,
+  type JellyfinMetadata,
+} from './immersion-tracker/jellyfin-metadata';
 import { repairJellyfinStreamVideoLinks } from './immersion-tracker/jellyfin-link-repair';
 import {
   dismissAnimeMergeRecommendation,
@@ -157,7 +171,7 @@ import {
 } from './immersion-tracker/live-action-link';
 import {
   buildVideoKey,
-  deriveCanonicalTitle,
+  createInitialSessionState,
   isKanji,
   isRemoteSource,
   normalizeMediaPath,
@@ -176,7 +190,6 @@ import {
   DEFAULT_MAX_PAYLOAD_BYTES,
   DEFAULT_QUEUE_CAP,
   EVENT_CARD_MINED,
-  EVENT_LOOKUP,
   EVENT_MEDIA_BUFFER,
   EVENT_PAUSE_END,
   EVENT_PAUSE_START,
@@ -365,18 +378,8 @@ export type {
   VocabularyStatsRow,
 } from './immersion-tracker/types';
 
-export interface JellyfinPlaybackMetadataInput {
+export interface JellyfinPlaybackMetadataInput extends JellyfinMetadata {
   mediaPath: string;
-  displayTitle: string;
-  itemTitle: string;
-  seriesTitle: string | null;
-  seasonNumber: number | null;
-  episodeNumber: number | null;
-  itemId: string;
-}
-
-function normalizeMetadataInt(value: number | null | undefined): number | null {
-  return typeof value === 'number' && Number.isSafeInteger(value) ? value : null;
 }
 
 function buildJellyfinStatsMediaPath(mediaPath: string, itemId: string): string {
@@ -458,19 +461,22 @@ export class ImmersionTrackerService {
   private flushScheduled = false;
   private droppedWriteCount = 0;
   private preserveWriteQueueUntilDrained = false;
-  private lastVacuumMs = 0;
+  private readonly compaction: IdleCompaction;
   private isDestroyed = false;
   private sessionState: SessionState | null = null;
   private currentVideoKey = '';
   private currentMediaPathOrUrl = '';
+  private playback?: Playback;
+  private readonly finished: FinishedPlayback[] = [];
+  private readonly writer: PlaybackWriter;
   private readonly mediaGenerator = new MediaGenerator();
-  private readonly preparedStatements: TrackerPreparedStatements;
   private coverArtFetcher: CoverArtFetcher | null = null;
   private franchiseRelations: FranchiseRelationRefresher | null = null;
   private readonly pendingCoverFetches = new Map<number, Promise<boolean>>();
   private readonly pendingYoutubeMetadataFetches = new Map<number, Promise<void>>();
   private readonly recordedSubtitleKeys = new Set<string>();
   private readonly pendingAnimeMetadataUpdates = new Map<number, Promise<void>>();
+  private readonly pendingJellyfin = new Map<string, JellyfinMetadata>();
   private readonly mediaPathAliases = new Map<string, string>();
   private readonly resolveLegacyVocabularyPos:
     | ((row: LegacyVocabularyPosRow) => Promise<LegacyVocabularyPosResolution | null>)
@@ -508,7 +514,6 @@ export class ImmersionTrackerService {
       },
       onIdle: () => {
         this.setWriteLock('delete-maintenance', false);
-        if (!this.isDestroyed && this.queue.length > 0) this.scheduleFlush(0);
       },
     });
     if (dependencies.runVocabularySummaryTask) {
@@ -589,39 +594,72 @@ export class ImmersionTrackerService {
     ).ms;
     this.vacuumIntervalMs = daysToRetentionWindow(retention.vacuumIntervalDays, 7, 3650).ms;
     this.db = new Database(this.dbPath);
-    applyPragmas(this.db);
-    ensureSchema(this.db);
-    const reconciledSessions = reconcileStaleActiveSessions(this.db);
-    if (reconciledSessions > 0) {
-      this.logger.info(
-        `Recovered stale active sessions on startup: reconciledSessions=${reconciledSessions}`,
-      );
-    }
-    const jellyfinRepair = repairJellyfinStreamVideoLinks(this.db);
-    if (jellyfinRepair.repaired > 0) {
-      this.logger.info(
-        `Repaired Jellyfin stats links on startup: scanned=${jellyfinRepair.scanned} repaired=${jellyfinRepair.repaired}`,
-      );
-    }
-    const seasonRepair = repairLegacySeasonlessAnimeRows(this.db);
-    if (seasonRepair.movedVideos > 0 || seasonRepair.deletedAnimeRows > 0) {
-      this.logger.info(
-        `Repaired season-scoped stats links on startup: scanned=${seasonRepair.scanned} movedVideos=${seasonRepair.movedVideos} deletedAnimeRows=${seasonRepair.deletedAnimeRows}`,
-      );
-      repairLifetimeSummariesFromMedia(this.db);
-    }
-    if (shouldBackfillLifetimeSummaries(this.db)) {
-      const result = rebuildLifetimeSummaryTables(this.db);
-      if (result.appliedSessions > 0) {
+    try {
+      applyPragmas(this.db, 0);
+      if (!tryImmediateWrite(this.db)) throw new Error('Stats database is locked');
+      ensureSchema(this.db);
+      const recover = () => recoverPlayback(this.dbPath, this.db);
+      const reconciledSessions =
+        this.dbPath === ':memory:' ? recover() : withMaintenanceLock(this.dbPath, 'idle', recover);
+      if (reconciledSessions > 0) {
         this.logger.info(
-          `Backfilled lifetime summaries from retained sessions: appliedSessions=${result.appliedSessions}`,
+          `Recovered stale active sessions on startup: reconciledSessions=${reconciledSessions}`,
         );
       }
+      const jellyfinRepair = repairJellyfinStreamVideoLinks(this.db);
+      if (jellyfinRepair.repaired > 0) {
+        this.logger.info(
+          `Repaired Jellyfin stats links on startup: scanned=${jellyfinRepair.scanned} repaired=${jellyfinRepair.repaired}`,
+        );
+      }
+      const seasonRepair = repairLegacySeasonlessAnimeRows(this.db);
+      if (seasonRepair.movedVideos > 0 || seasonRepair.deletedAnimeRows > 0) {
+        this.logger.info(
+          `Repaired season-scoped stats links on startup: scanned=${seasonRepair.scanned} movedVideos=${seasonRepair.movedVideos} deletedAnimeRows=${seasonRepair.deletedAnimeRows}`,
+        );
+        repairLifetimeSummariesFromMedia(this.db);
+      }
+      if (shouldBackfillLifetimeSummaries(this.db)) {
+        const result = rebuildLifetimeSummaryTables(this.db);
+        if (result.appliedSessions > 0) {
+          this.logger.info(
+            `Backfilled lifetime summaries from retained sessions: appliedSessions=${result.appliedSessions}`,
+          );
+        }
+      }
+      this.compaction = new IdleCompaction({
+        db: this.db,
+        dbPath: this.dbPath,
+        intervalMs: this.vacuumIntervalMs,
+        rollupRetention: {
+          dailyRollupRetentionMs: this.dailyRollupRetentionMs,
+          monthlyRollupRetentionMs: this.monthlyRollupRetentionMs,
+        },
+        idle: () =>
+          !this.finished.length &&
+          !this.sessionState &&
+          !this.writeLock.locked &&
+          this.queue.length === 0,
+        warn: (error) => this.logger.warn('Stats compaction deferred', error),
+      });
+      this.writer = new PlaybackWriter(this.dbPath, this.db);
+    } catch (error) {
+      this.db.close();
+      throw error;
     }
-    this.preparedStatements = createTrackerPreparedStatements(this.db);
+    try {
+      this.startBackgroundTasks();
+    } catch (error) {
+      this.destroy();
+      throw error;
+    }
+  }
+
+  private startBackgroundTasks(): void {
     this.scheduleMaintenance();
     if (!areLexicalDailyRollupsReady(this.db)) this.startLexicalRollupBackfill();
     this.scheduleFlush();
+    this.linkRecoveredVideos();
   }
 
   destroy(): void {
@@ -634,14 +672,57 @@ export class ImmersionTrackerService {
       clearInterval(this.maintenanceTimer);
       this.maintenanceTimer = null;
     }
-    this.finalizeActiveSession();
-    this.isDestroyed = true;
-    this.franchiseRelations?.stop();
-    this.deleteMaintenanceScheduler.destroy();
-    this.destroyDeleteMaintenanceRunner();
-    this.destroyVocabularySummaryRunner();
-    this.destroyLexicalRollupBackfillRunner();
-    this.db.close();
+    this.compaction.destroy();
+    try {
+      this.finalizeActiveSession();
+      if (this.finished.length) this.flushNow();
+      if (this.finished.length) savePendingPlayback(this.dbPath, this.finished);
+    } catch (error) {
+      this.logger.warn('Failed to save outstanding playback on shutdown', error);
+    } finally {
+      this.isDestroyed = true;
+      if (this.flushTimer) clearTimeout(this.flushTimer);
+      this.franchiseRelations?.stop();
+      this.deleteMaintenanceScheduler.destroy();
+      this.destroyDeleteMaintenanceRunner();
+      this.destroyVocabularySummaryRunner();
+      this.destroyLexicalRollupBackfillRunner();
+      this.writer.close();
+      this.db.close();
+    }
+  }
+
+  private waitForWriter<T>(write: () => T): Promise<T> {
+    return this.retryTransaction(() => immediateTransaction(this.db, write));
+  }
+
+  // For operations that own their BEGIN IMMEDIATE. Never hold a transaction
+  // while awaiting network, tokenizer or worker results.
+  private async retryTransaction<T>(transaction: () => T | Promise<T>): Promise<T> {
+    this.compaction.pause();
+    const deadline = Date.now() + 120_000;
+    try {
+      while (!this.isDestroyed) {
+        try {
+          return await transaction();
+        } catch (error) {
+          if (
+            !isDatabaseBusy(error) &&
+            !(error instanceof Error && /statements in progress/i.test(error.message))
+          )
+            throw error;
+          if (Date.now() >= deadline) throw error;
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+      }
+      throw new Error('Immersion tracker is shutting down');
+    } finally {
+      if (!this.sessionState) this.compaction.schedule();
+    }
+  }
+
+  pauseCompactionForSync(): () => void {
+    return this.compaction.pauseForSync();
   }
 
   async getSessionSummaries(
@@ -749,11 +830,12 @@ export class ImmersionTrackerService {
   }
 
   async replaceStatsExcludedWords(words: StatsExcludedWordRow[]): Promise<void> {
-    replaceStatsExcludedWords(this.db, words);
+    await this.retryTransaction(() => replaceStatsExcludedWords(this.db, words));
   }
 
   async cleanupVocabularyStats(): Promise<VocabularyCleanupSummary> {
     return cleanupVocabularyStats(this.db, {
+      write: (work) => this.waitForWriter(work),
       resolveLegacyPos: this.resolveLegacyVocabularyPos,
     });
   }
@@ -766,15 +848,19 @@ export class ImmersionTrackerService {
   async cleanupDuplicateSubtitleLines(
     options: DuplicateSubtitleLineCleanupOptions = {},
   ): Promise<DuplicateSubtitleLineCleanupSummary> {
-    this.drainQueue();
-    return cleanupDuplicateSubtitleLines(this.db, options);
+    return this.retryTransaction(() => {
+      this.requireWriteQueueDrained('cleaning up duplicate subtitle lines');
+      return cleanupDuplicateSubtitleLines(this.db, options);
+    });
   }
 
   async rebuildLifetimeSummaries(): Promise<LifetimeRebuildSummary> {
-    this.requireWriteQueueDrained('rebuilding lifetime summaries');
-    // Non-destructive: recomputes from the media ledger (or bootstraps empty
-    // lifetime tables), so history older than session retention is never reset.
-    const repaired = repairLifetimeSummariesFromMedia(this.db);
+    const repaired = await this.retryTransaction(() => {
+      this.requireWriteQueueDrained('rebuilding lifetime summaries');
+      // Non-destructive: recomputes from the media ledger (or bootstraps empty
+      // lifetime tables), so history older than session retention is never reset.
+      return repairLifetimeSummariesFromMedia(this.db);
+    });
     // Sessions currently tracked in the applied-sessions ledger, not sessions
     // processed by this call — the repair recomputes summaries instead of
     // re-applying sessions. Retention prunes these rows (FK cascade), so on an
@@ -845,13 +931,13 @@ export class ImmersionTrackerService {
   }
 
   async getAnimeLibrary(): Promise<AnimeLibraryRow[]> {
-    this.relinkYoutubeAnimeLibrary();
+    this.scheduleYoutubeRelink();
     return getAnimeLibrary(this.db);
   }
 
   /** The library as franchise cards; also schedules a background AniList relation refresh. */
   async getAnimeLibraryGroups(): Promise<AnimeLibraryGroup[]> {
-    this.relinkYoutubeAnimeLibrary();
+    this.scheduleYoutubeRelink();
     const groups = getAnimeLibraryGroups(this.db);
     this.franchiseRelations?.requestRefresh();
     return groups;
@@ -865,7 +951,7 @@ export class ImmersionTrackerService {
     animeId: number,
     target: AnimeGroupOverrideTarget,
   ): Promise<AnimeGroupOverrideResult> {
-    const result = setAnimeGroupOverride(this.db, animeId, target);
+    const result = await this.waitForWriter(() => setAnimeGroupOverride(this.db, animeId, target));
     if (result.ok) this.franchiseRelations?.requestRefresh({ force: true });
     return result;
   }
@@ -875,11 +961,11 @@ export class ImmersionTrackerService {
   }
 
   async dismissAnimeMergeRecommendation(recommendationId: number): Promise<boolean> {
-    return dismissAnimeMergeRecommendation(this.db, recommendationId);
+    return this.waitForWriter(() => dismissAnimeMergeRecommendation(this.db, recommendationId));
   }
 
   async getAnimeDetail(animeId: number): Promise<AnimeDetailRow | null> {
-    this.relinkYoutubeAnimeLibrary();
+    this.scheduleYoutubeRelink();
     return getAnimeDetail(this.db, animeId);
   }
 
@@ -912,13 +998,35 @@ export class ImmersionTrackerService {
   }
 
   async setVideoWatched(videoId: number, watched: boolean): Promise<void> {
-    markVideoWatched(this.db, videoId, watched);
+    await this.retryTransaction(() => {
+      const video = immediateTransaction(this.db, () => {
+        markVideoWatched(this.db, videoId, watched);
+        return this.db.prepare('SELECT video_key FROM imm_videos WHERE video_id=?').get(videoId) as
+          | { video_key: string }
+          | undefined;
+      });
+      // Supersede only marks queued before this edit committed.
+      for (const playback of [...this.finished, this.playback]) {
+        if (!playback?.watched) continue;
+        const id = playback.state.videoId;
+        const matches = id
+          ? id === videoId
+          : video?.video_key ===
+            buildVideoKey(
+              playback.path,
+              isRemoteSource(playback.path) ? SOURCE_TYPE_REMOTE : SOURCE_TYPE_LOCAL,
+            );
+        if (matches) playback.watched = false;
+      }
+    });
   }
 
   async markActiveVideoWatched(): Promise<boolean> {
     if (!this.sessionState) return false;
-    markVideoWatched(this.db, this.sessionState.videoId, true);
+    if (!this.playback) return false;
+    this.playback.watched = true;
     this.sessionState.markedWatched = true;
+    this.flushNow();
     return true;
   }
 
@@ -980,13 +1088,21 @@ export class ImmersionTrackerService {
     });
   }
 
-  private enqueueDeleteMaintenanceTask(
+  private async enqueueDeleteMaintenanceTask(
     resolveTask: Parameters<DeleteMaintenanceScheduler['enqueue']>[0],
   ): Promise<void> {
     if (this.isDestroyed) {
       return Promise.reject(new Error('Immersion tracker is shutting down'));
     }
-    return this.deleteMaintenanceScheduler.enqueue(resolveTask);
+    return this.retryTransaction(() => {
+      return this.deleteMaintenanceScheduler.enqueue(async () => {
+        const task = await resolveTask();
+        // A media change during this batch can leave a locally owned row
+        // active until the scheduler unlocks playback. Retry after it drains.
+        if (this.finished.length) throw new Error('Stats database is locked');
+        return task;
+      });
+    });
   }
 
   /**
@@ -1002,14 +1118,18 @@ export class ImmersionTrackerService {
     // This rebuilds the lifetime summaries, which recompute from the database:
     // queued writes have to land first or the active session is dropped from
     // the merged totals.
-    this.requireWriteQueueDrained('merging library entries');
-    return mergeAnimeRecords(this.db, targetAnimeId, sourceAnimeIds);
+    return this.retryTransaction(() => {
+      this.requireWriteQueueDrained('merging library entries');
+      return mergeAnimeRecords(this.db, targetAnimeId, sourceAnimeIds);
+    });
   }
 
   async moveVideoToAnime(videoId: number, targetAnimeId: number): Promise<VideoMoveSummary> {
     await this.pendingAnimeMetadataUpdates.get(videoId);
-    this.requireWriteQueueDrained('moving an episode');
-    return moveVideoToAnimeQuery(this.db, videoId, targetAnimeId);
+    return this.retryTransaction(() => {
+      this.requireWriteQueueDrained('moving an episode');
+      return moveVideoToAnimeQuery(this.db, videoId, targetAnimeId);
+    });
   }
 
   /**
@@ -1027,6 +1147,8 @@ export class ImmersionTrackerService {
    */
   private drainWriteQueue(context: string): boolean {
     this.flushTelemetry(true);
+    if (this.finished.length) this.flushNow();
+    if (this.finished.length) return false;
     while (this.queue.length > 0) {
       const pending = this.queue.length;
       this.flushNow();
@@ -1041,7 +1163,12 @@ export class ImmersionTrackerService {
   }
 
   private requireWriteQueueDrained(context: string): void {
+    // Avoid queuing a fresh telemetry sample on every retry while a
+    // maintenance worker or another process prevents flushing.
+    if (this.writeLock.locked || !tryImmediateWrite(this.db))
+      throw new Error('Stats database is locked');
     if (!this.drainWriteQueue(context)) {
+      if (!tryImmediateWrite(this.db)) throw new Error('Stats database is locked');
       throw new Error(`Immersion tracker queue did not drain before ${context}`);
     }
   }
@@ -1050,14 +1177,22 @@ export class ImmersionTrackerService {
     reason: 'flush' | 'delete-maintenance' | 'lexical-rollup-backfill',
     active: boolean,
   ): void {
+    if (active && reason !== 'flush') {
+      this.compaction.pause();
+      this.preserveWriteQueueUntilDrained = true;
+    }
     if (active) this.writeLock.reasons.add(reason);
     else this.writeLock.reasons.delete(reason);
     this.writeLock.locked = this.writeLock.reasons.size > 0;
+    if (!this.isDestroyed && !this.writeLock.locked && reason !== 'flush') {
+      if (this.hasPendingPlayback()) this.scheduleFlush(0);
+      else this.preserveWriteQueueUntilDrained = false;
+      if (!this.sessionState) this.compaction.schedule();
+    }
   }
 
   private startLexicalRollupBackfill(): void {
     this.requireWriteQueueDrained('lexical rollup backfill');
-    this.preserveWriteQueueUntilDrained = true;
     this.setWriteLock('lexical-rollup-backfill', true);
     void this.runLexicalRollupBackfillTask()
       .catch((error: unknown) => {
@@ -1068,8 +1203,6 @@ export class ImmersionTrackerService {
       })
       .finally(() => {
         this.setWriteLock('lexical-rollup-backfill', false);
-        if (this.queue.length === 0) this.preserveWriteQueueUntilDrained = false;
-        else if (!this.isDestroyed) this.scheduleFlush(0);
       });
   }
 
@@ -1086,6 +1219,15 @@ export class ImmersionTrackerService {
     },
   ): Promise<void> {
     const coverBlob = await this.downloadReplacementCover(info.coverUrl);
+    await this.retryTransaction(() => this.applyAnilistAssignment(animeId, info, coverBlob));
+    this.franchiseRelations?.requestRefresh({ force: true });
+  }
+
+  private applyAnilistAssignment(
+    animeId: number,
+    info: Parameters<ImmersionTrackerService['reassignAnimeAnilist']>[1],
+    coverBlob: Buffer | null,
+  ): void {
     this.requireWriteQueueDrained('reassigning an AniList entry');
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -1159,7 +1301,6 @@ export class ImmersionTrackerService {
       this.db.exec('ROLLBACK');
       throw error;
     }
-    this.franchiseRelations?.requestRefresh({ force: true });
   }
 
   /**
@@ -1172,6 +1313,14 @@ export class ImmersionTrackerService {
     details: LiveActionTitleInput & { posterUrl: string | null },
   ): Promise<LiveActionLinkResult> {
     const coverBlob = await this.downloadReplacementCover(details.posterUrl);
+    return this.retryTransaction(() => this.applyTmdbAssignment(animeId, details, coverBlob));
+  }
+
+  private applyTmdbAssignment(
+    animeId: number,
+    details: LiveActionTitleInput & { posterUrl: string | null },
+    coverBlob: Buffer | null,
+  ): LiveActionLinkResult {
     this.requireWriteQueueDrained('linking a TMDB title');
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -1293,6 +1442,7 @@ export class ImmersionTrackerService {
       ? createFranchiseRelationRefresher({
           db: this.db,
           fetcher,
+          retryTransaction: (work) => this.retryTransaction(work),
           logger: createLogger('immersion-tracker:franchise-relations'),
         })
       : null;
@@ -1347,7 +1497,12 @@ export class ImmersionTrackerService {
       if (!canonicalTitle) {
         return false;
       }
-      const fetched = await this.coverArtFetcher!.fetchIfMissing(this.db, videoId, canonicalTitle);
+      const fetched = await this.coverArtFetcher!.fetchIfMissing(
+        this.db,
+        videoId,
+        canonicalTitle,
+        (work) => this.waitForWriter(work),
+      );
       if (!fetched) {
         return false;
       }
@@ -1374,11 +1529,13 @@ export class ImmersionTrackerService {
     if (existing) {
       return existing;
     }
-    const promise = this.captureYouTubeCoverArt(videoId, sourceUrl, youtubeVideoId);
+    const promise = this.captureYouTubeCoverArt(videoId, sourceUrl, youtubeVideoId)
+      .catch((error) => {
+        if (!this.isDestroyed) this.logger.warn('Failed to cache YouTube cover art', error);
+        return false;
+      })
+      .finally(() => this.pendingCoverFetches.delete(videoId));
     this.pendingCoverFetches.set(videoId, promise);
-    promise.finally(() => {
-      this.pendingCoverFetches.delete(videoId);
-    });
     return promise;
   }
 
@@ -1445,32 +1602,32 @@ export class ImmersionTrackerService {
       }
     }
 
-    if (coverBlob) {
+    if (this.isDestroyed) return false;
+    return this.waitForWriter(() => {
+      const current = getCoverArt(this.db, videoId);
+      if (current?.coverBlob) return true;
+      if (
+        (current?.anilistId != null && (!coverBlob || current.anilistId !== existing?.anilistId)) ||
+        (current?.coverUrl && (!coverBlob || current.coverUrl !== existing?.coverUrl))
+      )
+        return false;
+      const eligible = this.db
+        .prepare(
+          `SELECT 1 FROM imm_videos v LEFT JOIN imm_anime a ON a.anime_id=v.anime_id
+         WHERE v.video_id=? AND (? OR (a.anilist_id IS NULL AND a.tmdb_id IS NULL))`,
+        )
+        .get(videoId, coverBlob ? 1 : 0);
+      if (!eligible) return false;
       upsertCoverArt(this.db, videoId, {
-        anilistId: existing?.anilistId ?? null,
+        anilistId: current?.anilistId ?? null,
         coverUrl,
         coverBlob,
-        titleRomaji: existing?.titleRomaji ?? null,
-        titleEnglish: existing?.titleEnglish ?? null,
-        episodesTotal: existing?.episodesTotal ?? null,
+        titleRomaji: current?.titleRomaji ?? null,
+        titleEnglish: current?.titleEnglish ?? null,
+        episodesTotal: current?.episodesTotal ?? null,
       });
-      return true;
-    }
-
-    const shouldCacheNoMatch =
-      !existing || (existing.coverUrl === null && existing.anilistId === null);
-    if (shouldCacheNoMatch) {
-      upsertCoverArt(this.db, videoId, {
-        anilistId: null,
-        coverUrl: null,
-        coverBlob: null,
-        titleRomaji: existing?.titleRomaji ?? null,
-        titleEnglish: existing?.titleEnglish ?? null,
-        episodesTotal: existing?.episodesTotal ?? null,
-      });
-    }
-
-    return false;
+      return Boolean(coverBlob);
+    });
   }
 
   private captureYoutubeMetadataAsync(videoId: number, sourceUrl: string): void {
@@ -1484,11 +1641,13 @@ export class ImmersionTrackerService {
         if (!metadata) {
           return;
         }
-        upsertYoutubeVideoMetadata(this.db, videoId, metadata);
-        linkYoutubeVideoToAnimeRecord(this.db, videoId, metadata);
-        if (metadata.videoTitle?.trim()) {
-          updateVideoTitleRecord(this.db, videoId, metadata.videoTitle.trim());
-        }
+        await this.waitForWriter(() => {
+          upsertYoutubeVideoMetadata(this.db, videoId, metadata);
+          linkYoutubeVideoToAnimeRecord(this.db, videoId, metadata);
+          if (metadata.videoTitle?.trim()) {
+            updateVideoTitleRecord(this.db, videoId, metadata.videoTitle.trim());
+          }
+        });
       } catch (error) {
         this.logger.debug(
           'youtube metadata capture skipped for videoId=%d: %s',
@@ -1586,10 +1745,23 @@ export class ImmersionTrackerService {
     this.captureYoutubeMetadataAsync(videoId, candidate.sourceUrl);
   }
 
-  private relinkYoutubeAnimeLibrary(): void {
-    const candidates = this.db
-      .prepare(
-        `
+  private youtubeRelinkPending = false;
+
+  private scheduleYoutubeRelink(): void {
+    if (this.youtubeRelinkPending) return;
+    this.youtubeRelinkPending = true;
+    void this.relinkYoutubeAnimeLibrary()
+      .catch((error) => {
+        if (!this.isDestroyed) this.logger.warn('YouTube library relink failed', error);
+      })
+      .finally(() => {
+        this.youtubeRelinkPending = false;
+      });
+  }
+
+  private async relinkYoutubeAnimeLibrary(): Promise<void> {
+    const candidates = this.db.prepare(
+      `
           SELECT
             v.video_id AS videoId,
             yv.youtube_video_id AS youtubeVideoId,
@@ -1628,47 +1800,46 @@ export class ImmersionTrackerService {
             )
           ORDER BY lm.last_watched_ms DESC, v.video_id DESC
         `,
-      )
-      .all(SOURCE_TYPE_REMOTE) as Array<{
-      videoId: number;
-      youtubeVideoId: string | null;
-      videoUrl: string | null;
-      videoTitle: string | null;
-      videoThumbnailUrl: string | null;
-      channelId: string | null;
-      channelName: string | null;
-      channelUrl: string | null;
-      channelThumbnailUrl: string | null;
-      uploaderId: string | null;
-      uploaderUrl: string | null;
-      description: string | null;
-      metadataJson: string | null;
-    }>;
+    );
+    if (!candidates.get(SOURCE_TYPE_REMOTE)) return;
+    await this.waitForWriter(() => {
+      // Channel metadata and assignment locks can change while waiting.
+      const current = candidates.all(SOURCE_TYPE_REMOTE) as Array<{
+        videoId: number;
+        youtubeVideoId: string | null;
+        videoUrl: string | null;
+        videoTitle: string | null;
+        videoThumbnailUrl: string | null;
+        channelId: string | null;
+        channelName: string | null;
+        channelUrl: string | null;
+        channelThumbnailUrl: string | null;
+        uploaderId: string | null;
+        uploaderUrl: string | null;
+        description: string | null;
+        metadataJson: string | null;
+      }>;
 
-    if (candidates.length === 0) {
-      return;
-    }
-
-    for (const candidate of candidates) {
-      if (!candidate.youtubeVideoId || !candidate.videoUrl) {
-        continue;
+      for (const candidate of current) {
+        if (!candidate.youtubeVideoId || !candidate.videoUrl) {
+          continue;
+        }
+        linkYoutubeVideoToAnimeRecord(this.db, candidate.videoId, {
+          youtubeVideoId: candidate.youtubeVideoId,
+          videoUrl: candidate.videoUrl,
+          videoTitle: candidate.videoTitle,
+          videoThumbnailUrl: candidate.videoThumbnailUrl,
+          channelId: candidate.channelId,
+          channelName: candidate.channelName,
+          channelUrl: candidate.channelUrl,
+          channelThumbnailUrl: candidate.channelThumbnailUrl,
+          uploaderId: candidate.uploaderId,
+          uploaderUrl: candidate.uploaderUrl,
+          description: candidate.description,
+          metadataJson: candidate.metadataJson,
+        });
       }
-      linkYoutubeVideoToAnimeRecord(this.db, candidate.videoId, {
-        youtubeVideoId: candidate.youtubeVideoId,
-        videoUrl: candidate.videoUrl,
-        videoTitle: candidate.videoTitle,
-        videoThumbnailUrl: candidate.videoThumbnailUrl,
-        channelId: candidate.channelId,
-        channelName: candidate.channelName,
-        channelUrl: candidate.channelUrl,
-        channelThumbnailUrl: candidate.channelThumbnailUrl,
-        uploaderId: candidate.uploaderId,
-        uploaderUrl: candidate.uploaderUrl,
-        description: candidate.description,
-        metadataJson: candidate.metadataJson,
-      });
-    }
-    repairLifetimeSummariesFromMedia(this.db);
+    });
   }
 
   recordJellyfinPlaybackMetadata(metadata: JellyfinPlaybackMetadataInput): void {
@@ -1681,84 +1852,30 @@ export class ImmersionTrackerService {
       this.mediaPathAliases.set(alias, normalizedPath);
     }
 
-    const displayTitle =
-      normalizeText(sanitizeMediaTitle(metadata.displayTitle)) ||
-      normalizeText(sanitizeMediaTitle(metadata.itemTitle)) ||
-      deriveCanonicalTitle(normalizedPath);
-    const itemTitle = normalizeText(sanitizeMediaTitle(metadata.itemTitle)) || displayTitle;
-    const seriesTitle = normalizeText(sanitizeMediaTitle(metadata.seriesTitle));
-    const libraryTitle = seriesTitle || itemTitle;
-    const seasonNumber = normalizeMetadataInt(metadata.seasonNumber);
-    const episodeNumber = normalizeMetadataInt(metadata.episodeNumber);
-    if (!libraryTitle) {
+    if (this.isDestroyed) return;
+    // Keep only catalog fields. The stream URL can contain credentials.
+    const { itemId, displayTitle, itemTitle, seriesTitle, seasonNumber, episodeNumber } = metadata;
+    const details = { itemId, displayTitle, itemTitle, seriesTitle, seasonNumber, episodeNumber };
+    const playback =
+      this.playback?.path === normalizedPath
+        ? this.playback
+        : this.finished
+            .slice()
+            .reverse()
+            .find((entry) => entry.path === normalizedPath);
+    if (playback) {
+      playback.jellyfin = details;
+      this.flushNow();
       return;
     }
-
-    const videoId = getOrCreateVideoRecord(
-      this.db,
-      buildVideoKey(normalizedPath, SOURCE_TYPE_REMOTE),
-      {
-        canonicalTitle: displayTitle,
-        sourcePath: null,
-        sourceUrl: normalizedPath,
-        sourceType: SOURCE_TYPE_REMOTE,
-      },
-    );
-    const previousLink = this.db
-      .prepare('SELECT anime_id AS animeId FROM imm_videos WHERE video_id = ?')
-      .get(videoId) as { animeId: number | null } | null;
-    const metadataJson = JSON.stringify({
-      source: 'jellyfin',
-      itemId: normalizeText(metadata.itemId) || null,
-      itemTitle,
-      seriesTitle: seriesTitle || null,
-      displayTitle,
-      seasonNumber,
-      episodeNumber,
-    });
-    const animeId =
-      getManualAnimeAssignment(this.db, videoId) ??
-      getOrCreateAnimeRecord(this.db, {
-        parsedTitle: libraryTitle,
-        canonicalTitle: libraryTitle,
-        seasonScope: seasonNumber,
-        anilistId: null,
-        titleRomaji: null,
-        titleEnglish: null,
-        titleNative: null,
-        metadataJson,
-      });
-    linkVideoToAnimeRecord(this.db, videoId, {
-      animeId,
-      parsedBasename: null,
-      parsedTitle: libraryTitle,
-      parsedSeason: seasonNumber,
-      parsedEpisode: episodeNumber,
-      parserSource: 'jellyfin',
-      parserConfidence: 1,
-      parseMetadataJson: metadataJson,
-    });
-
-    const hasLifetimeMedia = Boolean(
-      this.db.prepare('SELECT 1 FROM imm_lifetime_media WHERE video_id = ?').get(videoId),
-    );
-    if (hasLifetimeMedia || (previousLink && previousLink.animeId !== animeId)) {
-      // Playback-time relink: only the old and new anime are affected, so
-      // recompute just those from the media ledger instead of a full repair.
-      const affectedAnimeIds = new Set<number>([animeId]);
-      if (previousLink?.animeId) affectedAnimeIds.add(previousLink.animeId);
-      let transactionStarted = false;
-      try {
-        this.db.exec('BEGIN IMMEDIATE');
-        transactionStarted = true;
-        recomputeLifetimeAnimeFromMedia(this.db, [...affectedAnimeIds]);
-        recomputeLifetimeGlobalFromSummaries(this.db);
-        this.db.exec('COMMIT');
-      } catch (error) {
-        if (transactionStarted) this.db.exec('ROLLBACK');
-        throw error;
-      }
-    }
+    // Jellyfin usually reports the item before mpv reports the media path.
+    // If the writer is busy, hand the update to that playback on arrival.
+    this.pendingJellyfin.set(normalizedPath, details);
+    void this.retryTransaction(() => {
+      if (this.pendingJellyfin.get(normalizedPath) !== details) return;
+      immediateTransaction(this.db, () => storeJellyfinMetadata(this.db, details, normalizedPath));
+      this.pendingJellyfin.delete(normalizedPath);
+    }).catch((error) => this.logger.warn('Deferred Jellyfin metadata update skipped', error));
   }
 
   private hasJellyfinMetadata(videoId: number): boolean {
@@ -1768,17 +1885,8 @@ export class ImmersionTrackerService {
     return row?.parserSource === 'jellyfin';
   }
 
-  /** The stored title of a Jellyfin-linked video, or null when the key has no Jellyfin row. */
-  private getJellyfinCanonicalTitle(videoKey: string): string | null {
-    const row = this.db
-      .prepare(
-        "SELECT canonical_title AS title FROM imm_videos WHERE video_key = ? AND parser_source = 'jellyfin'",
-      )
-      .get(videoKey) as { title: string | null } | null;
-    return row?.title || null;
-  }
-
   handleMediaChange(mediaPath: string | null, mediaTitle: string | null): void {
+    if (this.isDestroyed) return;
     const rawPath = normalizeMediaPath(mediaPath);
     const normalizedPath =
       buildJellyfinMediaPathAliasCandidates(rawPath)
@@ -1799,51 +1907,112 @@ export class ImmersionTrackerService {
       }
       return;
     }
+    this.compaction.pause();
     this.finalizeActiveSession();
-    this.currentMediaPathOrUrl = normalizedPath;
-    this.currentVideoKey = normalizedTitle;
+    this.currentMediaPathOrUrl = '';
+    this.currentVideoKey = '';
     if (!normalizedPath) {
+      this.compaction.schedule();
       this.logger.info('Media path cleared; immersion session tracking paused');
       return;
     }
 
-    const sourceType = isRemoteSource(normalizedPath) ? SOURCE_TYPE_REMOTE : SOURCE_TYPE_LOCAL;
-    const videoKey = buildVideoKey(normalizedPath, sourceType);
-    // Jellyfin's title is authoritative: mpv's media-title can still name the previous playlist
-    // entry when the path switches, and getOrCreateVideoRecord rewrites an existing row's title.
-    const canonicalTitle =
-      this.getJellyfinCanonicalTitle(videoKey) ||
-      normalizedTitle ||
-      deriveCanonicalTitle(normalizedPath);
-    const sourcePath = sourceType === SOURCE_TYPE_LOCAL ? normalizedPath : null;
-    const sourceUrl = sourceType === SOURCE_TYPE_REMOTE ? normalizedPath : null;
-
-    const sessionInfo = {
-      videoId: getOrCreateVideoRecord(this.db, videoKey, {
-        canonicalTitle,
-        sourcePath,
-        sourceUrl,
-        sourceType,
-      }),
-      startedAtMs: nowMs(),
+    // Capture events immediately, including when the first transaction has
+    // to wait for another process. IDs are assigned only after commit.
+    this.currentMediaPathOrUrl = normalizedPath;
+    this.currentVideoKey = normalizedTitle;
+    const state = createInitialSessionState(0, 0, nowMs());
+    this.playback = {
+      uuid: randomUUID(),
+      path: normalizedPath,
+      title: normalizedTitle,
+      state,
+      jellyfin: this.pendingJellyfin.get(normalizedPath),
     };
+    this.pendingJellyfin.delete(normalizedPath);
+    this.activateSession(state);
+    this.flushNow();
+    // A queued delete checks the active video even before the session can be inserted.
+    if (!state.sessionId) {
+      const key = buildVideoKey(
+        normalizedPath,
+        isRemoteSource(normalizedPath) ? SOURCE_TYPE_REMOTE : SOURCE_TYPE_LOCAL,
+      );
+      const video = this.db
+        .prepare('SELECT video_id FROM imm_videos WHERE video_key=?')
+        .get(key) as { video_id: number } | undefined;
+      state.videoId = video?.video_id ?? 0;
+    }
+  }
 
-    this.logger.info(
-      `Starting immersion session for path=${normalizedPath} videoId=${sessionInfo.videoId}`,
-    );
-    this.startSession(sessionInfo.videoId, sessionInfo.startedAtMs);
+  private linkRecoveredVideos(): void {
+    const rows = this.db
+      .prepare(
+        `SELECT r.state_key AS key,v.video_id AS videoId,
+      coalesce(v.source_path,v.source_url) AS path,v.canonical_title AS title,v.anime_id AS animeId
+      FROM imm_rollup_state r LEFT JOIN imm_videos v ON v.video_key=r.state_value
+        AND r.state_key='recovered_video:'||v.video_id WHERE r.state_key GLOB 'recovered_video:*'`,
+      )
+      .all() as {
+      key: string;
+      videoId: number | null;
+      path: string | null;
+      title: string;
+      animeId: number | null;
+    }[];
+    for (const row of rows) {
+      if (row.videoId && row.path && !row.animeId) {
+        this.captureSessionMetadata(
+          { state: { videoId: row.videoId }, path: row.path, title: row.title },
+          true,
+        );
+      }
+      const pending = row.videoId
+        ? (this.pendingAnimeMetadataUpdates.get(row.videoId) ??
+          this.pendingYoutubeMetadataFetches.get(row.videoId))
+        : undefined;
+      void Promise.resolve(pending)
+        .then(() =>
+          this.waitForWriter(() => {
+            this.db
+              .prepare(
+                `DELETE FROM imm_rollup_state WHERE state_key=? AND NOT EXISTS
+          (SELECT 1 FROM imm_videos WHERE video_id=? AND anime_id IS NULL)`,
+              )
+              .run(row.key, row.videoId);
+          }),
+        )
+        .catch((error) => {
+          if (!this.isDestroyed)
+            this.logger.warn('Could not finish recovered video linking', error);
+        });
+    }
+  }
+
+  private captureSessionMetadata(
+    {
+      path: normalizedPath,
+      title: normalizedTitle,
+      state: { videoId },
+    }: { path: string; title: string; state: { videoId: number } },
+    ended = false,
+  ): void {
+    const sourceType = isRemoteSource(normalizedPath) ? SOURCE_TYPE_REMOTE : SOURCE_TYPE_LOCAL;
+    this.logger.info(`Started immersion session for path=${normalizedPath} videoId=${videoId}`);
     const youtubeVideoId =
       sourceType === SOURCE_TYPE_REMOTE ? extractYouTubeVideoId(normalizedPath) : null;
     if (youtubeVideoId) {
-      void this.ensureYouTubeCoverArt(sessionInfo.videoId, normalizedPath, youtubeVideoId);
-      this.captureYoutubeMetadataAsync(sessionInfo.videoId, normalizedPath);
-    } else if (!this.hasJellyfinMetadata(sessionInfo.videoId)) {
-      this.captureAnimeMetadataAsync(sessionInfo.videoId, normalizedPath, normalizedTitle || null);
+      void this.ensureYouTubeCoverArt(videoId, normalizedPath, youtubeVideoId);
+      this.captureYoutubeMetadataAsync(videoId, normalizedPath);
+    } else if (!this.hasJellyfinMetadata(videoId)) {
+      this.captureAnimeMetadataAsync(videoId, normalizedPath, normalizedTitle || null, {
+        onlyIfUnlinked: ended,
+      });
     }
     if (!youtubeVideoId) {
-      this.prefetchCoverArtAsync(sessionInfo.videoId);
+      this.prefetchCoverArtAsync(videoId);
     }
-    this.captureVideoMetadataAsync(sessionInfo.videoId, sourceType, normalizedPath);
+    this.captureVideoMetadataAsync(videoId, sourceType, normalizedPath);
   }
 
   handleMediaTitleUpdate(mediaTitle: string | null): void {
@@ -1972,13 +2141,12 @@ export class ImmersionTrackerService {
 
   recordMediaDuration(durationSec: number): void {
     if (!this.sessionState || !Number.isFinite(durationSec) || durationSec <= 0) return;
-    const currentTimeMs = nowMs();
     const durationMs = Math.round(durationSec * 1000);
-    const current = getVideoDurationMs(this.db, this.sessionState.videoId);
-    if (current === 0 || Math.abs(current - durationMs) > 1000) {
-      this.db
-        .prepare('UPDATE imm_videos SET duration_ms = ?, LAST_UPDATE_DATE = ? WHERE video_id = ?')
-        .run(durationMs, currentTimeMs, this.sessionState.videoId);
+    const current =
+      this.playback?.durationMs ?? getVideoDurationMs(this.db, this.sessionState.videoId);
+    if (this.playback && (current === 0 || Math.abs(current - durationMs) > 1000)) {
+      this.playback.durationMs = durationMs;
+      this.flushNow();
     }
   }
 
@@ -2054,10 +2222,12 @@ export class ImmersionTrackerService {
     this.sessionState.pendingTelemetry = true;
 
     if (!this.sessionState.markedWatched) {
-      const durationMs = getVideoDurationMs(this.db, this.sessionState.videoId);
+      const durationMs =
+        this.playback?.durationMs ?? getVideoDurationMs(this.db, this.sessionState.videoId);
       if (durationMs > 0 && mediaMs >= durationMs * DEFAULT_MIN_WATCH_RATIO) {
-        markVideoWatched(this.db, this.sessionState.videoId, true);
         this.sessionState.markedWatched = true;
+        if (this.playback) this.playback.watched = true;
+        this.flushNow();
       }
     }
   }
@@ -2107,20 +2277,8 @@ export class ImmersionTrackerService {
       this.sessionState.lookupHits += 1;
     }
     this.sessionState.pendingTelemetry = true;
-    this.recordWrite({
-      kind: 'event',
-      sessionId: this.sessionState.sessionId,
-      sampleMs: nowMs(),
-      eventType: EVENT_LOOKUP,
-      cardsDelta: 0,
-      tokensDelta: 0,
-      payloadJson: sanitizePayload(
-        {
-          hit,
-        },
-        this.maxPayloadBytes,
-      ),
-    });
+    // Coalesce tokenizer probes into telemetry, including lookup-only batches.
+    this.scheduleFlush();
   }
 
   recordYomitanLookup(): void {
@@ -2178,12 +2336,11 @@ export class ImmersionTrackerService {
 
   private recordWrite(write: QueuedWrite): void {
     if (this.isDestroyed) return;
-    // A lexical migration owns the database write lock, so dropping the oldest
-    // entry cannot relieve pressure: nothing can flush until the worker exits.
-    // Preserve that finite startup burst and drain it as soon as the lock lifts.
-    const { dropped } = this.preserveWriteQueueUntilDrained
-      ? (this.queue.push(write), { dropped: 0 })
-      : enqueueWrite(this.queue, write, this.queueCap);
+    // While another writer owns the database, keep events until we can drain the backlog.
+    const { dropped } =
+      this.preserveWriteQueueUntilDrained || !this.sessionState?.sessionId
+        ? (this.queue.push(write), { dropped: 0 })
+        : enqueueWrite(this.queue, write, this.queueCap);
     if (dropped > 0) {
       this.droppedWriteCount += dropped;
       this.logger.warn(`Immersion tracker queue overflow; dropped ${dropped} oldest writes`);
@@ -2228,62 +2385,60 @@ export class ImmersionTrackerService {
     }, delayMs);
   }
 
+  private hasPendingPlayback(): boolean {
+    const playback = this.playback;
+    return Boolean(
+      this.finished.length ||
+      this.queue.length ||
+      this.sessionState?.pendingTelemetry ||
+      (playback &&
+        (!playback.state.sessionId ||
+          playback.jellyfin ||
+          playback.rename ||
+          playback.watched ||
+          playback.durationMs !== undefined)),
+    );
+  }
+
   private flushNow(): void {
     if (this.writeLock.locked || this.isDestroyed) return;
-    if (this.queue.length === 0) {
-      this.preserveWriteQueueUntilDrained = false;
-      this.flushScheduled = false;
-      return;
-    }
-
+    if (this.flushTimer) clearTimeout(this.flushTimer);
+    this.flushScheduled = true;
+    let retryMs = 100;
+    let flushed = false;
     this.flushTelemetry();
-    if (this.queue.length === 0) {
-      this.flushScheduled = false;
-      return;
-    }
-
-    const batch = this.queue.splice(0, Math.min(this.batchSize, this.queue.length));
+    let started: Playback | undefined;
     this.setWriteLock('flush', true);
     try {
-      this.db.exec('BEGIN IMMEDIATE');
-      for (const write of batch) {
-        this.flushSingle(write);
+      while (this.finished.length) {
+        const session = this.finished[0]!;
+        const deferredStart = !session.state.sessionId;
+        if (!this.writer.tryWrite(session, session.writes, session.endedAt)) return;
+        this.finished.shift();
+        if (deferredStart) this.captureSessionMetadata(session, true);
       }
-      this.db.exec('COMMIT');
+      const playback = this.playback;
+      const starting = playback && !playback.state.sessionId;
+      if (!this.hasPendingPlayback()) return;
+      const batch = this.queue.slice(0, this.batchSize);
+      if (!this.writer.tryWrite(playback, batch)) return;
+      this.queue.splice(0, batch.length);
+      flushed = true;
+      if (starting) started = playback;
     } catch (error) {
-      this.db.exec('ROLLBACK');
-      this.queue.unshift(...batch);
-      this.logger.warn('Immersion tracker flush failed, retrying later', error as Error);
+      retryMs = 5000;
+      this.logger.warn('Immersion tracker flush failed, retrying later', error);
     } finally {
       this.setWriteLock('flush', false);
       this.flushScheduled = false;
-      if (this.queue.length === 0) this.preserveWriteQueueUntilDrained = false;
-      if (this.queue.length > 0) {
-        this.scheduleFlush(this.flushIntervalMs);
+      if (this.hasPendingPlayback()) {
+        if (!flushed) this.preserveWriteQueueUntilDrained = true;
+        this.scheduleFlush(retryMs);
+      } else {
+        this.preserveWriteQueueUntilDrained = false;
       }
     }
-  }
-
-  /**
-   * Write out everything queued, not just the next batch.
-   *
-   * `flushNow` writes at most `batchSize` entries and does nothing at all while the write
-   * lock is held, so a maintenance pass that runs straight after it can still be reading
-   * a database that is missing rows. Each pass has to shrink the queue to continue: a
-   * failed flush puts its batch back, and looping on that would never finish.
-   */
-  private drainQueue(): void {
-    while (this.queue.length > 0) {
-      const pendingBefore = this.queue.length;
-      this.flushNow();
-      if (this.queue.length >= pendingBefore) {
-        return;
-      }
-    }
-  }
-
-  private flushSingle(write: QueuedWrite): void {
-    executeQueuedWrite(write, this.preparedStatements);
+    if (started) this.captureSessionMetadata(started);
   }
 
   private scheduleMaintenance(): void {
@@ -2300,53 +2455,56 @@ export class ImmersionTrackerService {
       this.flushNow();
       const maintenanceNowMs = nowMs();
       this.runRollupMaintenance(false);
-      if (
-        Number.isFinite(this.eventsRetentionMs) ||
-        Number.isFinite(this.telemetryRetentionMs) ||
-        Number.isFinite(this.sessionsRetentionMs)
-      ) {
-        pruneRawRetention(this.db, maintenanceNowMs, {
-          eventsRetentionMs: this.eventsRetentionMs,
-          telemetryRetentionMs: this.telemetryRetentionMs,
-          sessionsRetentionMs: this.sessionsRetentionMs,
-          eventsRetentionDays: this.eventsRetentionDays ?? undefined,
-          telemetryRetentionDays: this.telemetryRetentionDays ?? undefined,
-          sessionsRetentionDays: this.sessionsRetentionDays ?? undefined,
-        });
-      }
-      if (
-        Number.isFinite(this.dailyRollupRetentionMs) ||
-        Number.isFinite(this.monthlyRollupRetentionMs)
-      ) {
-        pruneRollupRetention(this.db, maintenanceNowMs, {
-          dailyRollupRetentionMs: this.dailyRollupRetentionMs,
-          monthlyRollupRetentionMs: this.monthlyRollupRetentionMs,
-        });
-      }
+      immediateTransaction(this.db, () => {
+        if (
+          (Number.isFinite(this.eventsRetentionMs) ||
+            Number.isFinite(this.telemetryRetentionMs) ||
+            Number.isFinite(this.sessionsRetentionMs)) &&
+          // Let the idle migration batch old checks before retention can delete them
+          // in a single startup transaction (including via session cascades).
+          !hasLegacyLookupEvents(this.db)
+        ) {
+          pruneRawRetention(this.db, maintenanceNowMs, {
+            eventsRetentionMs: this.eventsRetentionMs,
+            telemetryRetentionMs: this.telemetryRetentionMs,
+            sessionsRetentionMs: this.sessionsRetentionMs,
+            eventsRetentionDays: this.eventsRetentionDays ?? undefined,
+            telemetryRetentionDays: this.telemetryRetentionDays ?? undefined,
+            sessionsRetentionDays: this.sessionsRetentionDays ?? undefined,
+          });
+        }
+        if (
+          Number.isFinite(this.dailyRollupRetentionMs) ||
+          Number.isFinite(this.monthlyRollupRetentionMs)
+        ) {
+          pruneRollupRetention(this.db, maintenanceNowMs, {
+            dailyRollupRetentionMs: this.dailyRollupRetentionMs,
+            monthlyRollupRetentionMs: this.monthlyRollupRetentionMs,
+          });
+        }
 
-      if (
-        this.vacuumIntervalMs > 0 &&
-        maintenanceNowMs - this.lastVacuumMs >= this.vacuumIntervalMs &&
-        !this.writeLock.locked
-      ) {
-        this.db.exec('VACUUM');
-        this.lastVacuumMs = maintenanceNowMs;
-      }
-      runOptimizeMaintenance(this.db);
+        runOptimizeMaintenance(this.db);
+      });
     } catch (error) {
       this.logger.warn(
         'Immersion tracker maintenance failed, will retry later',
         (error as Error).message,
       );
+    } finally {
+      if (!this.sessionState) this.compaction.schedule();
     }
   }
 
   private runRollupMaintenance(forceRebuild = false): void {
+    if (!forceRebuild && this.dbPath !== ':memory:' && rollupZoneChanged(this.db)) {
+      this.compaction.schedule(0);
+      return;
+    }
     runRollupMaintenance(this.db, forceRebuild);
   }
 
-  private startSession(videoId: number, startedAtMs?: number): void {
-    const { sessionId, state } = startSessionRecord(this.db, videoId, startedAtMs);
+  private activateSession(state: SessionState): void {
+    const { sessionId } = state;
     this.sessionState = state;
     this.recordedSubtitleKeys.clear();
     this.recordWrite({
@@ -2387,13 +2545,14 @@ export class ImmersionTrackerService {
         }
       }
     }
-    this.flushTelemetry(true);
-    this.flushNow();
-    this.sessionState.pendingTelemetry = false;
-
-    finalizeSessionRecord(this.db, this.sessionState, endedAt);
-    applySessionLifetimeSummary(this.db, this.sessionState, endedAt);
+    if (this.playback) {
+      this.preserveWriteQueueUntilDrained = true;
+      this.flushTelemetry(true);
+      this.finished.push({ ...this.playback, endedAt, writes: this.queue.splice(0) });
+    }
+    this.playback = undefined;
     this.sessionState = null;
+    this.flushNow();
   }
 
   private captureVideoMetadataAsync(videoId: number, sourceType: number, mediaPath: string): void {
@@ -2401,7 +2560,8 @@ export class ImmersionTrackerService {
     void (async () => {
       try {
         const metadata = await getLocalVideoMetadata(mediaPath);
-        updateVideoMetadataRecord(this.db, videoId, metadata);
+        if (this.isDestroyed) return;
+        await this.waitForWriter(() => updateVideoMetadataRecord(this.db, videoId, metadata));
       } catch (error) {
         this.logger.warn('Unable to capture local video metadata', (error as Error).message);
       }
@@ -2413,7 +2573,7 @@ export class ImmersionTrackerService {
   private captureLateAnimeMetadata(mediaTitle: string): void {
     const videoId = this.sessionState?.videoId;
     const mediaPath = this.currentMediaPathOrUrl;
-    if (videoId === undefined || !mediaPath || !isRemoteSource(mediaPath)) return;
+    if (!videoId || !mediaPath || !isRemoteSource(mediaPath)) return;
     if (extractYouTubeVideoId(mediaPath) || this.hasJellyfinMetadata(videoId)) return;
     this.captureAnimeMetadataAsync(videoId, mediaPath, mediaTitle, { onlyIfUnlinked: true });
     this.prefetchCoverArtAsync(videoId);
@@ -2434,15 +2594,15 @@ export class ImmersionTrackerService {
       return row?.animeId != null;
     };
     const updatePromise = (async () => {
-      try {
-        await previousUpdate;
-        if (options.onlyIfUnlinked && isLinked()) return;
-        const parsed = await guessAnimeVideoMetadata(mediaPath, mediaTitle);
-        if (this.isDestroyed || !parsed?.parsedTitle.trim()) {
-          return;
-        }
+      await previousUpdate;
+      if (options.onlyIfUnlinked && isLinked()) return;
+      const parsed = await guessAnimeVideoMetadata(mediaPath, mediaTitle);
+      if (this.isDestroyed || !parsed?.parsedTitle.trim()) {
+        return;
+      }
+      await this.waitForWriter(() => {
         // A link made while the parse ran (a Jellyfin playback of the same item) wins.
-        if (options.onlyIfUnlinked && isLinked()) return;
+        if (this.hasJellyfinMetadata(videoId) || (options.onlyIfUnlinked && isLinked())) return;
 
         const animeId =
           getManualAnimeAssignment(this.db, videoId) ??
@@ -2475,20 +2635,11 @@ export class ImmersionTrackerService {
           parserConfidence: parsed.parserConfidence,
           parseMetadataJson: parsed.parseMetadataJson,
         });
-        // A session that ended before this late link left its playback out of the
-        // anime summary, which the library requires, so rebuild it from the media ledger.
-        // That playback can also complete the anime, which the global count tracks.
-        if (
-          options.onlyIfUnlinked &&
-          this.db.prepare('SELECT 1 FROM imm_lifetime_media WHERE video_id = ?').get(videoId)
-        ) {
-          recomputeLifetimeAnimeFromMedia(this.db, [animeId]);
-          recomputeLifetimeAnimeCompleted(this.db);
-        }
-      } catch (error) {
-        this.logger.warn('Unable to capture anime metadata', (error as Error).message);
-      }
-    })();
+      });
+    })().catch((error: unknown) => {
+      if (this.isDestroyed) return;
+      this.logger.warn('Unable to capture anime metadata', (error as Error).message);
+    });
 
     this.pendingAnimeMetadataUpdates.set(videoId, updatePromise);
     void updatePromise.finally(() => {
@@ -2520,7 +2671,10 @@ export class ImmersionTrackerService {
     if (!this.sessionState) return;
     // Jellyfin's title is authoritative. mpv's media-title can still name the previous playlist
     // entry while it switches files, so it must not overwrite a Jellyfin video's title.
-    if (this.hasJellyfinMetadata(this.sessionState.videoId)) return;
-    updateVideoTitleRecord(this.db, this.sessionState.videoId, canonicalTitle);
+    if (this.playback?.jellyfin || this.hasJellyfinMetadata(this.sessionState.videoId)) return;
+    if (!this.playback) return;
+    this.playback.title = canonicalTitle;
+    this.playback.rename = true;
+    this.flushNow();
   }
 }
