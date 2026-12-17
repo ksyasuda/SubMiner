@@ -694,6 +694,40 @@ test('raw retention keeps rollups and rollup retention prunes them separately', 
   }
 });
 
+test('independent shifts through the same balanced day each displace a retained session', () => {
+  checkLegacyUpgrade({
+    zone: 'Etc/GMT+12',
+    history: [
+      ['2026-01-12', 3, '2026-01-11T11:00Z'],
+      ['2026-01-12', 7, '2026-01-11T13:00Z'],
+      ['2026-01-13', 11, '2026-01-12T13:00Z'],
+      ['2026-01-13', 13, '2026-01-12T14:00Z'],
+    ],
+    expected: [
+      ['2026-01-10', 1, 3],
+      ['2026-01-11', 1, 7],
+      ['2026-01-12', 2, 24],
+    ],
+  });
+});
+
+test('incoming shifts account for both local shortfalls and surpluses along a chain', () => {
+  checkLegacyUpgrade({
+    zone: 'Etc/GMT+12',
+    history: [
+      ['2026-01-11', 3, '2026-01-10T13:00Z'],
+      ['2026-01-12', 7, '2026-01-11T13:00Z'],
+      ['2026-01-12', 11, '2026-01-11T14:00Z'],
+      ['2026-01-13', 5, '2026-01-12T13:00Z'],
+    ],
+    expected: [
+      ['2026-01-10', 1, 3],
+      ['2026-01-11', 2, 18],
+      ['2026-01-12', 1, 5],
+    ],
+  });
+});
+
 test('a split timezone shift carries the remaining shortfall through a balanced day', () => {
   checkLegacyUpgrade({
     zone: 'Etc/GMT+12',
@@ -710,6 +744,19 @@ test('a split timezone shift carries the remaining shortfall through a balanced 
 });
 
 test('legacy shifts spend each missing session once and carry its own metrics', () => {
+  checkLegacyUpgrade({
+    zone: 'Etc/GMT+12',
+    history: [
+      ['2026-01-11', 3, '2026-01-11T10:30Z'],
+      ['2026-01-12', 7, '2026-01-11T11:30Z'],
+      ['2026-01-12', 5],
+      ['2026-01-14', 11, '2026-01-13T11:30Z'],
+    ],
+    expected: [
+      ['2026-01-10', 2, 10],
+      ['2026-01-12', 2, 16],
+    ],
+  });
   checkLegacyUpgrade({
     zone: 'Etc/GMT+12',
     history: [

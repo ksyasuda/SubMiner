@@ -45,7 +45,8 @@ Process failures per note so a bad response cannot skip the remainder of a batch
    keeps the page URL and timing captured before note lookup or timing review.
    Only a matching download can settle that job. If caching is optional and
    playback changes, an uncached watch page cannot supply media. The resolver
-   logs the miss and skips extraction.
+   logs the miss and skips extraction. Direct media URLs remain usable if
+   playback changes while mpv is resolving the stream.
 5. [Field grouping](../../src/anki-integration/field-grouping-workflow.ts) may
    merge the new note into another. Resolve the surviving ID before reporting it.
 

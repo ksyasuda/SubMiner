@@ -1,4 +1,4 @@
-import { LEGACY_ARCHIVE_SQL, LEGACY_MONTHS_SQL } from '../immersion-tracker/rollup-archive';
+import { legacyArchiveQuery } from '../immersion-tracker/rollup-archive';
 import { selectAll, type SyncDb } from './libsql-driver';
 import {
   refreshRollupsForGroupsInTransaction,
@@ -57,10 +57,11 @@ export function copyRemoteOnlyRollups(
   );
   const hasDaily = tableExists(remote, 'imm_archived_daily');
   const hasMonthly = tableExists(remote, 'imm_archived_monthly');
-  const rows = selectAll(
-    remote,
-    hasDaily ? 'SELECT * FROM imm_archived_daily' : LEGACY_ARCHIVE_SQL,
-  );
+  const source = { prepare: (sql: string) => remote.query(sql) };
+  const daily = hasDaily ? undefined : legacyArchiveQuery(source, 'day');
+  const rows = daily
+    ? selectAll(remote, daily.sql, daily.params)
+    : selectAll(remote, 'SELECT * FROM imm_archived_daily');
   const dailyKeys = new Set(rows.map((row) => `${row.video_id}:${row.rollup_day}`));
   const identities = tableExists(remote, 'imm_archived_sessions')
     ? selectAll(remote, 'SELECT * FROM imm_archived_sessions')
@@ -94,14 +95,10 @@ export function copyRemoteOnlyRollups(
   const insertMonth = local.query(`INSERT OR IGNORE INTO imm_archived_monthly
     (rollup_month,video_id,through_day,total_sessions,total_active_min,total_lines_seen,total_tokens_seen,total_cards)
     VALUES(?,?,?,?,?,?,?,?)`);
-  const months = selectAll(
-    remote,
-    hasMonthly
-      ? 'SELECT * FROM imm_archived_monthly'
-      : hasDaily
-        ? LEGACY_MONTHS_SQL
-        : `WITH imm_archived_daily AS (${LEGACY_ARCHIVE_SQL}) SELECT * FROM (${LEGACY_MONTHS_SQL})`,
-  );
+  const monthly = hasMonthly ? undefined : legacyArchiveQuery(source, 'month', daily);
+  const months = monthly
+    ? selectAll(remote, monthly.sql, monthly.params)
+    : selectAll(remote, 'SELECT * FROM imm_archived_monthly');
   const monthGroups: Array<{ rollupMonth: number; videoId: number }> = [];
   for (const row of months) {
     const videoId = videoIdMap.get(Number(row.video_id));

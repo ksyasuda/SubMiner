@@ -87,8 +87,9 @@ Legacy snapshots use the same rules. The archive subtracts the counters
 of identified shifts, including unique matches on all saved metrics.
 Matching zero counters alone cannot establish that a session moved.
 Each shortfall is allocated once, even if a date-line change maps one local
-day to two saved days. Each destination passes along only the sessions
-allocated to it if its saved and retained counts balance.
+day to two saved days. When several shifts reach the same date, each
+displaces a distinct retained session after the date's own shortfall is
+accounted for. A shift stops if it returns to a date it already visited.
 For a partial shift the upgrade takes the
 earliest sessions for a previous date or the latest for a later date. This is
 an estimate because the old totals lack session IDs. Saved lookup hit rates

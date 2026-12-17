@@ -237,6 +237,27 @@ test('resolveMediaGenerationInput keeps stream selection for a directly played r
   assert.equal(result?.singleResolvedStream, false);
 });
 
+test('a playback switch during stream lookup keeps a captured direct URL even if mpv rejects', async () => {
+  const sourcePath = 'https://media.example.com/videos/first/stream.mkv';
+  for (const reject of [false, true]) {
+    const mpv = {
+      currentVideoPath: sourcePath,
+      requestProperty: async () => {
+        mpv.currentVideoPath = '/tmp/next.mkv';
+        if (reject) throw new Error('playback changed');
+        return mpv.currentVideoPath;
+      },
+    };
+    const input = await mediaSource.resolveMediaGenerationInput(mpv, 'audio', { sourcePath });
+    assert.deepEqual(input, {
+      path: sourcePath,
+      kind: 'audio',
+      source: 'current-path',
+      singleResolvedStream: false,
+    });
+  }
+});
+
 test('changed playback cannot substitute a YouTube watch page or another video stream', async () => {
   const sourcePath = 'https://www.youtube.com/watch?v=first';
   const next = 'https://youtu.be/second';

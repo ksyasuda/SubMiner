@@ -42,15 +42,12 @@ function rolledSessions(period: 'day' | 'month'): string {
 // Only a shortfall in the saved local total can explain an adjacent surplus.
 // Cap candidate counts at that shortfall. Monthly coverage also includes
 // archived days, which already account for part of the saved month.
-function shiftedSessions(period: 'day' | 'month'): string {
+function shiftCandidates(period: 'day' | 'month'): string {
   const key = (zone: string) =>
     period === 'day'
       ? `CAST(julianday(s.started_at_ms/1000,'unixepoch',${zone})-2440587.5 AS INTEGER)`
       : `CAST(strftime('%Y%m',s.started_at_ms/1000,'unixepoch',${zone}) AS INTEGER)`;
   const table = period === 'day' ? 'imm_daily_rollups' : 'imm_monthly_rollups';
-  // Consecutive sessions may all shift a day. A balanced date in the
-  // middle can pass the shortfall on to its neighbour. UNION deduplicates
-  // paths, including any cycle through the same dates.
   return `offsets(zone) AS (VALUES ('-12 hours'), ('+0 hours'), ('+14 hours')),
     balance AS (
       SELECT c.video_id,c.${period} AS local_period,c.sessions-COALESCE(r.total_sessions,0) AS missing
@@ -66,18 +63,26 @@ function shiftedSessions(period: 'day' | 'month'): string {
         SUM(active_watched_ms)/60000.0 AS minutes,SUM(lines_seen) AS lines,
         SUM(tokens_seen) AS tokens,SUM(cards_mined) AS cards
       FROM possible GROUP BY 1,2,3
-    ), directions AS (
+    )`;
+}
+
+function shiftAllocations(period: 'day' | 'month'): string {
+  const table = period === 'day' ? 'imm_daily_rollups' : 'imm_monthly_rollups';
+  return `directions AS (
       -- Prefer an exact match, then the larger surplus. A date-line
       -- change can spread one local day across two saved dates.
+      -- With a choice of dates, fill the surplus before displacing local
+      -- sessions. A sole destination can pass the excess on to another date.
       SELECT x.*,CASE WHEN r.total_sessions>COALESCE(c.sessions,0)
-        THEN r.total_sessions-COALESCE(c.sessions,0) ELSE x.sessions END AS capacity,
+          AND COUNT(*) OVER (PARTITION BY x.video_id,x.local_period)>1
+        THEN r.total_sessions-COALESCE(c.sessions,0) ELSE r.total_sessions END AS capacity,
         ROW_NUMBER() OVER (PARTITION BY x.video_id,x.local_period ORDER BY
         (r.total_sessions=x.sessions AND r.total_cards=x.cards AND r.total_lines_seen=x.lines
          AND r.total_tokens_seen=x.tokens AND ABS(r.total_active_min-x.minutes)<0.000001) DESC,
         r.total_sessions-COALESCE(c.sessions,0) DESC,x.bucket DESC) AS preference
       FROM candidates x JOIN ${table} r ON r.video_id=x.video_id AND r.rollup_${period}=x.bucket
       LEFT JOIN covered c ON c.video_id=x.video_id AND c.${period}=x.bucket
-      WHERE r.total_sessions>=COALESCE(c.sessions,0)
+      WHERE r.total_sessions>0
     ), ranked AS (
       -- Give each saved date only as many sessions as it can represent.
       SELECT p.*,x.preference,x.capacity,ROW_NUMBER() OVER (
@@ -94,28 +99,63 @@ function shiftedSessions(period: 'day' | 'month'): string {
     ), choices AS (
       SELECT c.*,ROW_NUMBER() OVER (PARTITION BY video_id,local_period,bucket ORDER BY position) AS slot
       FROM claimed c WHERE (preference=1 AND reserved) OR (preference=2 AND NOT reserved)
-    ), allocated AS (
-      SELECT c.*,ROW_NUMBER() OVER (PARTITION BY video_id,local_period
-        ORDER BY preference,slot) AS allocation
-      FROM choices c WHERE slot<=capacity
-    ), transfers AS (
-      -- Allocations for a destination are consecutive. Only the remainder
-      -- after earlier destinations can displace sessions in a balanced date.
-      SELECT video_id,local_period,bucket,MIN(allocation)-1 AS prior,COUNT(*) AS sessions
-      FROM allocated GROUP BY 1,2,3
-    ), shortfalls(video_id,local_period,missing) AS (
-      SELECT video_id,local_period,missing FROM balance WHERE missing>0
-      UNION
-      SELECT b.video_id,b.local_period,MIN(f.missing-x.prior,x.sessions)
-      FROM shortfalls f JOIN transfers x USING(video_id,local_period)
-      JOIN balance b ON b.video_id=x.video_id AND b.local_period=x.bucket
-      WHERE b.missing=0 AND f.missing>x.prior
-    ), shifted AS (
-      SELECT video_id,bucket,COUNT(*) AS sessions,SUM(active_watched_ms)/60000.0 AS minutes,
-        SUM(lines_seen) AS lines,SUM(tokens_seen) AS tokens,SUM(cards_mined) AS cards
-      FROM allocated JOIN (SELECT video_id,local_period,MAX(missing) AS missing
-        FROM shortfalls GROUP BY 1,2) USING(video_id,local_period)
-      WHERE allocation<=missing GROUP BY 1,2
+    )
+    SELECT video_id,local_period,bucket,CAST(session_id AS TEXT) AS session_id,missing
+    FROM choices JOIN balance USING(video_id,local_period)
+    WHERE slot<=capacity
+    ORDER BY video_id,local_period,preference,slot`;
+}
+
+interface ShiftAllocation {
+  video_id: number;
+  local_period: number;
+  bucket: number;
+  session_id: string;
+  missing: number;
+}
+
+// Each missing session starts one chain. When chains meet, consume the next
+// distinct session at that date. A chain cannot displace itself around a cycle.
+function allocateShifts(rows: ShiftAllocation[]): string {
+  const periods = new Map<string, { choices: ShiftAllocation[]; missing: number; next: number }>();
+  const shifted: Record<string, number> = {};
+  for (const row of rows) {
+    const key = `${row.video_id}:${row.local_period}`;
+    let period = periods.get(key);
+    if (!period) {
+      // Positive balances reserve sessions for this date's own shortfall.
+      // Negative ones absorb arrivals before displacing any local sessions.
+      period = { choices: [], missing: Math.max(0, row.missing), next: row.missing };
+      periods.set(key, period);
+    }
+    period.choices.push(row);
+  }
+  for (const { choices, missing } of periods.values()) {
+    for (const seed of choices.slice(0, missing)) {
+      const seen = new Set<number>();
+      let row: ShiftAllocation | undefined = seed;
+      while (row) {
+        seen.add(row.local_period);
+        shifted[row.session_id] = row.bucket;
+        if (seen.has(row.bucket)) break;
+        const target = periods.get(`${row.video_id}:${row.bucket}`);
+        if (!target) break;
+        const slot = target.next++;
+        if (slot < 0) break;
+        row = target.choices[slot];
+      }
+    }
+  }
+  return JSON.stringify(shifted);
+}
+
+function assignedPeriods(period: 'day' | 'month'): string {
+  const table = period === 'day' ? 'imm_daily_rollups' : 'imm_monthly_rollups';
+  return `shifted AS (
+      SELECT s.video_id,j.value AS bucket,COUNT(*) AS sessions,SUM(s.active_watched_ms)/60000.0 AS minutes,
+        SUM(s.lines_seen) AS lines,SUM(s.tokens_seen) AS tokens,SUM(s.cards_mined) AS cards
+      FROM json_each(?) j CROSS JOIN rolled s ON s.session_id=CAST(j.key AS INTEGER)
+      GROUP BY 1,2
     ), matches AS (
       -- A shift into a partly expired period can hide an outgoing shift.
       -- Move the local group only when an unused neighbouring total matches
@@ -157,13 +197,13 @@ function remainingTotals(saved: 'd' | 'm', covered: 'r' | 'c'): string {
 // The first upgrade and snapshots from older trackers have only combined
 // daily totals. Subtract the surviving sessions on a partly expired day.
 // Retention expires by end time, so an expired day may lie between retained days.
-export const LEGACY_ARCHIVE_SQL = `
-  WITH RECURSIVE ${rolledSessions('day')}, covered AS (
+const DAILY_COVERAGE = `${rolledSessions('day')}, covered AS (
     SELECT s.video_id,${SESSION_DAY_SQL} AS day,COUNT(*) AS sessions,
       SUM(s.active_watched_ms)/60000.0 AS minutes,SUM(s.lines_seen) AS lines,
       SUM(s.tokens_seen) AS tokens,SUM(s.cards_mined) AS cards
     FROM rolled s GROUP BY 1,2
-  ), ${shiftedSessions('day')}
+  )`;
+const DAILY_REMAINDER = `
   SELECT d.rollup_day,d.video_id,${remainingTotals('d', 'r')},NULL AS lookups,NULL AS hits,
     CASE WHEN r.sessions IS NULL AND x.sessions IS NULL THEN d.lookup_hit_rate END AS legacy_hit_rate
   FROM imm_daily_rollups d JOIN imm_videos v ON v.video_id=d.video_id
@@ -176,8 +216,7 @@ const MONTH_SQL = "CAST(strftime('%Y%m',rollup_day*86400,'unixepoch') AS INTEGER
 
 // Recover just the part of an older month's totals that is no longer
 // represented by either individual sessions or expired daily counters.
-export const LEGACY_MONTHS_SQL = `
-  WITH RECURSIVE ${rolledSessions('month')}, detail AS (
+const MONTHLY_COVERAGE = `${rolledSessions('month')}, detail AS (
     SELECT rollup_day,video_id,total_sessions,total_active_min,total_lines_seen,total_tokens_seen,total_cards
     FROM imm_archived_daily
     UNION ALL
@@ -187,7 +226,8 @@ export const LEGACY_MONTHS_SQL = `
     SELECT ${MONTH_SQL} AS month,video_id,MIN(rollup_day) first_day,SUM(total_sessions) sessions,
       SUM(total_active_min) minutes,SUM(total_lines_seen) lines,SUM(total_tokens_seen) tokens,SUM(total_cards) cards
     FROM detail GROUP BY 1,2
-  ), ${shiftedSessions('month')}
+  )`;
+const MONTHLY_REMAINDER = `
   SELECT m.rollup_month,m.video_id,COALESCE(c.first_day-1,
     CAST(julianday(printf('%04d-%02d-01',m.rollup_month/100,m.rollup_month%100),'+1 month')-2440587.5 AS INTEGER)-1) AS through_day,
     ${remainingTotals('m', 'c')}
@@ -195,6 +235,32 @@ export const LEGACY_MONTHS_SQL = `
   LEFT JOIN assigned c ON c.video_id=m.video_id AND c.original_period=m.rollup_month
   LEFT JOIN shifted x ON x.video_id=m.video_id AND x.bucket=m.rollup_month
   WHERE m.total_sessions>COALESCE(c.sessions,0)+COALESCE(x.sessions,0)`;
+
+interface ArchiveQuery {
+  sql: string;
+  params: string[];
+}
+
+// Read-only snapshots can lack both archive tables. In that case the daily
+// remainders supply the expired part of the monthly coverage.
+export function legacyArchiveQuery(
+  db: Pick<DatabaseSync, 'prepare'>,
+  period: 'day' | 'month',
+  daily?: ArchiveQuery,
+): ArchiveQuery {
+  const coverage = period === 'day' ? DAILY_COVERAGE : MONTHLY_COVERAGE;
+  const remainder = period === 'day' ? DAILY_REMAINDER : MONTHLY_REMAINDER;
+  const archive = daily ? `imm_archived_daily AS (${daily.sql}),` : '';
+  const prefix = `WITH ${archive} ${coverage}, ${shiftCandidates(period)}`;
+  const params = daily?.params ?? [];
+  const rows = db
+    .prepare(`${prefix}, ${shiftAllocations(period)}`)
+    .all(...params) as ShiftAllocation[];
+  return {
+    sql: `${prefix}, ${assignedPeriods(period)} ${remainder}`,
+    params: [...params, allocateShifts(rows)],
+  };
+}
 
 // Fold only expired counters. Raw sessions, if retained longer than daily
 // history, are still included directly in month queries.
@@ -275,7 +341,8 @@ export function initializeRollupArchive(db: Pick<DatabaseSync, 'prepare'>): void
   const hasDaily = db.prepare('SELECT 1 FROM imm_daily_rollups LIMIT 1').get();
   const hasMonthly = db.prepare('SELECT 1 FROM imm_monthly_rollups LIMIT 1').get();
   if (hasDaily) {
-    db.prepare(`INSERT OR IGNORE INTO imm_archived_daily ${LEGACY_ARCHIVE_SQL}`).run();
+    const query = legacyArchiveQuery(db, 'day');
+    db.prepare(`INSERT OR IGNORE INTO imm_archived_daily ${query.sql}`).run(...query.params);
   }
   // The lifetime ledger outlives both retention windows. Keep the identity,
   // without playback data, for as long as the video can be synced again.
@@ -294,7 +361,8 @@ export function initializeRollupArchive(db: Pick<DatabaseSync, 'prepare'>): void
   ) WITHOUT ROWID`,
   ).run();
   if (hasMonthly) {
-    db.prepare(`INSERT OR IGNORE INTO imm_archived_monthly ${LEGACY_MONTHS_SQL}`).run();
+    const query = legacyArchiveQuery(db, 'month');
+    db.prepare(`INSERT OR IGNORE INTO imm_archived_monthly ${query.sql}`).run(...query.params);
   }
   if (hasDaily || hasMonthly) {
     // An incremental refresh cannot remove old dates, especially after

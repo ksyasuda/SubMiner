@@ -374,7 +374,7 @@ export async function resolveMediaGenerationInput(
     return null;
   }
 
-  if (!isRemoteMediaPath(currentVideoPath)) {
+  const capturedInput = (): ResolvedMediaGenerationInput => {
     const result: ResolvedMediaGenerationInput = {
       path: currentVideoPath,
       kind,
@@ -383,7 +383,8 @@ export async function resolveMediaGenerationInput(
     };
     logResolvedMediaGenerationInput(options, currentVideoPath, result);
     return result;
-  }
+  };
+  if (!isRemoteMediaPath(currentVideoPath)) return capturedInput();
 
   let cachedPath: string | null = null;
   if (options.getCachedMediaPath) {
@@ -411,34 +412,19 @@ export async function resolveMediaGenerationInput(
 
   const playbackChanged = () =>
     currentVideoPath !== trimToNonEmptyString(mpvClient?.currentVideoPath);
-  if (!mpvClient?.requestProperty || playbackChanged()) {
-    if (playbackChanged() && getYoutubeVideoId(currentVideoPath)) {
-      logMediaGenerationInputMiss(options, kind, currentVideoPath, 'youtube-source-changed');
-      return null;
-    }
-    const result: ResolvedMediaGenerationInput = {
-      path: currentVideoPath,
-      kind,
-      source: 'current-path',
-      singleResolvedStream: false,
-    };
-    logResolvedMediaGenerationInput(options, currentVideoPath, result);
-    return result;
-  }
+  const changedInput = () => {
+    if (!getYoutubeVideoId(currentVideoPath)) return capturedInput();
+    logMediaGenerationInputMiss(options, kind, currentVideoPath, 'youtube-source-changed');
+    return null;
+  };
+  if (playbackChanged()) return changedInput();
+  if (!mpvClient?.requestProperty) return capturedInput();
 
   try {
     const streamOpenFilename = trimToNonEmptyString(
       await mpvClient.requestProperty('stream-open-filename'),
     );
-    if (playbackChanged()) {
-      logMediaGenerationInputMiss(
-        options,
-        kind,
-        currentVideoPath,
-        'source-changed-during-resolution',
-      );
-      return null;
-    }
+    if (playbackChanged()) return changedInput();
     if (streamOpenFilename?.startsWith('edl://')) {
       const preferredUrl = resolvePreferredUrlFromMpvEdlSource(streamOpenFilename, kind);
       if (preferredUrl) {
@@ -477,15 +463,7 @@ export async function resolveMediaGenerationInput(
       return result;
     }
   } catch {
-    if (playbackChanged()) {
-      logMediaGenerationInputMiss(
-        options,
-        kind,
-        currentVideoPath,
-        'source-changed-during-resolution',
-      );
-      return null;
-    }
+    if (playbackChanged()) return changedInput();
     // Fall back to the current path when mpv does not expose a resolved stream URL.
   }
 
