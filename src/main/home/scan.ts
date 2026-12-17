@@ -120,7 +120,10 @@ export async function scanFolders(options: {
     const declaredSeries = show.nfo.series || nfo.series || seasonInfo.series;
     const movieFolder = !declaredSeries && !grouped && /^(movies|films)$/i.test(folder);
     const episodeFolder = /^(?:tv|shows|episodes|series)$/i.test(folder);
-    const bareNumbers = videos.filter((file) => /^\d{1,4}$/.test(path.parse(file).name)).length;
+    // In a film collection, 1917 and 2012 are separate titles. Elsewhere a
+    // sequence of bare numbers can be episodes of a long-running series.
+    const allowYearTitles =
+      movieFolder || videos.filter((file) => /^\d{1,4}$/.test(path.parse(file).name)).length === 1;
     const collection =
       !declaredSeries &&
       !grouped &&
@@ -159,7 +162,7 @@ export async function scanFolders(options: {
           series,
           season,
           collection,
-          bareNumbers === 1,
+          allowYearTitles,
           nfo.details.format,
           [...numberedTitles.keys()].filter((title) => numberedTitles.get(title)! > 1).sort(),
           12,
@@ -206,7 +209,7 @@ export async function scanFolders(options: {
         const kind = libraryCategory(path.basename(file), season);
         const film = entry?.details.format === 'MOVIE' || nfo.details.format === 'MOVIE';
         const numericTitle =
-          bareNumbers === 1 &&
+          allowYearTitles &&
           !declaredSeries &&
           !grouped &&
           entry?.episode == null &&

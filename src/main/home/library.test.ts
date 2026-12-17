@@ -58,6 +58,7 @@ test('mixed folders, numeric roots and fractional recaps preserve distinct playb
       'Movies/Apollo 13',
       'Movies/Mobile Suit Gundam 00',
       'Movies/1917',
+      'Movies/2012',
       'Films/Room 237',
       'Shows/Frieren 12',
       'Shows/Dandadan 11',
@@ -126,6 +127,7 @@ test('mixed folders, numeric roots and fractional recaps preserve distinct playb
       'Apollo 13',
       'Mobile Suit Gundam 00',
       '1917',
+      '2012',
       'Room 237',
       'Mob Psycho 100',
       'Spirited Away (2001)',
@@ -162,7 +164,7 @@ test('mixed folders, numeric roots and fractional recaps preserve distinct playb
       'special',
     );
     const movies = [...shows.values()].filter((show) => show.episodes[0]?.category === 'movie');
-    assert.equal(movies.length, 8);
+    assert.equal(movies.length, 9);
     assert.ok(
       movies.every((show) => show.episodes.length === 1 && show.episodes[0]?.episode === null),
     );

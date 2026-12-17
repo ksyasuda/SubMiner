@@ -3504,6 +3504,8 @@ test('applies configurable queue, flush, and retention policy', async () => {
       monthlyRollupRetentionMs: number;
       vacuumIntervalMs: number;
       vacuumTimer: ReturnType<typeof setTimeout> | null;
+      startSession: (videoId: number) => void;
+      finalizeActiveSession: () => void;
       runMaintenance: () => void;
       db: DatabaseSync;
     };
@@ -3524,6 +3526,13 @@ test('applies configurable queue, flush, and retention policy', async () => {
     );
     assert.ok(!vacuum.get());
     assert.ok(privateApi.vacuumTimer);
+    privateApi.db
+      .exec(`INSERT INTO imm_videos(video_id,video_key,canonical_title,source_type,duration_ms)
+      VALUES(1,'test-video','Test video',1,60000)`);
+    privateApi.startSession(1);
+    privateApi.runMaintenance();
+    assert.ok(!vacuum.get(), 'compaction must wait for playback to end');
+    privateApi.finalizeActiveSession();
     privateApi.runMaintenance();
     const last = vacuum.get() as { state_value: string };
     assert.ok(last);

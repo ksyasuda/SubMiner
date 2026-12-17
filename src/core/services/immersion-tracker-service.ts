@@ -2338,21 +2338,27 @@ export class ImmersionTrackerService {
     this.runMaintenance(true);
     // Most sessions end before the daily maintenance pass. Check once after
     // startup without blocking the tracker constructor on database compaction.
-    if (Number.isFinite(this.vacuumIntervalMs)) {
-      this.vacuumTimer = setTimeout(() => {
-        this.vacuumTimer = null;
-        try {
-          this.vacuumIfDue(nowMs());
-        } catch (error) {
-          this.logger.warn('Deferred Stats compaction failed', error);
-        }
-      }, 60_000);
-    }
+    if (Number.isFinite(this.vacuumIntervalMs)) this.scheduleVacuumCheck();
+  }
+
+  private scheduleVacuumCheck(): void {
+    if (this.vacuumTimer) return;
+    this.vacuumTimer = setTimeout(() => {
+      this.vacuumTimer = null;
+      try {
+        this.vacuumIfDue(nowMs());
+      } catch (error) {
+        this.logger.warn('Deferred Stats compaction failed', error);
+      }
+    }, 60_000);
   }
 
   private vacuumIfDue(now: number): void {
-    if (this.isDestroyed || this.writeLock.locked || !Number.isFinite(this.vacuumIntervalMs))
+    if (this.isDestroyed || !Number.isFinite(this.vacuumIntervalMs)) return;
+    if (this.sessionState || this.writeLock.locked) {
+      this.scheduleVacuumCheck();
       return;
+    }
     const last = this.db
       .prepare("SELECT state_value FROM imm_rollup_state WHERE state_key='last_vacuum_ms'")
       .get() as { state_value: string } | undefined;
