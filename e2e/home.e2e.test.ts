@@ -128,6 +128,10 @@ test(
         poster,
       ]);
       assert.ok(fs.statSync(poster).size > 12 * 1024);
+      // Some FFmpeg builds (including standard Homebrew) omit libwebp.
+      // Home must still display the original image when it cannot encode it.
+      const encoders = execFileSync('ffmpeg', ['-hide_banner', '-encoders'], { encoding: 'utf8' });
+      const hasWebp = /\slibwebp\s/.test(encoders);
       await main.evaluate(`process.mainModule.require('electron').dialog.showOpenDialog = async () => ({
       canceled:false,filePaths:[${JSON.stringify(path.dirname(folder))}]
     });
@@ -313,8 +317,16 @@ test(
         ),
       );
       await home.waitFor(
-        "info.querySelector('p')?.textContent === 'Fixture synopsis\\n\\nMore & more' && info.querySelector('img')?.naturalWidth === 320 && info.querySelector('img').src.startsWith('data:image/webp;')",
-        { description: 'cached cover and description' },
+        "info.querySelector('p')?.textContent === 'Fixture synopsis\\n\\nMore & more'",
+        { description: 'cached description' },
+      );
+      const cover = await home.waitFor(
+        "((img) => img?.naturalWidth && [img.naturalWidth, img.naturalHeight, img.src.split(';')[0]])(info.querySelector('img'))",
+        { description: 'decoded cached cover' },
+      );
+      assert.deepEqual(
+        cover,
+        hasWebp ? [320, 448, 'data:image/webp'] : [640, 896, 'data:image/png'],
       );
       assert.equal(await home.evaluate('grid.childElementCount'), 1);
       assert.ok(await home.evaluate("playShow.innerText.includes('Play S1 E1')"));
