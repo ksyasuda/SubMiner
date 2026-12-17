@@ -428,6 +428,8 @@ for (const c of DUPLICATE_TRACKING_CASES) {
 
 test('sentence mining keeps its original video when mpv reconnects during timing review', async () => {
   const player = createCardCreationDeps().getMpvClient();
+  player.currentAudioStreamIndex = 2;
+  player.currentTimePos = 1.75;
   const inputs: string[] = [];
   const service = new CardCreationService(
     createCardCreationDeps({
@@ -439,14 +441,18 @@ test('sentence mining keeps its original video when mpv reconnects during timing
         }),
       reviewMediaTiming: async () => {
         player.currentVideoPath = '';
+        player.currentAudioStreamIndex = 5;
+        player.currentTimePos = 20;
         return { action: 'use-original' };
       },
       mediaGenerator: createFakeMediaGenerator({
-        generateAudio: async (input) => {
+        generateAudio: async (input, _start, _end, _padding, index) => {
+          assert.equal(index, 2);
           inputs.push(mediaInputPath(input));
           return Buffer.from('audio');
         },
-        generateScreenshot: async (input) => {
+        generateScreenshot: async (input, timestamp) => {
+          assert.equal(timestamp, 1.75);
           inputs.push(mediaInputPath(input));
           return Buffer.from('image');
         },

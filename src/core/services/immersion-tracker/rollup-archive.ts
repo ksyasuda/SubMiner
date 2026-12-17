@@ -67,9 +67,11 @@ function shiftedSessions(period: 'day' | 'month'): string {
         SUM(tokens_seen) AS tokens,SUM(cards_mined) AS cards
       FROM possible GROUP BY 1,2,3
     ), directions AS (
-      -- A timezone offset moves a group in one direction. Prefer a matching
-      -- saved total, then the larger surplus. Break ties toward newer dates.
-      SELECT x.*,ROW_NUMBER() OVER (PARTITION BY x.video_id,x.local_period ORDER BY
+      -- Prefer an exact match, then the larger surplus. A date-line
+      -- change can spread one local day across two saved dates.
+      SELECT x.*,CASE WHEN r.total_sessions>COALESCE(c.sessions,0)
+        THEN r.total_sessions-COALESCE(c.sessions,0) ELSE x.sessions END AS capacity,
+        ROW_NUMBER() OVER (PARTITION BY x.video_id,x.local_period ORDER BY
         (r.total_sessions=x.sessions AND r.total_cards=x.cards AND r.total_lines_seen=x.lines
          AND r.total_tokens_seen=x.tokens AND ABS(r.total_active_min-x.minutes)<0.000001) DESC,
         r.total_sessions-COALESCE(c.sessions,0) DESC,x.bucket DESC) AS preference
@@ -83,19 +85,31 @@ function shiftedSessions(period: 'day' | 'month'): string {
       FROM shortfalls f JOIN directions x USING(video_id,local_period)
       JOIN balance b ON b.video_id=x.video_id AND b.local_period=x.bucket
       WHERE b.missing=0 AND x.preference=1
-    ), allocated AS (
-      -- Earlier sessions cross into yesterday first, later ones into tomorrow.
-      SELECT p.*,f.missing,ROW_NUMBER() OVER (PARTITION BY p.video_id,p.local_period
+    ), ranked AS (
+      -- Give each saved date only as many sessions as it can represent.
+      SELECT p.*,f.missing,x.preference,x.capacity,ROW_NUMBER() OVER (
+        PARTITION BY p.video_id,p.local_period,p.bucket
         ORDER BY CASE WHEN p.bucket<p.local_period THEN CAST(p.started_at_ms AS INTEGER)
           ELSE -CAST(p.started_at_ms AS INTEGER) END,p.session_id) AS position
       FROM possible p JOIN directions x USING(video_id,local_period,bucket)
       JOIN (SELECT video_id,local_period,MAX(missing) AS missing FROM shortfalls GROUP BY 1,2)
         f USING(video_id,local_period)
-      WHERE x.preference=1
+    ), claimed AS (
+      -- A timestamp has at most two nonlocal dates. Reserve the preferred
+      -- date first, then fill the other from the remaining sessions.
+      SELECT r.*,MAX(preference=1 AND position<=capacity) OVER (PARTITION BY session_id) AS reserved
+      FROM ranked r
+    ), choices AS (
+      SELECT c.*,ROW_NUMBER() OVER (PARTITION BY video_id,local_period,bucket ORDER BY position) AS slot
+      FROM claimed c WHERE (preference=1 AND reserved) OR (preference=2 AND NOT reserved)
+    ), allocated AS (
+      SELECT c.*,ROW_NUMBER() OVER (PARTITION BY video_id,local_period
+        ORDER BY preference,slot) AS allocation
+      FROM choices c WHERE slot<=capacity
     ), shifted AS (
       SELECT video_id,bucket,COUNT(*) AS sessions,SUM(active_watched_ms)/60000.0 AS minutes,
         SUM(lines_seen) AS lines,SUM(tokens_seen) AS tokens,SUM(cards_mined) AS cards
-      FROM allocated WHERE position<=missing GROUP BY 1,2
+      FROM allocated WHERE allocation<=missing GROUP BY 1,2
     ), matches AS (
       -- A shift into a partly expired period can hide an outgoing shift.
       -- Move the local group only when an unused neighbouring total matches

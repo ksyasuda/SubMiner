@@ -696,6 +696,22 @@ test('raw retention keeps rollups and rollup retention prunes them separately', 
 
 test('legacy shifts spend each missing session once and carry its own metrics', () => {
   checkLegacyUpgrade({
+    zone: 'Etc/GMT+12',
+    history: [
+      ['2026-01-11', 3, '2026-01-10T13:00Z'],
+      ['2026-01-12', 7, '2026-01-11T11:00Z'],
+    ],
+    expected: [['2026-01-10', 2, 10]],
+  });
+  checkLegacyUpgrade({
+    zone: 'Pacific/Kiritimati',
+    history: [
+      ['2026-01-09', 3, '2026-01-10T11:00Z'],
+      ['2026-01-10', 7, '2026-01-11T09:00Z'],
+    ],
+    expected: [['2026-01-11', 2, 10]],
+  });
+  checkLegacyUpgrade({
     zone: 'UTC',
     history: [
       ['2026-01-09', 5],

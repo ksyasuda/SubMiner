@@ -1648,7 +1648,8 @@ test('an explicit unwatched edit supersedes a playback mark buffered behind a wr
     tracker.recordPlaybackPosition(85);
     db.exec('ROLLBACK');
     await tracker.setVideoWatched(1, false);
-    tracker.recordMediaDuration(101);
+    tracker.recordMediaDuration(102);
+    assert.ok(db.prepare('SELECT 1 FROM imm_videos WHERE video_id=1 AND duration_ms=102000').get());
     assert.ok(db.prepare('SELECT 1 FROM imm_videos WHERE video_id=1 AND watched=0').get());
     await tracker.markActiveVideoWatched();
     assert.ok(db.prepare('SELECT 1 FROM imm_videos WHERE video_id=1 AND watched=1').get());
@@ -1662,6 +1663,32 @@ test('an explicit unwatched edit supersedes a playback mark buffered behind a wr
   } finally {
     tracker.destroy();
     db.close();
+    cleanupDbPath(dbPath);
+  }
+});
+
+test('unwatched matches buffered episodes before their video ID is visible', async () => {
+  const dbPath = makeDbPath();
+  const Tracker = await loadTrackerCtor();
+  const tracker = new Tracker({ dbPath });
+  const peer = new Database(dbPath);
+  try {
+    peer.exec(`BEGIN IMMEDIATE;
+      INSERT INTO imm_videos(video_id,video_key,canonical_title,source_type,duration_ms)
+      VALUES(1,'local:/tmp/buffered.mkv','Buffered',1,0)`);
+    tracker.handleMediaChange('/tmp/buffered.mkv', 'Buffered');
+    await tracker.markActiveVideoWatched();
+    tracker.handleMediaChange(null, null);
+    tracker.handleMediaChange('/tmp/buffered.mkv', 'Buffered');
+    await tracker.markActiveVideoWatched();
+    peer.exec('COMMIT');
+    await tracker.setVideoWatched(1, false);
+    tracker.handleMediaChange(null, null);
+    assert.ok(peer.prepare('SELECT 1 FROM imm_videos WHERE video_id=1 AND watched=0').get());
+    assert.equal(peer.prepare('SELECT 1 FROM imm_sessions WHERE video_id=1').all().length, 2);
+  } finally {
+    tracker.destroy();
+    peer.close();
     cleanupDbPath(dbPath);
   }
 });
@@ -4494,6 +4521,32 @@ test('reassignAnimeAnilist redistributes conflicting legacy combined row before 
   }
 });
 
+test('a catalog-linked YouTube video without artwork can use a thumbnail', async () => {
+  const dbPath = makeDbPath();
+  const Tracker = await loadTrackerCtor();
+  const tracker = new Tracker({ dbPath });
+  const db = new Database(dbPath);
+  const previous = globalThis.fetch;
+  try {
+    db.exec(`INSERT INTO imm_anime(anime_id,normalized_title_key,canonical_title,anilist_id)
+      VALUES(1,'series','Series',42);
+      INSERT INTO imm_videos(video_id,anime_id,video_key,canonical_title,source_type,source_url,duration_ms)
+      VALUES(1,1,'remote:video','Video',2,'https://www.youtube.com/watch?v=abcdefghijk',0)`);
+    globalThis.fetch = async (input) =>
+      String(input).includes('/oembed')
+        ? Response.json({ thumbnail_url: 'https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg' })
+        : new Response(new Uint8Array([1, 2, 3]), { headers: { 'Content-Type': 'image/jpeg' } });
+    assert.equal(await tracker.ensureCoverArt(1), true);
+    assert.equal((await tracker.getCoverArt(1))?.coverBlob?.length, 3);
+    assert.ok(db.prepare('SELECT 1 FROM imm_anime WHERE anilist_id=42').get());
+  } finally {
+    globalThis.fetch = previous;
+    tracker.destroy();
+    db.close();
+    cleanupDbPath(dbPath);
+  }
+});
+
 test('handleMediaChange stores youtube metadata for new youtube sessions', async () => {
   const dbPath = makeDbPath();
   let tracker: ImmersionTrackerService | null = null;
@@ -5065,6 +5118,9 @@ test('getAnimeLibrary lazily relinks unlocked youtube rows without moving manual
         tracker.getAnimeLibraryGroups(),
         tracker.getAnimeDetail(1),
       ]);
+      blocker.exec(
+        "UPDATE imm_youtube_videos SET channel_name='Renamed Channel' WHERE video_id=1; COMMIT",
+      );
     } finally {
       blocker.close();
     }
@@ -5072,13 +5128,13 @@ test('getAnimeLibrary lazily relinks unlocked youtube rows without moving manual
       Boolean(
         privateApi.db
           .prepare(
-            "SELECT 1 FROM imm_videos v JOIN imm_anime a USING(anime_id) WHERE v.video_id=1 AND a.canonical_title='Shared Channel'",
+            "SELECT 1 FROM imm_videos v JOIN imm_anime a USING(anime_id) WHERE v.video_id=1 AND a.canonical_title='Renamed Channel'",
           )
           .get(),
       ),
     );
     const rows = await tracker.getAnimeLibrary();
-    const sharedRows = rows.filter((row) => row.canonicalTitle === 'Shared Channel');
+    const sharedRows = rows.filter((row) => row.canonicalTitle === 'Renamed Channel');
 
     assert.equal(sharedRows.length, 1);
     assert.equal(sharedRows[0]?.episodeCount, 1);
@@ -5095,7 +5151,7 @@ test('getAnimeLibrary lazily relinks unlocked youtube rows without moving manual
       )
       .all() as Array<{ canonicalTitle: string; total: number }>;
 
-    assert.equal(relinked.find((row) => row.canonicalTitle === 'Shared Channel')?.total, 1);
+    assert.equal(relinked.find((row) => row.canonicalTitle === 'Renamed Channel')?.total, 1);
     assert.equal(relinked.find((row) => row.canonicalTitle === 'watch?v second')?.total, 1);
     const lockedVideo = privateApi.db
       .prepare(

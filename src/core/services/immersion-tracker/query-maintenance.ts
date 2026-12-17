@@ -260,6 +260,7 @@ export async function cleanupVocabularyStats(
     updateVisibilityStmt.run(visible, wordId, visible);
   };
   const mergedRows = new Map<number, CleanupVocabularyRow>();
+  const keptIds = new Set<number>();
   const sameInputs = (a: CleanupVocabularyRow, b: CleanupVocabularyRow) =>
     a.word === b.word &&
     a.headword === b.headword &&
@@ -282,7 +283,7 @@ export async function cleanupVocabularyStats(
     const committed = await write(() => {
       const merged = new Map<number, CleanupVocabularyRow>();
       const rescan: CleanupVocabularyRow[] = [];
-      let kept = 0;
+      const kept: number[] = [];
       let deleted = 0;
       let repaired = 0;
       for (const { row: scanned, resolvedPos } of batch) {
@@ -294,7 +295,7 @@ export async function cleanupVocabularyStats(
           // Re-tokenize our own merge outside this transaction. Leave a
           // subsequent edit from another writer alone.
           if (destination && sameInputs(row, destination)) rescan.push(row);
-          else kept++;
+          else kept.push(row.id);
           continue;
         }
         const shouldRepair = Boolean(
@@ -332,7 +333,14 @@ export async function cleanupVocabularyStats(
               duplicate.id,
             );
             syncWordVisibility(duplicate.id);
-            merged.set(duplicate.id, readCurrent.get(duplicate.id) as CleanupVocabularyRow);
+            const destination = readCurrent.get(duplicate.id) as CleanupVocabularyRow;
+            if (
+              destination.part_of_speech !== duplicate.part_of_speech ||
+              destination.pos1 !== duplicate.pos1 ||
+              destination.pos2 !== duplicate.pos2 ||
+              destination.pos3 !== duplicate.pos3
+            )
+              merged.set(duplicate.id, destination);
             deleteStmt.run(row.id);
             repaired += 1;
             deleted += 1;
@@ -376,13 +384,18 @@ export async function cleanupVocabularyStats(
           deleted += 1;
           continue;
         }
-        kept += 1;
+        kept.push(row.id);
       }
       return { kept, deleted, repaired, merged, rescan };
     });
-    for (const [id, row] of committed.merged) mergedRows.set(id, row);
+    for (const id of committed.kept) keptIds.add(id);
+    for (const [id, row] of committed.merged) {
+      mergedRows.set(id, row);
+      // A destination earlier in the scan has already contributed to kept.
+      if (keptIds.delete(id)) rows.push(row);
+    }
     rows.push(...committed.rescan);
-    summary.kept += committed.kept;
+    summary.kept = keptIds.size;
     summary.deleted += committed.deleted;
     summary.repaired += committed.repaired;
   }

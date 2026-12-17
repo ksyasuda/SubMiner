@@ -1,5 +1,6 @@
 import { DEFAULT_ANKI_CONNECT_CONFIG } from '../config';
 import { getPreferredWordValueFromExtractedFields } from '../anki-field-config';
+import type { MediaSourceSnapshot } from './media-source';
 import type { SubtitleMiningContext } from '../types/subtitle';
 import type {
   CardKind,
@@ -17,6 +18,8 @@ export interface NoteUpdateWorkflowNoteInfo {
   tags?: string[];
   fields: Record<string, { value: string }>;
 }
+
+type NoteMediaSource = MediaSourceSnapshot & { range: { startTime: number; endTime: number } };
 
 export interface NoteUpdateWorkflowDeps {
   client: {
@@ -94,23 +97,29 @@ export interface NoteUpdateWorkflowDeps {
   getAnimatedImageLeadInSeconds: (noteInfo: NoteUpdateWorkflowNoteInfo) => Promise<number>;
   mergeFieldValue: (existing: string, newValue: string, overwrite: boolean) => string;
   generateAudioFilename: () => string;
-  getVideoPath?: () => string | undefined;
-  generateAudio: (context?: SubtitleMiningContext, sourcePath?: string) => Promise<Buffer | null>;
+  captureMediaSource?: () => NoteMediaSource;
+  generateAudio: (
+    context?: SubtitleMiningContext,
+    source?: NoteMediaSource,
+  ) => Promise<Buffer | null>;
   generateImageFilename: () => string;
   generateImage: (
     animatedLeadInSeconds?: number,
     context?: SubtitleMiningContext,
-    sourcePath?: string,
+    source?: NoteMediaSource,
   ) => Promise<Buffer | null>;
   formatMiscInfoPattern: (fallbackFilename: string, startTimeSeconds?: number) => string;
   consumeSubtitleMiningContext?: () => SubtitleMiningContext | null;
   captureSubtitleMediaContext?: () => SubtitleMiningContext | null;
-  queuePendingYoutubeMediaUpdate?: (job: {
-    noteId: number;
-    noteInfo: NoteUpdateWorkflowNoteInfo;
-    context?: SubtitleMiningContext;
-    label: string | number;
-  }) => Promise<boolean>;
+  queuePendingYoutubeMediaUpdate?: (
+    job: {
+      noteId: number;
+      noteInfo: NoteUpdateWorkflowNoteInfo;
+      context?: SubtitleMiningContext;
+      label: string | number;
+    },
+    source?: NoteMediaSource,
+  ) => Promise<boolean>;
   addConfiguredTagsToNote: (noteId: number) => Promise<void>;
   showNotification: ShowCardNotification;
   showOsdNotification: (message: string) => void;
@@ -181,7 +190,10 @@ export class NoteUpdateWorkflow {
   }
 
   async execute(noteId: number, options?: { skipFieldGrouping?: boolean }): Promise<void> {
-    const sourcePath = this.deps.getVideoPath?.();
+    const source = this.deps.captureMediaSource?.();
+    const liveContext = this.deps.captureSubtitleMediaContext?.() ?? null;
+    const liveText = this.deps.getCurrentSubtitleText();
+    const liveStart = this.deps.getCurrentSubtitleStart();
     this.deps.beginUpdateProgress('Updating card');
     let noteLabel: string | number = noteId;
     let updateFinished = false;
@@ -229,11 +241,7 @@ export class NoteUpdateWorkflow {
         sentenceField ?? configuredSentenceField,
         configuredSentenceField,
       );
-      // Audio and image generation run sequentially and audio extraction can take tens of
-      // seconds, so resolve the clip range exactly once up front; reading live mpv sub
-      // timings per generator clips whichever line is on screen when each one starts.
-      let mediaTimingContext =
-        subtitleMiningContext ?? this.deps.captureSubtitleMediaContext?.() ?? null;
+      let mediaTimingContext = subtitleMiningContext ?? liveContext;
       let skipMedia = false;
       let reviewedSentenceText: string | undefined;
       noteLabel = hasExpressionText ? expressionText : noteId;
@@ -280,8 +288,7 @@ export class NoteUpdateWorkflow {
 
       this.deps.appendKnownWordsFromNoteInfo(noteInfo);
 
-      const currentSubtitleText =
-        reviewedSentenceText ?? subtitleMiningContext?.text ?? this.deps.getCurrentSubtitleText();
+      const currentSubtitleText = reviewedSentenceText ?? subtitleMiningContext?.text ?? liveText;
       if (sentenceField && currentSubtitleText) {
         const processedSentence = this.deps.processSentence(currentSubtitleText, fields);
         updatedFields[sentenceField] = processedSentence;
@@ -332,22 +339,24 @@ export class NoteUpdateWorkflow {
       const generateImage = !skipMedia && config.media?.generateImage !== false;
       const mediaCacheQueued =
         (generateAudio || generateImage) && this.deps.queuePendingYoutubeMediaUpdate
-          ? await this.deps.queuePendingYoutubeMediaUpdate({
-              noteId,
-              noteInfo,
-              context: mediaTimingContext ?? undefined,
-              label: noteLabel,
-            })
+          ? await this.deps.queuePendingYoutubeMediaUpdate(
+              {
+                noteId,
+                noteInfo,
+                context: mediaTimingContext ?? undefined,
+                label: noteLabel,
+              },
+              source,
+            )
           : false;
 
       if (!mediaCacheQueued) {
         const media = await prepareNoteMedia(this.deps, noteInfo, config, {
           generateAudio: generateAudio
-            ? () => this.deps.generateAudio(mediaTimingContext ?? undefined, sourcePath)
+            ? () => this.deps.generateAudio(mediaTimingContext ?? undefined, source)
             : undefined,
           generateImage: generateImage
-            ? (leadIn) =>
-                this.deps.generateImage(leadIn, mediaTimingContext ?? undefined, sourcePath)
+            ? (leadIn) => this.deps.generateImage(leadIn, mediaTimingContext ?? undefined, source)
             : undefined,
         });
         Object.assign(updatedFields, media.fields);
@@ -356,7 +365,7 @@ export class NoteUpdateWorkflow {
         if (config.fields?.miscInfo) {
           const miscInfo = this.deps.formatMiscInfoPattern(
             media.filename,
-            mediaTimingContext?.startTime ?? this.deps.getCurrentSubtitleStart(),
+            mediaTimingContext?.startTime ?? liveStart,
           );
           const miscInfoField = this.deps.resolveConfiguredFieldName(
             noteInfo,

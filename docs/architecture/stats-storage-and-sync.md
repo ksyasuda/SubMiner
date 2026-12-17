@@ -13,7 +13,10 @@ The [stats assembly](../../src/main/assemblies/stats.ts) wires the tracker, wind
 and in-app server. Background commands take a separate path through
 [daemon entry](../../src/stats-daemon-entry.ts), [control](../../src/stats-daemon-control.ts)
 and the [runner](../../src/stats-daemon-runner.ts). The app and daemon coordinate
-through `stats-daemon.json`. [Server routing](../../src/main/runtime/stats-server-routing.ts)
+through `stats-daemon.json`. When startup waits on a database or maintenance
+lock, the runner writes a `waitingForDatabase` timestamp to the response file.
+Each new timestamp extends the launcher and daemon control timeouts.
+[Server routing](../../src/main/runtime/stats-server-routing.ts)
 discards stale state, reuses a live background server or starts the local server.
 For port conflicts or shutdown hangs, run the [compiled smoke test](../workflow/verification.md#compiled-runtime-smoke).
 
@@ -83,7 +86,8 @@ expired daily activity already accounts for part of the monthly total.
 Legacy snapshots use the same rules. The archive subtracts the counters
 of identified shifts, including unique matches on all saved metrics.
 Matching zero counters alone cannot establish that a session moved.
-Each shortfall is allocated once. For a partial shift the upgrade takes the
+Each shortfall is allocated once, even if a date-line change maps one local
+day to two saved days. For a partial shift the upgrade takes the
 earliest sessions for a previous date or the latest for a later date. This is
 an estimate because the old totals lack session IDs. Saved lookup hit rates
 survive on archive-only days. When raw counts exist, those determine the rate.

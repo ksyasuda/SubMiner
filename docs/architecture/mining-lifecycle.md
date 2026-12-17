@@ -30,7 +30,9 @@ Process failures per note so a bad response cannot skip the remainder of a batch
 1. [Note updates](../../src/anki-integration/note-update-workflow.ts) read actual
    fields and determine duplicate and grouping eligibility. Missing expression
    text can skip duplicate detection while other fields remain writable.
-2. Use the captured [subtitle context](./subtitle-pipeline.md). In timing review,
+2. Capture the path, audio track, playback position and live [subtitle context](./subtitle-pipeline.md)
+   together before waiting for Anki. A matching queued subtitle takes precedence
+   over live timings. Confirmed timing edits override the captured range. In timing review,
    `MediaTimingPreviewSession` waits for mpv and acknowledges playback commands.
    The modal follows `media-timing-review:preview-position` observations. An
    inactivity timer guards a stalled preview. Skipping media still permits text updates.

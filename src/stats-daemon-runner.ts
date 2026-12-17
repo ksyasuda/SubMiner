@@ -208,13 +208,23 @@ async function main(): Promise<void> {
         },
       },
     };
-    const deadline = Date.now() + 5000;
+    let lastProgress = 0;
     for (;;) {
       try {
         tracker = new ImmersionTrackerService(options);
         break;
       } catch (error) {
-        if (!isDatabaseBusy(error) || Date.now() >= deadline) throw error;
+        if (!isDatabaseBusy(error)) throw error;
+        // Both startup callers time out on silence. Keep them informed only
+        // while the database or maintenance lock is actively being retried.
+        if (responsePath && Date.now() - lastProgress >= 1000) {
+          if (!fs.existsSync(path.dirname(responsePath))) return shutdown(1);
+          lastProgress = Date.now();
+          writeStatsCliCommandResponse(responsePath, {
+            ok: false,
+            waitingForDatabase: lastProgress,
+          });
+        }
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
     }

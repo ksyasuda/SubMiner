@@ -73,6 +73,7 @@ import { FieldGroupingWorkflow } from './anki-integration/field-grouping-workflo
 import { resolveAnimatedImageLeadInSeconds } from './anki-integration/animated-image-sync';
 import { AnkiIntegrationRuntime, normalizeAnkiIntegrationConfig } from './anki-integration/runtime';
 import {
+  captureMediaSource,
   resolveAudioStreamIndexForMediaGeneration,
   resolveMediaGenerationInput,
   resolveMediaGenerationInputPath,
@@ -769,16 +770,19 @@ export class AnkiIntegration {
       mergeFieldValue: (existing, newValue, overwrite) =>
         this.mergeFieldValue(existing, newValue, overwrite),
       generateAudioFilename: () => this.generateAudioFilename(),
-      getVideoPath: () => this.mpvClient?.currentVideoPath ?? '',
-      generateAudio: (context, sourcePath) => this.generateAudio(context, sourcePath),
+      captureMediaSource: () => this.captureNoteMediaSource(),
+      generateAudio: (context, source) => this.generateAudio(context, source),
       generateImageFilename: () => this.generateImageFilename(),
-      generateImage: (animatedLeadInSeconds, context, sourcePath) =>
-        this.generateImage(animatedLeadInSeconds, context, sourcePath),
+      generateImage: (animatedLeadInSeconds, context, source) =>
+        this.generateImage(animatedLeadInSeconds, context, source),
       formatMiscInfoPattern: (fallbackFilename, startTimeSeconds) =>
         this.formatMiscInfoPattern(fallbackFilename, startTimeSeconds),
       consumeSubtitleMiningContext: () => this.consumeSubtitleMiningContext(),
       captureSubtitleMediaContext: () => captureLiveSubtitleMiningContext(this.mpvClient),
-      queuePendingYoutubeMediaUpdate: (job) => this.queuePendingYoutubeMediaUpdateForNote(job),
+      queuePendingYoutubeMediaUpdate: (job, source) =>
+        source && source.sourcePath !== this.mpvClient.currentVideoPath
+          ? Promise.resolve(false)
+          : this.queuePendingYoutubeMediaUpdateForNote(job),
       addConfiguredTagsToNote: (noteId) => this.addConfiguredTagsToNote(noteId),
       showNotification: (noteId, label, notice) => this.showNotification(noteId, label, notice),
       showOsdNotification: (message) => this.showStatusNotification(message),
@@ -1170,11 +1174,16 @@ export class AnkiIntegration {
     await this.pendingYoutubeMediaQueue.handleFailed(sourceUrl, options);
   }
 
+  private captureNoteMediaSource() {
+    return { ...captureMediaSource(this.mpvClient), range: this.getSubtitleMediaRange() };
+  }
+
   private async generateAudio(
     context?: SubtitleMiningContext,
-    sourcePath = this.mpvClient?.currentVideoPath,
+    source = this.captureNoteMediaSource(),
   ): Promise<Buffer | null> {
     const mpvClient = this.mpvClient;
+    const { sourcePath } = source;
     if (!sourcePath) {
       return null;
     }
@@ -1186,14 +1195,14 @@ export class AnkiIntegration {
     if (!videoPath) {
       return null;
     }
-    const { startTime, endTime } = this.getSubtitleMediaRange(context);
+    const { startTime, endTime } = context ? this.getSubtitleMediaRange(context) : source.range;
 
     return this.mediaGenerator.generateAudio(
       videoPath,
       startTime,
       endTime,
       context?.mediaPaddingSeconds ?? this.config.media?.audioPadding,
-      resolveAudioStreamIndexForMediaGeneration(videoPath, this.mpvClient.currentAudioStreamIndex),
+      resolveAudioStreamIndexForMediaGeneration(videoPath, source.audioStreamIndex),
       this.config.media?.normalizeAudio !== false,
       await this.getMpvVolumeScale(),
     );
@@ -1202,8 +1211,9 @@ export class AnkiIntegration {
   private async generateImage(
     animatedLeadInSeconds = 0,
     context?: SubtitleMiningContext,
-    sourcePath = this.mpvClient?.currentVideoPath,
+    source = this.captureNoteMediaSource(),
   ): Promise<Buffer | null> {
+    const { sourcePath } = source;
     if (!sourcePath) {
       return null;
     }
@@ -1215,12 +1225,12 @@ export class AnkiIntegration {
     if (!videoPath) {
       return null;
     }
-    const mediaRange = this.getSubtitleMediaRange(context);
+    const mediaRange = context ? this.getSubtitleMediaRange(context) : source.range;
     const timestamp =
       context?.screenshotTime ??
       (context
         ? mediaRange.startTime + (mediaRange.endTime - mediaRange.startTime) / 2
-        : this.mpvClient.currentTimePos || 0);
+        : source.position);
 
     if (this.config.media?.imageType === 'avif') {
       return this.mediaGenerator.generateAnimatedImage(
@@ -1759,11 +1769,12 @@ export class AnkiIntegration {
       miscInfoValue?: string;
     } = {};
 
-    const sourcePath = this.mpvClient?.currentVideoPath;
+    const source = this.captureNoteMediaSource();
+    const { sourcePath } = source;
     if (this.config.media?.generateAudio !== false && sourcePath) {
       try {
         const audioFilename = this.generateAudioFilename();
-        const audioBuffer = await this.generateAudio(undefined, sourcePath);
+        const audioBuffer = await this.generateAudio(undefined, source);
         if (audioBuffer) {
           await this.client.storeMediaFile(audioFilename, audioBuffer);
           result.audioField = this.getPreferredSentenceAudioFieldName();
@@ -1786,7 +1797,7 @@ export class AnkiIntegration {
           ? await this.getAnimatedImageLeadInSeconds(noteInfo)
           : 0;
         const imageFilename = this.generateImageFilename();
-        const imageBuffer = await this.generateImage(animatedLeadInSeconds, undefined, sourcePath);
+        const imageBuffer = await this.generateImage(animatedLeadInSeconds, undefined, source);
         if (imageBuffer) {
           await this.client.storeMediaFile(imageFilename, imageBuffer);
           result.imageField = this.config.fields?.image || DEFAULT_ANKI_CONNECT_CONFIG.fields.image;

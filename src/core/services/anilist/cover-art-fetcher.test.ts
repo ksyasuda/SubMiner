@@ -435,7 +435,21 @@ test('fetchIfMissing caches a no-match when the season cannot be resolved', asyn
       },
     );
 
+    const rename = db.prepare('UPDATE imm_videos SET canonical_title=? WHERE video_id=?');
+    const stale = await fetcher.fetchIfMissing(db, videoId, 'Unresolved Show', async (work) => {
+      rename.run('Different Show', videoId);
+      return work();
+    });
+    assert.equal(stale, false);
+    assert.equal(getCoverArt(db, videoId), null);
+    rename.run('Unresolved Show', videoId);
     const fetched = await fetcher.fetchIfMissing(db, videoId, 'Unresolved Show');
+    assert.equal(
+      await fetcher.fetchIfMissing(db, videoId, 'Unresolved Show', async () => {
+        assert.fail('A fresh negative cache hit must not acquire the writer');
+      }),
+      false,
+    );
     const stored = getCoverArt(db, videoId);
 
     assert.equal(fetched, false);

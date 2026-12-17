@@ -98,15 +98,14 @@ export function createCoverArtFetcher(
   logger: Logger,
   options: CoverArtFetcherOptions = {},
 ): CoverArtFetcher {
-  const reuseAnimeCoverArt = (db: DatabaseSync, videoId: number): boolean => {
+  const sharedCover = (db: DatabaseSync, videoId: number) => {
     const row = db
       .prepare('SELECT anime_id AS animeId FROM imm_videos WHERE video_id = ?')
       .get(videoId) as { animeId: number | null } | undefined;
-    if (!row?.animeId) {
-      return false;
-    }
-
-    const shared = getAnimeCoverArt(db, row.animeId);
+    return row?.animeId ? getAnimeCoverArt(db, row.animeId) : null;
+  };
+  const reuseAnimeCoverArt = (db: DatabaseSync, videoId: number): boolean => {
+    const shared = sharedCover(db, videoId);
     if (!shared?.coverBlob) {
       return false;
     }
@@ -226,7 +225,7 @@ export function createCoverArtFetcher(
     ): Promise<boolean> {
       // Guard every asynchronous result, including negative cache writes.
       const readAssignment = db.prepare(`
-        SELECT json_array(v.anime_id,v.anime_assignment_locked,a.media_kind,a.anilist_id,
+        SELECT json_array(v.canonical_title,v.anime_id,v.anime_assignment_locked,a.media_kind,a.anilist_id,
           a.tmdb_type,a.tmdb_id,m.anilist_id,m.cover_url,m.cover_blob_hash,m.fetched_at_ms) AS identity,
           a.media_kind AS kind
         FROM imm_videos v LEFT JOIN imm_anime a ON a.anime_id=v.anime_id
@@ -261,7 +260,10 @@ export function createCoverArtFetcher(
         }
       }
 
-      if (await write(() => reuseAnimeCoverArt(db, videoId))) {
+      if (
+        sharedCover(db, videoId)?.coverBlob &&
+        (await write(() => reuseAnimeCoverArt(db, videoId)))
+      ) {
         return true;
       }
 

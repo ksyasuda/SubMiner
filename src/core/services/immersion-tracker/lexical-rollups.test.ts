@@ -505,7 +505,7 @@ test('cleanupVocabularyStats re-derives visibility for a repaired word', async (
   }
 });
 
-test('cleanupVocabularyStats re-derives visibility for a merged duplicate', async () => {
+test('cleanupVocabularyStats removes excluded merged duplicates from vocabulary and rollups', async () => {
   const dbPath = makeDbPath();
   const db = new Database(dbPath);
 
@@ -554,7 +554,7 @@ test('cleanupVocabularyStats re-derives visibility for a merged duplicate', asyn
           : null,
     });
 
-    assertPersistedVisibilityMatchesPredicate(db);
+    assert.deepEqual(db.prepare('SELECT word FROM imm_words').all(), []);
     assert.equal(getVocabularySummary(db, null).uniqueWords, 0);
     assert.deepEqual(getLexicalDailyRollups(db), []);
   } finally {
@@ -680,28 +680,38 @@ test('lexical rollup rebuild preserves the original error when rollback also fai
   assert.throws(() => rebuildLexicalDailyRollups(db), originalError);
 });
 
-test('cleanup rechecks the exclusion of a later duplicate whose POS was filled by the merge', async () => {
-  const db = new Database(':memory:');
-  try {
-    ensureSchema(db);
-    const base = { word: 'だった', partOfSpeech: 'other', pos1: '助動詞', pos2: '' };
-    const legacy = insertWord(db, { ...base, headword: 'だった', reading: '' }, 1);
-    insertWord(db, { ...base, headword: 'だ', reading: 'だ' }, 1);
-    await cleanupVocabularyStats(db, {
-      resolveLegacyPos: async (row) =>
-        row.id === legacy
-          ? {
-              headword: 'だ',
-              reading: 'だ',
-              partOfSpeech: 'other',
-              pos1: '助動詞',
-              pos2: '助動詞-ダ',
-              pos3: '',
-            }
-          : null,
-    });
-    assert.deepEqual(db.prepare('SELECT word FROM imm_words').all(), []);
-  } finally {
-    db.close();
-  }
-});
+for (const first of [true, false]) {
+  test(`cleanup rechecks a duplicate scanned ${first ? 'before' : 'after'} a merge fills its POS`, async () => {
+    const db = new Database(':memory:');
+    try {
+      ensureSchema(db);
+      const base = { word: 'だった', partOfSpeech: 'other', pos1: '助動詞', pos2: '' };
+      const destination = () =>
+        insertWord(
+          db,
+          { ...base, headword: 'だ', reading: 'だ', partOfSpeech: 'noun', pos1: '' },
+          1,
+        );
+      if (first) destination();
+      const legacy = insertWord(db, { ...base, headword: 'だった', reading: '' }, 1);
+      if (!first) destination();
+      const summary = await cleanupVocabularyStats(db, {
+        resolveLegacyPos: async (row) =>
+          row.id === legacy
+            ? {
+                headword: 'だ',
+                reading: 'だ',
+                partOfSpeech: 'other',
+                pos1: '助動詞',
+                pos2: '助動詞-ダ',
+                pos3: '',
+              }
+            : null,
+      });
+      assert.equal(summary.kept, 0);
+      assert.deepEqual(db.prepare('SELECT word FROM imm_words').all(), []);
+    } finally {
+      db.close();
+    }
+  });
+}

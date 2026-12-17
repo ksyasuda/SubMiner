@@ -999,10 +999,24 @@ export class ImmersionTrackerService {
 
   async setVideoWatched(videoId: number, watched: boolean): Promise<void> {
     await this.retryTransaction(() => {
-      immediateTransaction(this.db, () => markVideoWatched(this.db, videoId, watched));
+      const video = immediateTransaction(this.db, () => {
+        markVideoWatched(this.db, videoId, watched);
+        return this.db.prepare('SELECT video_key FROM imm_videos WHERE video_id=?').get(videoId) as
+          | { video_key: string }
+          | undefined;
+      });
       // Supersede only marks queued before this edit committed.
       for (const playback of [...this.finished, this.playback]) {
-        if (playback?.state.videoId === videoId) playback.watched = false;
+        if (!playback?.watched) continue;
+        const id = playback.state.videoId;
+        const matches = id
+          ? id === videoId
+          : video?.video_key ===
+            buildVideoKey(
+              playback.path,
+              isRemoteSource(playback.path) ? SOURCE_TYPE_REMOTE : SOURCE_TYPE_LOCAL,
+            );
+        if (matches) playback.watched = false;
       }
     });
   }
@@ -1593,19 +1607,19 @@ export class ImmersionTrackerService {
       const current = getCoverArt(this.db, videoId);
       if (current?.coverBlob) return true;
       if (
-        current?.anilistId != null ||
+        (current?.anilistId != null && (!coverBlob || current.anilistId !== existing?.anilistId)) ||
         (current?.coverUrl && (!coverBlob || current.coverUrl !== existing?.coverUrl))
       )
         return false;
       const eligible = this.db
         .prepare(
           `SELECT 1 FROM imm_videos v LEFT JOIN imm_anime a ON a.anime_id=v.anime_id
-         WHERE v.video_id=? AND a.anilist_id IS NULL AND a.tmdb_id IS NULL`,
+         WHERE v.video_id=? AND (? OR (a.anilist_id IS NULL AND a.tmdb_id IS NULL))`,
         )
-        .get(videoId);
+        .get(videoId, coverBlob ? 1 : 0);
       if (!eligible) return false;
       upsertCoverArt(this.db, videoId, {
-        anilistId: null,
+        anilistId: current?.anilistId ?? null,
         coverUrl,
         coverBlob,
         titleRomaji: current?.titleRomaji ?? null,
@@ -1746,9 +1760,8 @@ export class ImmersionTrackerService {
   }
 
   private async relinkYoutubeAnimeLibrary(): Promise<void> {
-    const candidates = this.db
-      .prepare(
-        `
+    const candidates = this.db.prepare(
+      `
           SELECT
             v.video_id AS videoId,
             yv.youtube_video_id AS youtubeVideoId,
@@ -1787,29 +1800,27 @@ export class ImmersionTrackerService {
             )
           ORDER BY lm.last_watched_ms DESC, v.video_id DESC
         `,
-      )
-      .all(SOURCE_TYPE_REMOTE) as Array<{
-      videoId: number;
-      youtubeVideoId: string | null;
-      videoUrl: string | null;
-      videoTitle: string | null;
-      videoThumbnailUrl: string | null;
-      channelId: string | null;
-      channelName: string | null;
-      channelUrl: string | null;
-      channelThumbnailUrl: string | null;
-      uploaderId: string | null;
-      uploaderUrl: string | null;
-      description: string | null;
-      metadataJson: string | null;
-    }>;
-
-    if (candidates.length === 0) {
-      return;
-    }
-
+    );
+    if (!candidates.get(SOURCE_TYPE_REMOTE)) return;
     await this.waitForWriter(() => {
-      for (const candidate of candidates) {
+      // Channel metadata and assignment locks can change while waiting.
+      const current = candidates.all(SOURCE_TYPE_REMOTE) as Array<{
+        videoId: number;
+        youtubeVideoId: string | null;
+        videoUrl: string | null;
+        videoTitle: string | null;
+        videoThumbnailUrl: string | null;
+        channelId: string | null;
+        channelName: string | null;
+        channelUrl: string | null;
+        channelThumbnailUrl: string | null;
+        uploaderId: string | null;
+        uploaderUrl: string | null;
+        description: string | null;
+        metadataJson: string | null;
+      }>;
+
+      for (const candidate of current) {
         if (!candidate.youtubeVideoId || !candidate.videoUrl) {
           continue;
         }

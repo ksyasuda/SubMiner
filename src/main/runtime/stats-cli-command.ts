@@ -18,6 +18,7 @@ type StatsCliConfig = {
 };
 
 export type StatsCliCommandResponse = {
+  waitingForDatabase?: number;
   ok: boolean;
   url?: string;
   error?: string;

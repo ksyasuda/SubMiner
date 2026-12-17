@@ -3,6 +3,16 @@ import type { MediaInput, MediaInputOptions } from '../media-input';
 import type { MpvClient } from '../types/runtime';
 import { extractFileUrlsFromMpvEdlSource } from './mpv-edl';
 
+export function captureMediaSource(client: MpvClient) {
+  return {
+    sourcePath: client.currentVideoPath,
+    audioStreamIndex: client.currentAudioStreamIndex,
+    position: client.currentTimePos || 0,
+  };
+}
+
+export type MediaSourceSnapshot = ReturnType<typeof captureMediaSource>;
+
 export type MediaGenerationKind = 'audio' | 'video';
 export type MediaGenerationInputSource =
   | 'current-path'
