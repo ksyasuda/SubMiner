@@ -523,7 +523,7 @@ test('copies remote-only historical rollups but never sums shared groups', () =>
   }
 });
 
-test('does not copy remote-only daily rollups into months with local sessions', () => {
+test('sync combines expired days with retained sessions in the same month exactly once', () => {
   const { dir, localPath, remotePath } = makeDbPair();
   try {
     insertFixtureSession(localPath, {
@@ -560,7 +560,15 @@ test('does not copy remote-only daily rollups into months with local sessions', 
     }
 
     const summary = mergeSnapshotIntoDb(localPath, remotePath);
-    assert.equal(summary.dailyRollupsCopied, 0);
+    assert.equal(summary.dailyRollupsCopied, 1);
+    assert.equal(mergeSnapshotIntoDb(localPath, remotePath).dailyRollupsCopied, 0);
+    assert.equal(
+      count(
+        localPath,
+        'SELECT total_cards AS n FROM imm_monthly_rollups WHERE rollup_month=202606',
+      ),
+      8,
+    );
     assert.equal(summary.monthlyRollupsCopied, 0);
     const localVideoId = Number(
       queryOne<{ video_id: number }>(
@@ -574,7 +582,7 @@ test('does not copy remote-only daily rollups into months with local sessions', 
         'SELECT COUNT(*) AS n FROM imm_daily_rollups WHERE rollup_day = 20615 AND video_id = ?',
         [localVideoId],
       ),
-      0,
+      1,
     );
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

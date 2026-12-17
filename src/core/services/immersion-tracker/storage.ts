@@ -4,6 +4,7 @@ import path from 'node:path';
 import { parseMediaInfo, parseMediaTitleInfo } from '../../../jimaku/utils';
 import { normalizeTitleIdentity } from '../../utils/title-normalization';
 import type { DatabaseSync } from './sqlite';
+import { ensureRollupArchive } from './rollup-archive';
 import { nowMs } from './time';
 import { recomputeLifetimeAnimeCompleted, recomputeLifetimeAnimeFromMedia } from './lifetime';
 import { ensureLexicalDailyRollupTables, markLexicalDailyRollupsReady } from './lexical-rollups';
@@ -519,6 +520,7 @@ function ensureLifetimeSummaryTables(db: DatabaseSync): void {
       FOREIGN KEY(session_id) REFERENCES imm_sessions(session_id) ON DELETE CASCADE
     )
   `);
+  ensureRollupArchive(db);
 }
 
 function ensureStatsExcludedWordsTable(db: DatabaseSync): void {

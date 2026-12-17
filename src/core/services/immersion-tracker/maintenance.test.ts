@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -20,6 +21,49 @@ function cleanupDbPath(dbPath: string): void {
     // best effort
   }
 }
+
+test('changing timezone moves a session across month boundaries without duplicating totals', () => {
+  const dbPath = makeDbPath();
+  const db = new Database(dbPath);
+  try {
+    ensureSchema(db);
+    const stamp = Date.UTC(2026, 0, 31, 18);
+    db.exec(`INSERT INTO imm_videos(video_id,video_key,canonical_title,source_type,duration_ms) VALUES(1,'tz','TZ',1,0);
+      INSERT INTO imm_sessions(session_id,session_uuid,video_id,started_at_ms,ended_at_ms,status,cards_mined)
+      VALUES(1,'tz',1,'${stamp}','${stamp}',2,3);
+      INSERT INTO imm_session_telemetry(session_id,sample_ms,total_watched_ms,active_watched_ms,cards_mined)
+      VALUES(1,'${stamp}',1,1,3)`);
+    // Native SQLite reads the process timezone at startup under Bun.
+    for (const [TZ, month] of [
+      ['Asia/Tokyo', 202602],
+      ['America/Los_Angeles', 202601],
+    ] as const) {
+      execFileSync(
+        process.execPath,
+        [
+          '-e',
+          `
+        const db=new (require('libsql'))(process.argv[1]);
+        require(process.argv[2]).runRollupMaintenance(db);
+        db.close();`,
+          dbPath,
+          require.resolve('./maintenance'),
+        ],
+        { env: { ...process.env, TZ } },
+      );
+      assert.deepEqual(
+        db.prepare('SELECT rollup_month,total_sessions,total_cards FROM imm_monthly_rollups').all(),
+        [{ rollup_month: month, total_sessions: 1, total_cards: 3 }],
+      );
+      assert.deepEqual(db.prepare('SELECT total_cards FROM imm_daily_rollups').all(), [
+        { total_cards: 3 },
+      ]);
+    }
+  } finally {
+    db.close();
+    cleanupDbPath(dbPath);
+  }
+});
 
 test('pruneRawRetention uses session retention separately from telemetry retention', () => {
   const dbPath = makeDbPath();

@@ -8,6 +8,7 @@ import { toDbTimestamp } from './immersion-tracker/query-shared';
 import { repairJellyfinStreamVideoLinks } from './immersion-tracker/jellyfin-link-repair';
 import { createCoverArtFetcher } from './anilist/cover-art-fetcher';
 import { upsertCoverArt } from './immersion-tracker/query-maintenance';
+import { pruneRawRetention, runRollupMaintenance } from './immersion-tracker/maintenance';
 import { recoverPlayback } from './immersion-tracker/playback-writer';
 import { mergeSnapshotIntoDb } from './stats-sync/merge';
 import { createDbSnapshot } from './stats-sync/shared';
@@ -5910,15 +5911,45 @@ test('monthly totals retain earlier days after the underlying sessions expire', 
     tracker.handleMediaChange('/same.mkv', 'Same');
     tracker.recordCardsMined(3);
     tracker.handleMediaChange(null, null);
-    db.exec('PRAGMA foreign_keys=ON; DELETE FROM imm_sessions');
+    db.exec('PRAGMA foreign_keys=ON');
+    pruneRawRetention(db, trackerNowMs() + 1000, {
+      eventsRetentionMs: Infinity,
+      telemetryRetentionMs: Infinity,
+      sessionsRetentionMs: 500,
+    });
+    assert.equal(db.prepare('SELECT 1 FROM imm_sessions').get(), undefined);
+    globalThis.__subminerTestNowMs = Date.UTC(2026, 0, 5, 13);
+    tracker.handleMediaChange('/same.mkv', 'Same');
+    tracker.recordCardsMined(2);
+    tracker.handleMediaChange(null, null);
+    runRollupMaintenance(db);
+    runRollupMaintenance(db);
+    assert.ok(db.prepare('SELECT 1 FROM imm_lifetime_global WHERE active_days=1').get());
+    assert.deepEqual(db.prepare('SELECT total_sessions,total_cards FROM imm_daily_rollups').all(), [
+      { total_sessions: 2, total_cards: 5 },
+    ]);
     globalThis.__subminerTestNowMs = Date.UTC(2026, 0, 12, 12);
     tracker.handleMediaChange('/same.mkv', 'Same');
     tracker.recordCardsMined(5);
     tracker.handleMediaChange(null, null);
     assert.deepEqual(
       db.prepare('SELECT total_sessions,total_cards FROM imm_monthly_rollups').all(),
-      [{ total_sessions: 2, total_cards: 8 }],
+      [{ total_sessions: 3, total_cards: 10 }],
     );
+    const peerPath = dbPath + '.peer';
+    new Tracker({ dbPath: peerPath }).destroy();
+    assert.equal(mergeSnapshotIntoDb(peerPath, dbPath).dailyRollupsCopied, 1);
+    assert.equal(mergeSnapshotIntoDb(peerPath, dbPath).dailyRollupsCopied, 0);
+    const peer = new Database(peerPath);
+    try {
+      assert.deepEqual(
+        peer.prepare('SELECT total_sessions,total_cards FROM imm_monthly_rollups').all(),
+        [{ total_sessions: 3, total_cards: 10 }],
+      );
+      assert.ok(peer.prepare('SELECT 1 FROM imm_lifetime_global WHERE active_days=2').get());
+    } finally {
+      peer.close();
+    }
   } finally {
     globalThis.__subminerTestNowMs = previous;
     tracker.destroy();
@@ -5979,6 +6010,21 @@ test('recovery isolates invalid entries, restores library links and includes pen
           writes: [
             { ...line, wordOccurrences: [{ ...line.wordOccurrences[0], frequencyRank: 'x' }] },
           ],
+        },
+        ...['word', 'headword', 'reading', 'partOfSpeech', 'pos1', 'pos2', 'pos3'].map((field) => ({
+          ...good,
+          uuid: 'bad-' + field,
+          writes: [{ ...line, wordOccurrences: [{ ...line.wordOccurrences[0], [field]: true }] }],
+        })),
+        {
+          ...good,
+          uuid: 'bad-kanji',
+          writes: [{ ...line, kanjiOccurrences: [{ kanji: true, occurrenceCount: 1 }] }],
+        },
+        {
+          ...good,
+          uuid: 'bad-payload',
+          writes: [{ kind: 'event', sessionId: 0, eventType: 9, sampleMs: 1, payloadJson: true }],
         },
         { ...good, uuid: 'bad-jellyfin', jellyfin: true },
         { ...good, uuid: 'bad-count', state: { ...good.state, totalWatchedMs: 'bad' } },

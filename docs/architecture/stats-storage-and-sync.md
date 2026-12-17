@@ -59,7 +59,14 @@ Playback, dashboard edits, local sync and shutdown can terminate the child durin
 vacuum. The [playback writer](../../src/core/services/immersion-tracker/playback-writer.ts)
 buffers each session until its transaction succeeds. Final events, counters and
 lifetime summaries commit together with the affected daily and monthly totals.
-Monthly totals include retained daily history after raw sessions expire.
+Daily and monthly totals use retained sessions plus the expired portion of each
+video and day in `imm_archived_daily`. Retention moves counters there before
+deleting sessions and prunes them with daily history. Schema 29 initializes
+the archive from earlier daily totals and the lifetime ledger. A timezone
+change regroups retained sessions and keeps expired activity on its saved date.
+Sync copies missing archived days before merging retained sessions. For an
+overlapping video and day, the local aggregate wins because the expired
+sessions have no identifiers to deduplicate.
 If shutdown cannot flush, tracker startup, CLI migration or a compaction run
 replays private files in `<db>.pending/` by session UUID before
 reconciling interrupted sessions. After detecting a dead owner, reconciliation
@@ -118,8 +125,8 @@ connect the UI and scheduler to [the sync flow](../../src/core/services/stats-sy
    fall back to temp helpers without `--transfer-cache`.
 3. [Merge](../../src/core/services/stats-sync/merge.ts) checks both schemas, opens
    the incoming snapshot read-only and applies a local transaction. Map natural
-   identities to local IDs, skip unfinished and known sessions, apply lexical
-   deltas, refresh affected rollups and copy remote-only rollups. Replaying the
+   identities to local IDs, copy missing archived days, skip unfinished and known
+   sessions, apply lexical deltas and refresh affected rollups. Replaying the
    same snapshot must leave counts unchanged.
 4. Franchise overrides use the latest `group_override_updated_at`, including
    clears. The AniList ID needs no remapping. Each peer rebuilds its own relation

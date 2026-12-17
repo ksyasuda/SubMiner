@@ -131,10 +131,13 @@ export function isFirstSessionForLocalDay(
       WHERE s.session_id != ?
         AND CAST(julianday(CAST(s.started_at_ms AS REAL) / 1000, 'unixepoch', 'localtime') - 2440587.5 AS INTEGER)
           = CAST(julianday(CAST(? AS REAL) / 1000, 'unixepoch', 'localtime') - 2440587.5 AS INTEGER)
+      UNION ALL
+      SELECT 1 FROM imm_archived_daily
+      WHERE rollup_day=CAST(julianday(CAST(? AS REAL)/1000, 'unixepoch', 'localtime') - 2440587.5 AS INTEGER)
       LIMIT 1
     `,
     )
-    .get(currentSessionId, toDbTimestamp(startedAtMs));
+    .get(currentSessionId, toDbTimestamp(startedAtMs), toDbTimestamp(startedAtMs));
 }
 
 function resetLifetimeSummaries(db: DatabaseSync, nowMs: number): void {
@@ -918,7 +921,8 @@ export function applyLifetimeRemovals(db: DatabaseSync, plan: LifetimeRemovalPla
           .prepare(
             `SELECT DISTINCT ${LOCAL_DAY_EXPR} AS dayKey
              FROM imm_sessions
-             WHERE ended_at_ms IS NOT NULL`,
+             WHERE ended_at_ms IS NOT NULL
+             UNION SELECT rollup_day FROM imm_archived_daily`,
           )
           .all() as Array<{ dayKey: number }>
       ).map((row) => row.dayKey),

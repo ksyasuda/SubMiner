@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { initializeRollupArchive } from '../immersion-tracker/rollup-archive';
 import { recoverForSync } from '../immersion-tracker/playback-writer';
 import { withMaintenanceLock } from '../immersion-tracker/compaction-file';
 import {
@@ -58,11 +59,13 @@ function mergeSnapshot(localDbPath: string, snapshotPath: string): SyncMergeSumm
     local.exec('PRAGMA busy_timeout = 5000');
     local.exec('BEGIN IMMEDIATE');
     try {
+      initializeRollupArchive({ prepare: (sql) => local.query(sql) });
       const animeIdMap = mergeAnime(local, remote, summary);
       const { videoIdMap, addedVideoIds } = mergeVideos(local, remote, animeIdMap, summary);
       mergeMediaMetadata(local, remote, videoIdMap, addedVideoIds);
       mergeExcludedWords(local, remote, summary);
 
+      copyRemoteOnlyRollups(local, remote, videoIdMap, summary);
       const lexicon = new LexiconResolver(local, remote, summary);
       const { newSessionIds } = mergeSessions(
         local,
@@ -74,7 +77,6 @@ function mergeSnapshot(localDbPath: string, snapshotPath: string): SyncMergeSumm
       );
       lexicon.applyFrequencyDeltas();
       refreshRollupsForNewSessions(local, newSessionIds, summary);
-      copyRemoteOnlyRollups(local, remote, videoIdMap, summary);
 
       local.exec('COMMIT');
       return summary;

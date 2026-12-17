@@ -12,6 +12,7 @@ import {
 import { finalizeSessionRecord, startSessionRecord } from './session';
 import { storeJellyfinMetadata, type JellyfinMetadata } from './jellyfin-metadata';
 import { holdPlaybackOwner } from './session-owner';
+import { ensureRollupArchive } from './rollup-archive';
 import { refreshSessionRollups } from './maintenance';
 import { nowMs } from './time';
 import {
@@ -32,6 +33,7 @@ import { markVideoWatched } from './query-maintenance';
 import {
   SOURCE_TYPE_LOCAL,
   SOURCE_TYPE_REMOTE,
+  type CountedWordOccurrence,
   type QueuedWrite,
   type SessionState,
 } from './types';
@@ -88,9 +90,27 @@ export function recoverForSync(source: string, destination = source): void {
   const db = new Database(destination);
   try {
     db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000');
+    ensureRollupArchive(db);
     recoverPendingPlayback(source, db, source !== destination);
   } finally {
     db.close();
+  }
+}
+
+function validateWord(word: Omit<CountedWordOccurrence, 'occurrenceCount'>): void {
+  if (
+    ![
+      word.headword,
+      word.word,
+      word.reading,
+      word.partOfSpeech,
+      word.pos1,
+      word.pos2,
+      word.pos3,
+    ].every((value) => typeof value === 'string') ||
+    (word.frequencyRank != null && !Number.isFinite(word.frequencyRank))
+  ) {
+    throw new Error('Invalid pending word');
   }
 }
 
@@ -129,6 +149,9 @@ function validatePendingPlayback(session: FinishedPlayback): void {
   }
   for (const write of writes) {
     if (write.kind === 'event' || write.kind === 'telemetry') {
+      // Binding a boolean to a text parameter can abort native libsql.
+      if (write.payloadJson != null && typeof write.payloadJson !== 'string')
+        throw new Error('Invalid event payload');
       for (const [key, value] of Object.entries(write)) {
         if (key === 'kind' || key === 'payloadJson' || value === null) continue;
         if (!Number.isFinite(value)) throw new Error('Invalid write field ' + key);
@@ -136,12 +159,9 @@ function validatePendingPlayback(session: FinishedPlayback): void {
     } else if (write.kind === 'word' || write.kind === 'kanji' || write.kind === 'subtitleLine') {
       if (!Number.isFinite(write.firstSeen) || !Number.isFinite(write.lastSeen))
         throw new Error('Invalid occurrence time');
-      if (
-        write.kind === 'word' &&
-        write.frequencyRank != null &&
-        !Number.isFinite(write.frequencyRank)
-      )
-        throw new Error('Invalid frequency rank');
+      if (write.kind === 'word') validateWord(write);
+      if (write.kind === 'kanji' && typeof write.kanji !== 'string')
+        throw new Error('Invalid pending kanji');
       if (write.kind === 'subtitleLine') {
         if (
           !Number.isSafeInteger(write.lineIndex) ||
@@ -154,9 +174,9 @@ function validatePendingPlayback(session: FinishedPlayback): void {
           !Array.isArray(write.kanjiOccurrences)
         )
           throw new Error('Invalid subtitle line');
-        for (const word of write.wordOccurrences) {
-          if (word.frequencyRank != null && !Number.isFinite(word.frequencyRank))
-            throw new Error('Invalid frequency rank');
+        for (const word of write.wordOccurrences) validateWord(word);
+        for (const entry of write.kanjiOccurrences) {
+          if (typeof entry.kanji !== 'string') throw new Error('Invalid pending kanji');
         }
         for (const occurrence of [...write.wordOccurrences, ...write.kanjiOccurrences]) {
           if (!Number.isSafeInteger(occurrence.occurrenceCount) || occurrence.occurrenceCount <= 0)
