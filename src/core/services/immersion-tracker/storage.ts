@@ -233,6 +233,79 @@ function dropColumnIfExists(db: DatabaseSync, tableName: string, columnName: str
   }
 }
 
+const rebuiltEventColumns = `event_id, session_id, ts_ms, event_type, line_index,
+  segment_start_ms, segment_end_ms, tokens_delta, cards_delta, payload_json,
+  CREATED_DATE, LAST_UPDATE_DATE`;
+
+// Older builds committed each step of the timestamp rebuild separately. A retry
+// could even create an empty TEXT table and stamp the current version.
+function recoverSessionEvents(db: DatabaseSync): boolean {
+  if (
+    !db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='imm_session_events_new'")
+      .get()
+  ) {
+    return false;
+  }
+  const liveType = getColumnType(db, 'imm_session_events', 'ts_ms');
+  if (!liveType) {
+    db.exec('ALTER TABLE imm_session_events_new RENAME TO imm_session_events');
+  } else if (liveType === 'INTEGER') {
+    // The original still exists. Rebuild the copy from it in this transaction.
+    if (
+      db
+        .prepare(
+          `SELECT event_id, session_id FROM imm_session_events_new
+      EXCEPT SELECT event_id, session_id FROM imm_session_events LIMIT 1`,
+        )
+        .get()
+    ) {
+      throw new Error('The interrupted event copy contains events missing from the original.');
+    }
+    db.exec('DROP TABLE imm_session_events_new');
+  } else {
+    // A replacement table may have reused IDs starting at 1. Keep the original
+    // IDs and move only conflicting later events and their own subtitle links.
+    if (
+      db
+        .prepare(
+          `SELECT 1 FROM imm_session_events
+      JOIN imm_session_events_new USING(event_id, session_id) LIMIT 1`,
+        )
+        .get()
+    ) {
+      throw new Error(
+        'Cannot safely recover conflicting session events with the same session and event IDs.',
+      );
+    }
+    // Retention may have deleted the highest ID from either table. Check both
+    // sequences before remapping and include the moved rows before dropping the copy.
+    const highestEventId = `(SELECT MAX(id) FROM (
+      SELECT MAX(event_id) AS id FROM imm_session_events
+      UNION ALL SELECT MAX(event_id) FROM imm_session_events_new
+      UNION ALL SELECT seq FROM sqlite_sequence
+        WHERE name IN ('imm_session_events', 'imm_session_events_new')
+    ))`;
+    db.exec(`
+      CREATE TEMP TABLE event_id_moves AS
+        SELECT live.session_id, live.event_id,
+          ${highestEventId} + ROW_NUMBER() OVER (ORDER BY live.event_id) AS new_id
+        FROM imm_session_events live JOIN imm_session_events_new USING(event_id);
+      UPDATE imm_subtitle_lines AS line SET event_id = move.new_id
+        FROM event_id_moves AS move
+        WHERE line.event_id = move.event_id AND line.session_id = move.session_id;
+      UPDATE imm_session_events AS live SET event_id = move.new_id
+        FROM event_id_moves AS move WHERE live.event_id = move.event_id;
+      DROP TABLE temp.event_id_moves;
+      INSERT INTO imm_session_events(${rebuiltEventColumns})
+        SELECT ${rebuiltEventColumns} FROM imm_session_events_new;
+      UPDATE sqlite_sequence SET seq = ${highestEventId} WHERE name = 'imm_session_events';
+      DROP TABLE imm_session_events_new;
+    `);
+  }
+  return true;
+}
+
 function migrateSessionEventTimestampsToText(db: DatabaseSync): void {
   if (getColumnType(db, 'imm_session_events', 'ts_ms') === 'TEXT') {
     return;
@@ -256,17 +329,10 @@ function migrateSessionEventTimestampsToText(db: DatabaseSync): void {
   const lastUpdateExpr = hasColumn(db, 'imm_session_events', 'LAST_UPDATE_DATE')
     ? 'CAST(LAST_UPDATE_DATE AS TEXT)'
     : 'NULL';
-  const repairedTimestampExpr =
-    hasColumn(db, 'imm_session_events', 'CREATED_DATE') ||
-    hasColumn(db, 'imm_session_events', 'LAST_UPDATE_DATE')
-      ? `CASE
-        WHEN ts_ms < 0 AND COALESCE(CREATED_DATE, LAST_UPDATE_DATE) IS NOT NULL
-          THEN CAST(COALESCE(CREATED_DATE, LAST_UPDATE_DATE) AS TEXT)
-        ELSE CAST(ts_ms AS TEXT)
-      END`
-      : 'CAST(ts_ms AS TEXT)';
+  const repairedTimestampExpr = `CASE WHEN ts_ms < 0
+    THEN COALESCE(${createdDateExpr}, ${lastUpdateExpr}, CAST(ts_ms AS TEXT))
+    ELSE CAST(ts_ms AS TEXT) END`;
 
-  db.exec('PRAGMA foreign_keys = OFF');
   db.exec(`
     CREATE TABLE imm_session_events_new(
       event_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -285,20 +351,7 @@ function migrateSessionEventTimestampsToText(db: DatabaseSync): void {
     );
   `);
   db.exec(`
-    INSERT INTO imm_session_events_new(
-      event_id,
-      session_id,
-      ts_ms,
-      event_type,
-      line_index,
-      segment_start_ms,
-      segment_end_ms,
-      tokens_delta,
-      cards_delta,
-      payload_json,
-      CREATED_DATE,
-      LAST_UPDATE_DATE
-    )
+    INSERT INTO imm_session_events_new(${rebuiltEventColumns})
     SELECT
       event_id,
       session_id,
@@ -314,9 +367,11 @@ function migrateSessionEventTimestampsToText(db: DatabaseSync): void {
       ${lastUpdateExpr}
     FROM imm_session_events
   `);
+  db.exec(`UPDATE sqlite_sequence SET seq = MAX(seq, COALESCE(
+    (SELECT seq FROM sqlite_sequence WHERE name = 'imm_session_events'), 0))
+    WHERE name = 'imm_session_events_new'`);
   db.exec('DROP TABLE imm_session_events');
   db.exec('ALTER TABLE imm_session_events_new RENAME TO imm_session_events');
-  db.exec('PRAGMA foreign_keys = ON');
 }
 
 export function applyPragmas(db: DatabaseSync): void {
@@ -914,36 +969,25 @@ function migrateAnimeTableConstraints(db: DatabaseSync): void {
     sql: string;
   };
   if (LEGACY_TITLE_UNIQUE_RE.test(schema.sql) || LEGACY_MEDIA_KIND_CHECK_RE.test(schema.sql)) {
-    const foreignKeys = db.prepare('PRAGMA foreign_keys').get() as { foreign_keys: number };
     const sequence = db
       .prepare("SELECT seq FROM sqlite_sequence WHERE name = 'imm_anime'")
       .get() as { seq: number } | null;
-    db.exec('PRAGMA foreign_keys = OFF');
-    try {
-      db.exec('BEGIN IMMEDIATE');
-      db.exec(
-        schema.sql
-          .replace(
-            /CREATE TABLE (?:IF NOT EXISTS )?["`]?imm_anime["`]?/i,
-            'CREATE TABLE imm_anime_new',
-          )
-          .replace(LEGACY_TITLE_UNIQUE_RE, 'normalized_title_key TEXT NOT NULL')
-          .replace(LEGACY_MEDIA_KIND_CHECK_RE, ''),
-      );
-      db.exec(`INSERT INTO imm_anime_new SELECT * FROM imm_anime;
+    db.exec(
+      schema.sql
+        .replace(
+          /CREATE TABLE (?:IF NOT EXISTS )?["`]?imm_anime["`]?/i,
+          'CREATE TABLE imm_anime_new',
+        )
+        .replace(LEGACY_TITLE_UNIQUE_RE, 'normalized_title_key TEXT NOT NULL')
+        .replace(LEGACY_MEDIA_KIND_CHECK_RE, ''),
+    );
+    db.exec(`INSERT INTO imm_anime_new SELECT * FROM imm_anime;
         DROP TABLE imm_anime;
         ALTER TABLE imm_anime_new RENAME TO imm_anime;`);
-      if (sequence) {
-        db.prepare("UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'imm_anime'").run(
-          sequence.seq,
-        );
-      }
-      db.exec('COMMIT');
-    } catch (error) {
-      db.exec('ROLLBACK');
-      throw error;
-    } finally {
-      db.exec(`PRAGMA foreign_keys = ${foreignKeys.foreign_keys}`);
+    if (sequence) {
+      db.prepare("UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'imm_anime'").run(
+        sequence.seq,
+      );
     }
   }
   // v0.19.6 scoped titles per kind; anime and live-action now share one
@@ -973,12 +1017,44 @@ function classifyYoutubeChannels(db: DatabaseSync): void {
 }
 
 export function ensureSchema(db: DatabaseSync): void {
+  // SQLite ignores foreign_keys changes inside a transaction. Disable cascades
+  // before taking the writer lock, then read the version only under that lock.
+  const { foreign_keys } = db.prepare('PRAGMA foreign_keys').get() as { foreign_keys: number };
+  db.exec('PRAGMA foreign_keys = OFF');
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      applySchema(db);
+      db.exec('COMMIT');
+    } catch (error) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // SQLite may already have rolled back the transaction.
+      }
+      throw error;
+    }
+  } finally {
+    db.exec(`PRAGMA foreign_keys = ${foreign_keys}`);
+  }
+}
+
+function applySchema(db: DatabaseSync): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS imm_schema_version (
       schema_version INTEGER PRIMARY KEY,
       applied_at_ms TEXT NOT NULL
     );
   `);
+  const currentVersion = db
+    .prepare('SELECT schema_version FROM imm_schema_version ORDER BY schema_version DESC LIMIT 1')
+    .get() as { schema_version: number } | undefined;
+  if (currentVersion && currentVersion.schema_version > SCHEMA_VERSION) {
+    throw new Error(
+      `Database schema ${currentVersion.schema_version} requires a newer version of SubMiner.`,
+    );
+  }
+  const recoveredEvents = recoverSessionEvents(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS imm_rollup_state(
       state_key TEXT PRIMARY KEY,
@@ -990,10 +1066,7 @@ export function ensureSchema(db: DatabaseSync): void {
     VALUES ('last_rollup_sample_ms', 0)
     ON CONFLICT(state_key) DO NOTHING
   `);
-  const currentVersion = db
-    .prepare('SELECT schema_version FROM imm_schema_version ORDER BY schema_version DESC LIMIT 1')
-    .get() as { schema_version: number } | null;
-  if (currentVersion?.schema_version === SCHEMA_VERSION) {
+  if (!recoveredEvents && currentVersion?.schema_version === SCHEMA_VERSION) {
     classifyYoutubeChannels(db);
     ensureLexicalDailyRollupTables(db);
     ensureLifetimeSummaryTables(db);
@@ -1298,22 +1371,24 @@ export function ensureSchema(db: DatabaseSync): void {
     addColumnIfMissing(db, 'imm_monthly_rollups', 'LAST_UPDATE_DATE', 'TEXT');
 
     const migratedAtMs = toDbTimestamp(nowMs());
-    db.prepare(
-      `
+    if (hasColumn(db, 'imm_videos', 'created_at_ms'))
+      db.prepare(
+        `
         UPDATE imm_videos
         SET
           CREATED_DATE = COALESCE(CREATED_DATE, created_at_ms),
           LAST_UPDATE_DATE = COALESCE(LAST_UPDATE_DATE, created_at_ms)
       `,
-    ).run();
-    db.prepare(
-      `
+      ).run();
+    if (hasColumn(db, 'imm_sessions', 'created_at_ms'))
+      db.prepare(
+        `
         UPDATE imm_sessions
         SET
           CREATED_DATE = COALESCE(CREATED_DATE, started_at_ms),
           LAST_UPDATE_DATE = COALESCE(LAST_UPDATE_DATE, created_at_ms)
       `,
-    ).run();
+      ).run();
     db.prepare(
       `
         UPDATE imm_session_telemetry
@@ -1577,6 +1652,19 @@ export function ensureSchema(db: DatabaseSync): void {
   migrateAnimeTableConstraints(db);
   classifyYoutubeChannels(db);
   migrateSessionEventTimestampsToText(db);
+  if (
+    recoveredEvents &&
+    (db.prepare('PRAGMA foreign_key_check(imm_session_events)').get() ||
+      db
+        .prepare(
+          `SELECT 1 FROM imm_subtitle_lines AS line
+      LEFT JOIN imm_session_events AS event USING(event_id, session_id)
+      WHERE line.event_id IS NOT NULL AND event.event_id IS NULL LIMIT 1`,
+        )
+        .get())
+  ) {
+    throw new Error('Recovered session events have broken session or subtitle links.');
+  }
 
   ensureLexicalDailyRollupTables(db);
   ensureLifetimeSummaryTables(db);

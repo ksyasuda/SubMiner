@@ -26,6 +26,11 @@ together. The [trends guide](./stats-trends-data-flow.md) explains chart aggrega
 - [Tracker startup](../../src/core/services/immersion-tracker-service.ts) opens storage,
   prepares statements and reconciles interrupted sessions. [Storage](../../src/core/services/immersion-tracker/storage.ts)
   owns `ensureSchema`, `imm_schema_version`, indexes, upgrade steps and queued writes.
+  Schema setup takes a SQLite writer lock before reading the version. Keep upgrades,
+  repairs and the version marker in that transaction. Table rebuilds rely on the
+  outer scope to disable foreign key cascades and restore the connection setting.
+  Startup checks for interrupted event copies even on current databases. If both
+  histories use the same session and event ID, recovery stops with both tables intact.
   Check both a fresh database and an upgrade with existing records. Revisit snapshot
   compatibility when changing columns used by sync.
 - [Retention](../../src/core/services/immersion-tracker/maintenance.ts) prunes raw events,
