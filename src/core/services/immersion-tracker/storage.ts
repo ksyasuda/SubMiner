@@ -233,6 +233,10 @@ function dropColumnIfExists(db: DatabaseSync, tableName: string, columnName: str
   }
 }
 
+const rebuiltEventColumns = `event_id, session_id, ts_ms, event_type, line_index,
+  segment_start_ms, segment_end_ms, tokens_delta, cards_delta, payload_json,
+  CREATED_DATE, LAST_UPDATE_DATE`;
+
 // Older builds committed each step of the timestamp rebuild separately. A retry
 // could even create an empty TEXT table and stamp the current version.
 function recoverSessionEvents(db: DatabaseSync): boolean {
@@ -274,12 +278,18 @@ function recoverSessionEvents(db: DatabaseSync): boolean {
         'Cannot safely recover conflicting session events with the same session and event IDs.',
       );
     }
+    // Retention may have deleted the highest ID from either table. Check both
+    // sequences before remapping and include the moved rows before dropping the copy.
+    const highestEventId = `(SELECT MAX(id) FROM (
+      SELECT MAX(event_id) AS id FROM imm_session_events
+      UNION ALL SELECT MAX(event_id) FROM imm_session_events_new
+      UNION ALL SELECT seq FROM sqlite_sequence
+        WHERE name IN ('imm_session_events', 'imm_session_events_new')
+    ))`;
     db.exec(`
       CREATE TEMP TABLE event_id_moves AS
         SELECT live.session_id, live.event_id,
-          MAX((SELECT MAX(event_id) FROM imm_session_events),
-              (SELECT MAX(event_id) FROM imm_session_events_new))
-            + ROW_NUMBER() OVER (ORDER BY live.event_id) AS new_id
+          ${highestEventId} + ROW_NUMBER() OVER (ORDER BY live.event_id) AS new_id
         FROM imm_session_events live JOIN imm_session_events_new USING(event_id);
       UPDATE imm_subtitle_lines AS line SET event_id = move.new_id
         FROM event_id_moves AS move
@@ -287,9 +297,9 @@ function recoverSessionEvents(db: DatabaseSync): boolean {
       UPDATE imm_session_events AS live SET event_id = move.new_id
         FROM event_id_moves AS move WHERE live.event_id = move.event_id;
       DROP TABLE temp.event_id_moves;
-      INSERT INTO imm_session_events SELECT * FROM imm_session_events_new;
-      UPDATE sqlite_sequence SET seq = MAX(seq, (SELECT MAX(event_id) FROM imm_session_events))
-        WHERE name = 'imm_session_events' AND EXISTS (SELECT 1 FROM imm_session_events);
+      INSERT INTO imm_session_events(${rebuiltEventColumns})
+        SELECT ${rebuiltEventColumns} FROM imm_session_events_new;
+      UPDATE sqlite_sequence SET seq = ${highestEventId} WHERE name = 'imm_session_events';
       DROP TABLE imm_session_events_new;
     `);
   }
@@ -341,20 +351,7 @@ function migrateSessionEventTimestampsToText(db: DatabaseSync): void {
     );
   `);
   db.exec(`
-    INSERT INTO imm_session_events_new(
-      event_id,
-      session_id,
-      ts_ms,
-      event_type,
-      line_index,
-      segment_start_ms,
-      segment_end_ms,
-      tokens_delta,
-      cards_delta,
-      payload_json,
-      CREATED_DATE,
-      LAST_UPDATE_DATE
-    )
+    INSERT INTO imm_session_events_new(${rebuiltEventColumns})
     SELECT
       event_id,
       session_id,
