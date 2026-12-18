@@ -249,6 +249,9 @@ test('failed v28 commit leaves the old Home cache and unversioned catalog retrya
       CREATE TRIGGER fail_upgrade BEFORE INSERT ON imm_schema_version WHEN NEW.schema_version=28
         BEGIN SELECT RAISE(ABORT,'interrupted upgrade'); END;`);
     assert.throws(() => ensureSchema(db, file), /interrupted upgrade/);
+    assert.ok(
+      db.prepare("SELECT 1 FROM pragma_table_info('imm_videos') WHERE name='created_at_ms'").get(),
+    );
     assert.equal(db.prepare("SELECT 1 FROM library_titles WHERE key='other'").get(), undefined);
     assert.equal(
       db.prepare('SELECT 1 FROM imm_schema_version WHERE schema_version=28').get(),

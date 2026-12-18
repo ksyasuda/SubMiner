@@ -14,7 +14,7 @@ function columns(db: DatabaseSync, table: string) {
 }
 
 function legacySource(db: DatabaseSync, file?: string) {
-  if (!file || !existsSync(file)) return db;
+  if (!file || !existsSync(file)) return null;
   const main = db.prepare("SELECT file FROM pragma_database_list WHERE name='main'").get() as {
     file: string;
   };
@@ -82,50 +82,27 @@ function retireHome(source: DatabaseSync) {
     DROP TABLE IF EXISTS folders; DROP TABLE IF EXISTS preferences; DROP TABLE IF EXISTS files;`);
 }
 
-export function migrateLibrary(
+export function withLegacyHome(
   db: DatabaseSync,
   legacyHomePath: string | undefined,
-  recordVersion?: () => void,
+  applySchema: (source: DatabaseSync | null) => boolean,
 ) {
   const source = legacySource(db, legacyHomePath);
+  if (!source || source === db) {
+    applySchema(source);
+    return;
+  }
   let sourceLocked = false;
   try {
     // Serialize imports from a separate profile cache across app processes.
-    if (source !== db && columns(source, 'metadata').size) {
+    if (columns(source, 'metadata').size) {
       source.exec('PRAGMA busy_timeout=2500; BEGIN IMMEDIATE');
       sourceLocked = true;
     }
-    const fields =
-      legacyHomePath && existsSync(legacyHomePath)
-        ? columns(source, 'metadata')
-        : new Set<string>();
-    const hasHome =
-      fields.has('key') && fields.has('data') && (fields.has('expires') || fields.has('retryAt'));
-    if (
-      !recordVersion &&
-      !hasHome &&
-      db.prepare("SELECT 1 FROM sqlite_master WHERE name='library_revision'").get()
-    ) {
-      // Early v28 profiles already have the catalog. Preserve the index and overrides.
-      db.exec(WATCHING_DISMISSALS_SCHEMA + EPISODE_TITLES_SCHEMA + HOME_PATH_INDEX);
-      return;
-    }
-
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      ensureLibrarySchema(db);
-      if (hasHome) importHome(db, source, fields);
-      reconcileLibrary(db);
-      if (hasHome && source === db) retireHome(source);
-      recordVersion?.();
-      db.exec('COMMIT');
-    } catch (error) {
-      db.exec('ROLLBACK');
-      throw error;
-    }
+    const imported = applySchema(sourceLocked ? source : null);
     // A separate file cannot share the WAL commit. Retire it only after success.
     // If interrupted, importing again preserves existing choices and hashes.
-    if (hasHome && source !== db) {
+    if (imported) {
       retireHome(source);
       source.exec('COMMIT');
       sourceLocked = false;
@@ -137,6 +114,33 @@ export function migrateLibrary(
     }
   } finally {
     if (sourceLocked) source.exec('ROLLBACK');
-    if (source !== db) source.close();
+    source.close();
   }
+}
+
+// Runs inside the tracker transaction. Report whether the legacy cache can be
+// retired once that transaction commits.
+export function migrateLibrary(
+  db: DatabaseSync,
+  source: DatabaseSync | null,
+  upgrading: boolean,
+): boolean {
+  const fields = source ? columns(source, 'metadata') : new Set<string>();
+  const hasHome =
+    fields.has('key') && fields.has('data') && (fields.has('expires') || fields.has('retryAt'));
+  if (
+    !upgrading &&
+    !hasHome &&
+    db.prepare("SELECT 1 FROM sqlite_master WHERE name='library_revision'").get()
+  ) {
+    // Early v28 profiles already have the catalog. Preserve the index and overrides.
+    db.exec(WATCHING_DISMISSALS_SCHEMA + EPISODE_TITLES_SCHEMA + HOME_PATH_INDEX);
+    return false;
+  }
+
+  ensureLibrarySchema(db);
+  if (source && hasHome) importHome(db, source, fields);
+  reconcileLibrary(db);
+  if (hasHome && source === db) retireHome(db);
+  return hasHome;
 }

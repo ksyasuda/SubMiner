@@ -26,6 +26,11 @@ together. The [trends guide](./stats-trends-data-flow.md) explains chart aggrega
 - [Tracker startup](../../src/core/services/immersion-tracker-service.ts) opens storage,
   prepares statements and reconciles interrupted sessions. [Storage](../../src/core/services/immersion-tracker/storage.ts)
   owns `ensureSchema`, `imm_schema_version`, indexes, upgrade steps and queued writes.
+  Schema setup takes a SQLite writer lock before reading the version. Keep upgrades,
+  repairs and the version marker in that transaction. Table rebuilds rely on the
+  outer scope to disable foreign key cascades and restore the connection setting.
+  Startup checks for interrupted event copies even on current databases. If both
+  histories use the same session and event ID, recovery stops with both tables intact.
   Check both a fresh database and an upgrade with existing records. Revisit snapshot
   compatibility when changing columns used by sync.
 - [Retention](../../src/core/services/immersion-tracker/maintenance.ts) prunes raw events,
@@ -43,8 +48,10 @@ together. The [trends guide](./stats-trends-data-flow.md) explains chart aggrega
 
 Schema 28 shares a [catalog](../../src/core/services/immersion-tracker/library-catalog.ts)
 between Home and Stats. [Migration](../../src/core/services/immersion-tracker/library-migration.ts)
-imports the legacy Home cache before retiring its tables. Home keeps its folder and file
-index in `home_*`. On Windows, schema initialization creates a case-insensitive
+imports the legacy Home cache in the tracker upgrade transaction. If the cache
+is in a separate file, migration holds its writer lock until the tracker commits
+and only then retires the old tables. Home keeps its folder and file index in
+`home_*`. On Windows, schema initialization creates a case-insensitive
 path index even when Stats opens the database first. The `library_*` tables hold series and season matches, local episode
 titles, poster references and bindings to Stats entries. Home checks `library_revision`
 inside the write transaction before publishing scan results or background lookups.
