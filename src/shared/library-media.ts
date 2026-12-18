@@ -125,7 +125,8 @@ export function localEpisodeLabel(ep: {
   const stem = file.replace(/\.[^.]+$/, '');
   // Prefer an explicit episode marker over a release's absolute episode number.
   const match =
-    /\bS\d+E(\d+)\s*[-–]\s*(?:\d+ - )?(.+)/i.exec(stem) ?? /(?:^| - )(\d+) [-–] (.+)/.exec(stem);
+    /\bS\d+E(\d+)\s*[-–]\s*(?:\d{1,4}\s+[-–]\s+)?(.+)/i.exec(stem) ??
+    /(?:^| - )(\d+) [-–] (.+)/.exec(stem);
   if (!match || Number(match[1]) !== ep.episode) return;
   // A leading bracket can be part of the title, as in "[DEBUT STREAM] …".
   const title = match[2]!.trim();

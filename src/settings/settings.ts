@@ -140,9 +140,24 @@ function setFieldError(path: string, message: string | null): void {
   syncSaveButton();
 }
 
+function syncJellyfinCastSwitch(): void {
+  const path = 'jellyfin.autoCastToThisComputer';
+  const label = dom.settingsContent.querySelector<HTMLLabelElement>(
+    `[data-config-path="${path}"] .switch-control`,
+  );
+  const input = label?.querySelector('input');
+  if (!label || !input) return;
+  const server = valueForPath('jellyfin.serverUrl');
+  input.disabled =
+    !valueForPath('jellyfin.enabled') || typeof server !== 'string' || !server.trim();
+  input.checked = !input.disabled && Boolean(valueForPath(path));
+  label.title = input.disabled ? 'Set up Jellyfin to enable automatic casting.' : '';
+}
+
 function updateDraft(path: string, value: ConfigSettingsSnapshotValue): void {
   if (!state.draft) return;
   setDraftValue(state.draft, path, value);
+  if (path === 'jellyfin.enabled' || path === 'jellyfin.serverUrl') syncJellyfinCastSwitch();
   syncSaveButton();
 }
 
@@ -204,6 +219,7 @@ function renderCategoryNav(snapshot: ConfigSettingsSnapshot): void {
 
 function renderField(field: ConfigSettingsField): HTMLElement {
   const row = createElement('article', 'field-row');
+  row.dataset.configPath = field.configPath;
   const header = createElement('div', 'field-copy');
   const label = createElement('h3');
   const labelText = createElement('span', 'field-title-text');
@@ -374,6 +390,7 @@ function render(): void {
   renderCategoryNav(snapshot);
   renderWarnings(snapshot);
   renderSettingsContent(snapshot);
+  syncJellyfinCastSwitch();
   syncSaveButton();
 }
 

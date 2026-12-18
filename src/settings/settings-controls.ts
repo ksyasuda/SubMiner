@@ -192,13 +192,7 @@ export function renderControl(
     const label = createElement('label', 'switch-control');
     const input = createElement('input') as HTMLInputElement;
     input.type = 'checkbox';
-    if (field.configPath === 'jellyfin.autoCastToThisComputer') {
-      const server = context.valueForPath('jellyfin.serverUrl');
-      input.disabled =
-        !context.valueForPath('jellyfin.enabled') || typeof server !== 'string' || !server.trim();
-      if (input.disabled) label.title = 'Set up Jellyfin to enable automatic casting.';
-    }
-    input.checked = !input.disabled && Boolean(value);
+    input.checked = Boolean(value);
     input.addEventListener('change', () => context.updateDraft(field.configPath, input.checked));
     const track = createElement('span', 'switch-track');
     label.append(input, track);

@@ -190,11 +190,11 @@ export async function loadTitles(
         // independent confirmation from a locally titled copy.
         if (!link.manual && overlapping) {
           const labels = group.flatMap((ep) => ep.label || []);
-          const expected = normalizeTitleIdentity(name);
+          const expected = episodeKey(name);
           if (
             !expected ||
             !labels.length ||
-            !labels.every((label) => normalizeTitleIdentity(label) === expected)
+            !labels.every((label) => episodeKey(label) === expected)
           )
             continue;
         }

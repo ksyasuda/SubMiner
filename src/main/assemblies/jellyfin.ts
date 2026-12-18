@@ -47,7 +47,7 @@ import { createJellyfinSubtitleCacheIo } from '../runtime/jellyfin-subtitle-cach
 import {
   clearJellyfinAuthSessionAndRefreshTray as clearJellyfinAuthSessionAndRefreshTrayRuntime,
   isJellyfinConfiguredForTray,
-  toggleJellyfinDiscoveryFromTray,
+  createJellyfinTrayDiscovery,
 } from '../runtime/jellyfin-tray-discovery';
 import { resolveMpvExecutablePath, spawnMpvProcess } from '../runtime/mpv-process';
 import type { createOverlayNotificationsRuntime } from '../runtime/overlay-notifications-runtime';
@@ -131,7 +131,7 @@ export function createJellyfinAssembly(deps: JellyfinAssemblyDeps) {
   });
 
   let jellyfinPlayQuitOnDisconnectArmed = false;
-  let discoveryPaused = false;
+  const discovery = createJellyfinTrayDiscovery(getJellyfinTrayDiscoveryDeps);
   let activeJellyfinRemotePlayback: ActiveJellyfinRemotePlaybackState | null = null;
   let jellyfinRemoteLastProgressAtMs = 0;
   let jellyfinMpvAutoLaunchInFlight: Promise<boolean> | null = null;
@@ -353,7 +353,7 @@ export function createJellyfinAssembly(deps: JellyfinAssemblyDeps) {
       logWarn: (message) => logger.warn(message),
     },
     startJellyfinRemoteSessionMainDeps: {
-      isDiscoveryPaused: () => discoveryPaused,
+      isDiscoveryPaused: discovery.isPaused,
       getCurrentSession: () => appState.jellyfinRemoteSession,
       setCurrentSession: (session) => {
         appState.jellyfinRemoteSession = session as typeof appState.jellyfinRemoteSession;
@@ -492,10 +492,7 @@ export function createJellyfinAssembly(deps: JellyfinAssemblyDeps) {
       };
     },
     isConfiguredForTray: () => isJellyfinConfiguredForTray(getJellyfinTrayDiscoveryDeps()),
-    toggleDiscovery: (desiredActive: boolean) => {
-      discoveryPaused = !desiredActive;
-      return toggleJellyfinDiscoveryFromTray(getJellyfinTrayDiscoveryDeps(), { desiredActive });
-    },
+    toggleDiscovery: discovery.toggle,
     getActivePlayback: () => activeJellyfinRemotePlayback,
     /**
      * Called with each new mpv path: takes over a queued Jellyfin episode mpv started from its

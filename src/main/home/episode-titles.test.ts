@@ -31,6 +31,15 @@ test('placeholder labels yield to real filename titles or leave the episode unti
   assert.equal(localEpisodeLabel({ ...episode, label: 'Episode 2' }), 'Pilot');
   assert.equal(localEpisodeLabel({ ...episode, label: 'Episode 2 Returns' }), 'Episode 2 Returns');
   assert.equal(localEpisodeLabel({ episode: 2, path: '02 - TBA.mkv' }), undefined);
+  assert.equal(
+    localEpisodeLabel({ episode: 1, path: 'S02E01 - 013 – Valentines Day.mkv' }),
+    'Valentines Day',
+  );
+  assert.equal(
+    localEpisodeLabel({ episode: 2, path: 'S02E01 - 013 – Valentines Day.mkv' }),
+    undefined,
+  );
+  assert.equal(localEpisodeLabel({ episode: 1, path: 'S02E01 - 24 Hours.mkv' }), '24 Hours');
 });
 
 test('one search per series, one call per incomplete season, and no calls after restart or in local mode', async () => {
@@ -249,6 +258,12 @@ test('a missing TMDB season can use consistent absolute numbers confirmed by loc
   assert.equal(match?.season, 1);
   assert.equal(match?.firstEpisode, 13);
   assert.deepEqual(match?.titles, { 2: 'Winter' });
+
+  const copy = { ...show.episodes[0]!, path: 'S02E01 - 013 - TBA.mkv', label: undefined };
+  const overlapping: Show = { ...show, episodes: [...show.episodes, copy], episodeTitles: {} };
+  await resolve(overlapping, client);
+  // Only the first episode has a titled copy to confirm the match.
+  assert.deepEqual(overlapping.episodeTitles?.[2]?.titles, { 1: "Valentine's Day" });
 
   show.episodes.push({ ...show.episodes[1]!, episode: 3, path: 'S02E03 - 016 - TBA.mkv' });
   await resolve(show, client);

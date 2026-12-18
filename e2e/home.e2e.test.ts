@@ -326,14 +326,17 @@ test(
         await main.evaluate(`${youtubeView}.webContents.getURL()`),
         'https://www.youtube.com/',
       );
-      await youtube.evaluate("document.querySelector('a').focus()");
-      for (const type of ['keyDown', 'keyUp'])
-        await youtube.send('Input.dispatchKeyEvent', {
+      // Shift-click the link directly. Keyboard focus can still be moving between embedded tabs.
+      const link = await youtube.evaluate<{ x: number; y: number }>(`(() => {
+        const box = document.querySelector('a').getBoundingClientRect();
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      })()`);
+      for (const type of ['mousePressed', 'mouseReleased'])
+        await youtube.send('Input.dispatchMouseEvent', {
           type,
-          key: 'Enter',
-          code: 'Enter',
-          windowsVirtualKeyCode: 13,
-          text: type === 'keyDown' ? '\r' : '',
+          ...link,
+          button: 'left',
+          clickCount: 1,
           modifiers: 8,
         });
       await youtube.waitFor(
@@ -671,12 +674,37 @@ test(
         ),
         true,
       );
-      await settings.evaluate(`searchInput.value = 'Automatically cast to this computer';
+      await settings.evaluate(`searchInput.value = 'Jellyfin';
         searchInput.dispatchEvent(new Event('input'))`);
-      assert.ok(
-        await settings.evaluate(
-          "document.querySelector('.field-row input:disabled:not(:checked)') !== null",
-        ),
+      assert.deepEqual(
+        await settings.evaluate(`(() => {
+          const field = name => document.querySelector('[data-config-path="jellyfin.' + name + '"] input');
+          const cast = field('autoCastToThisComputer');
+          const enabled = field('enabled');
+          const server = field('serverUrl');
+          const state = () => [cast.disabled, cast.checked, Boolean(cast.closest('label').title)];
+          const initial = state();
+          server.focus();
+          server.value = 'https://media.example';
+          server.dispatchEvent(new Event('input'));
+          const configured = state();
+          const keptFocus = document.activeElement === server;
+          enabled.click();
+          const disabled = state();
+          enabled.click();
+          const restored = state();
+          server.value = '';
+          server.dispatchEvent(new Event('input'));
+          return { initial, configured, keptFocus, disabled, restored, cleared: state() };
+        })()`),
+        {
+          initial: [true, false, true],
+          configured: [false, true, false],
+          keptFocus: true,
+          disabled: [true, false, true],
+          restored: [false, true, false],
+          cleared: [true, false, true],
+        },
       );
       await settings.evaluate(`searchInput.value = 'Pause Video On Hover - Subtitles';
         searchInput.dispatchEvent(new Event('input'));
