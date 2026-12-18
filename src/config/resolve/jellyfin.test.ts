@@ -5,6 +5,20 @@ import * as path from 'node:path';
 import { createResolveContext } from './context';
 import { applyIntegrationConfig } from './integrations';
 
+test('configured Jellyfin defaults to automatic casting and respects an opt-out', () => {
+  for (const value of [undefined, false, true]) {
+    const { context } = createResolveContext({
+      jellyfin: {
+        enabled: true,
+        serverUrl: 'https://media.example',
+        autoCastToThisComputer: value,
+      },
+    });
+    applyIntegrationConfig(context);
+    assert.equal(context.resolved.jellyfin.autoCastToThisComputer, value ?? true);
+  }
+});
+
 test('jellyfin directPlayContainers are normalized', () => {
   const { context } = createResolveContext({
     jellyfin: {

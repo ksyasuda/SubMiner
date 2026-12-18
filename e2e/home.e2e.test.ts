@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import test from 'node:test';
+import { WebSocketServer } from 'ws';
 import { Database } from '../src/core/services/immersion-tracker/sqlite';
 import { listCdpTargets } from './harness/cdp';
 import { startE2eSession } from './harness/session';
@@ -16,10 +17,38 @@ test(
   async () => {
     let authorizations = 0;
     let redirectOffServer = true;
+    let deviceId = '';
+    let advertised = false;
     const server = createServer((request, response) => {
       const auth = request.headers.authorization ?? '';
+      if (request.url?.startsWith('/media/Sessions?') && auth.includes('Token="fixture-web"')) {
+        response.end(
+          JSON.stringify(
+            advertised
+              ? [
+                  {
+                    Id: 'fixture-player',
+                    DeviceId: deviceId,
+                    Client: 'SubMiner',
+                    UserId: 'fixture-user',
+                    SupportsRemoteControl: true,
+                  },
+                ]
+              : [],
+          ),
+        );
+        return;
+      }
       if (request.method === 'POST') {
         response.setHeader('content-type', 'application/json');
+        if (
+          request.url === '/media/Sessions/Capabilities/Full' &&
+          auth.includes('Token="fixture-app"')
+        ) {
+          advertised = true;
+          response.writeHead(204).end();
+          return;
+        }
         if (request.url === '/media/QuickConnect/Initiate' && !auth.includes('Token=')) {
           response.end(JSON.stringify({ Code: '123456', Secret: 'private-challenge' }));
           return;
@@ -71,8 +100,13 @@ test(
         const server=JSON.parse(localStorage.jellyfin_credentials).Servers[0];
         if(server.UserId==='fixture-user' && server.AccessToken==='fixture-web' &&
           server.Id==='fixture-server' && server.ManualAddress===location.origin+'/media'
-          && localStorage._deviceId2) document.title='Jellyfin fixture';
+          && localStorage._deviceId2 && localStorage.autocastPlayerId==='fixture-player')
+          document.title='Jellyfin fixture';
       </script>`);
+    });
+    const sockets = new WebSocketServer({ server, path: '/media/socket' });
+    sockets.on('connection', (_, request) => {
+      deviceId = new URL(request.url!, 'http://fixture').searchParams.get('deviceId') ?? '';
     });
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -90,8 +124,6 @@ test(
         jellyfin: {
           enabled: true,
           serverUrl,
-          remoteControlEnabled: false,
-          remoteControlAutoConnect: false,
         },
       },
     }).catch((error) => {
@@ -108,6 +140,9 @@ test(
       const homePage = 'home/index.html';
       const targets = await listCdpTargets(session.cdpPort);
       assert.ok(!targets.some((target) => target.url.includes(homePage)));
+      await waitUntil(() => advertised && deviceId.length > 0, {
+        description: 'signed-in startup advertises the local cast target before Home opens',
+      });
       await session.runAppCommand('--start', '--background');
       const home = await session.openPage(homePage);
       const main = await session.mainProcess();
@@ -194,7 +229,7 @@ test(
       const web = await session.openPage(serverUrl + 'web/');
       assert.equal(authorizations, 2);
       await web.waitFor("document.title === 'Jellyfin fixture'", {
-        description: 'Jellyfin reads the Quick Connect session on initial load',
+        description: 'Jellyfin reads the Quick Connect session and local player on initial load',
       });
       assert.equal(await web.evaluate('typeof window.require'), 'undefined');
       const homeWindow =
@@ -571,6 +606,7 @@ test(
         db.close();
       }
     } finally {
+      sockets.close();
       server.close();
       server.closeAllConnections();
       await session.dispose();
@@ -634,6 +670,13 @@ test(
           "window.configSettingsAPI.ankiSetup({ action: 'discover' }).then(result => result.ok)",
         ),
         true,
+      );
+      await settings.evaluate(`searchInput.value = 'Automatically cast to this computer';
+        searchInput.dispatchEvent(new Event('input'))`);
+      assert.ok(
+        await settings.evaluate(
+          "document.querySelector('.field-row input:disabled:not(:checked)') !== null",
+        ),
       );
       await settings.evaluate(`searchInput.value = 'Pause Video On Hover - Subtitles';
         searchInput.dispatchEvent(new Event('input'));

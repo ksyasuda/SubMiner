@@ -85,8 +85,9 @@ export function attachJellyfinTab(
   }
   function refresh(force = false) {
     const next = webTarget(getConfig());
-    if (!force && next?.key === target?.key) return;
-    if (next?.key !== target?.key) dispose();
+    const changed = next?.key !== target?.key || next?.castSession !== target?.castSession;
+    if (!force && !changed) return;
+    if (changed) dispose();
     target = next;
     if (!target) selected = false;
     emit({ type: 'jellyfin', enabled: Boolean(target) });

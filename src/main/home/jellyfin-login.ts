@@ -1,13 +1,15 @@
 import { createHash } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createAuthorizationHeader, type JellyfinClientInfo } from '../../core/services/jellyfin';
 import type { JellyfinStoredSession } from '../../core/services/jellyfin-token-store';
 
 export type JellyfinWebConfig = {
   config: { enabled: boolean; serverUrl: string } & Partial<JellyfinStoredSession>;
   client: JellyfinClientInfo;
+  castSession?: { isConnected: () => boolean } | null;
 };
 
-export function webTarget({ config, client }: JellyfinWebConfig) {
+export function webTarget({ config, client, castSession }: JellyfinWebConfig) {
   if (!config.enabled || !URL.canParse(config.serverUrl)) return null;
   const url = new URL(config.serverUrl);
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
@@ -20,10 +22,51 @@ export function webTarget({ config, client }: JellyfinWebConfig) {
   const key = createHash('sha256')
     .update(JSON.stringify([base, userId, accessToken]))
     .digest('hex');
-  return { url: url.href, base, key, client, accessToken, userId };
+  return { url: url.href, base, key, client, accessToken, userId, castSession };
 }
 
 type Target = NonNullable<ReturnType<typeof webTarget>>;
+
+// Jellyfin Web saves the server's session ID as its default player. Wait briefly
+// for discovery to advertise, but keep the tab usable if casting is unavailable.
+async function findCastPlayer(
+  { base, client, castSession, userId }: Target,
+  authorization: string,
+  abort: AbortSignal,
+  request: typeof fetch,
+): Promise<string | undefined> {
+  if (!castSession || !userId) return;
+  const signal = AbortSignal.any([abort, AbortSignal.timeout(3000)]);
+  const query = new URLSearchParams({ ControllableByUserId: userId, DeviceId: client.deviceId });
+  try {
+    for (const wait of [0, 150, 300, 600, 1000]) {
+      if (wait) await delay(wait, undefined, { signal });
+      if (!castSession.isConnected()) continue;
+      const response = await request(`${base}/Sessions?${query}`, {
+        headers: { Authorization: authorization },
+        redirect: 'error',
+        signal,
+      });
+      if (!response.ok) return;
+      const sessions: Record<string, unknown>[] = await response.json();
+      if (!Array.isArray(sessions)) return;
+      for (const session of sessions) {
+        if (
+          session?.DeviceId === client.deviceId &&
+          session.Client === client.clientName &&
+          session.UserId === userId &&
+          session.SupportsRemoteControl !== false &&
+          typeof session.Id === 'string' &&
+          session.Id &&
+          castSession.isConnected()
+        )
+          return session.Id;
+      }
+    }
+  } catch {
+    // Discovery can time out independently of a successful web login.
+  }
+}
 
 // Only approve a challenge we obtained directly from the configured server.
 // No codes, secrets or destinations come from the embedded page.
@@ -49,11 +92,17 @@ export async function webLogin(target: Target, abort: AbortSignal, request = fet
       body,
     });
   }
-  function credentials(serverId: string, id: string, token: string, deviceId: string) {
+  async function credentials(serverId: string, id: string, token: string, deviceId: string) {
     if (!id || !serverId || !token || (userId && userId !== id))
       throw new Error('Unexpected Jellyfin session');
     return {
       deviceId,
+      castPlayerId: await findCastPlayer(
+        target,
+        createAuthorizationHeader(webClient, token),
+        abort,
+        request,
+      ),
       server: {
         Id: serverId,
         UserId: id,
@@ -72,7 +121,14 @@ export async function webLogin(target: Target, abort: AbortSignal, request = fet
     if (me.status === 401 || me.status === 403) return null;
     if (!me.ok) throw new Error('Could not verify Jellyfin session');
     const user = (await me.json()) as { ServerId: string; Id: string };
-    return credentials(user.ServerId, user.Id, accessToken, client.deviceId);
+    // Jellyfin Web excludes its own device ID from the cast menu, even
+    // when it shares the app's token instead of using Quick Connect.
+    return credentials(
+      user.ServerId,
+      user.Id,
+      accessToken,
+      target.castSession ? webClient.deviceId : client.deviceId,
+    );
   }
   if (!init.ok) throw new Error('Could not start Jellyfin Quick Connect');
   const challenge = (await init.json()) as { Code: string; Secret: string };

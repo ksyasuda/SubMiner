@@ -756,6 +756,11 @@ code {
     background 140ms ease;
 }
 
+.switch-control input:disabled + .switch-track {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
 .switch-control input:checked + .switch-track {
   border-color: rgba(138, 173, 244, 0.6);
   background: rgba(138, 173, 244, 0.3);

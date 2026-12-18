@@ -178,10 +178,6 @@ import { refreshManagedCommandLineLauncher } from './main/runtime/command-line-l
 import { applyLoginShellPath } from './main/runtime/login-shell-path';
 import { createWindowsMpvLaunchDeps, launchWindowsMpv } from './main/runtime/windows-mpv-launch';
 import {
-  isJellyfinConfiguredForTray as isJellyfinConfiguredForTrayRuntime,
-  toggleJellyfinDiscoveryFromTray as toggleJellyfinDiscoveryFromTrayRuntime,
-} from './main/runtime/jellyfin-tray-discovery';
-import {
   shouldEnsureTrayOnStartupForInitialArgs,
   shouldQuitOnWindowAllClosedForTrayState,
 } from './main/runtime/startup-tray-policy';
@@ -853,12 +849,9 @@ const tray = createTrayAssembly({
       void exportLogsFromTray();
     },
     openJellyfinSetupWindow: () => jellyfin.openJellyfinSetupWindow(),
-    isJellyfinConfigured: () => isJellyfinConfiguredForTrayRuntime(jellyfin.getTrayDiscoveryDeps()),
+    isJellyfinConfigured: () => jellyfin.isConfiguredForTray(),
     isJellyfinDiscoveryActive: () => Boolean(appState.jellyfinRemoteSession),
-    toggleJellyfinDiscovery: (checked: boolean) =>
-      toggleJellyfinDiscoveryFromTrayRuntime(jellyfin.getTrayDiscoveryDeps(), {
-        desiredActive: checked,
-      }),
+    toggleJellyfinDiscovery: (checked) => jellyfin.toggleDiscovery(checked),
     openAnilistSetupWindow: () => anilist.openSetupWindow(),
     checkForUpdates: () => {
       void getUpdateService().checkForUpdates({ source: 'manual' });

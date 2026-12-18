@@ -323,7 +323,7 @@ export class JellyfinRemoteSessionService {
 
   private createSocketUrl(): string {
     const baseUrl = new URL(`${this.serverUrl}/`);
-    const socketUrl = new URL('/socket', baseUrl);
+    const socketUrl = new URL('socket', baseUrl);
     socketUrl.protocol = baseUrl.protocol === 'https:' ? 'wss:' : 'ws:';
     socketUrl.searchParams.set('ApiKey', this.accessToken);
     socketUrl.searchParams.set('deviceId', this.deviceId);

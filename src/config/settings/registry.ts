@@ -229,6 +229,7 @@ const SUBSECTION_ORDER = new Map<string, number>(
 );
 
 const LABEL_OVERRIDES: Record<string, string> = {
+  'jellyfin.autoCastToThisComputer': 'Automatically cast to this computer',
   'ankiConnect.knownWords.highlightEnabled': 'Enabled',
   'ankiConnect.nPlusOne.enabled': 'Enabled',
   'ankiConnect.isLapis.enabled': 'Enable Lapis Features',

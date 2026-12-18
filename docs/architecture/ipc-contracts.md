@@ -31,6 +31,9 @@ Embedded Settings uses the same preload as standalone Settings. The
 The [Jellyfin tab](../../src/main/home/jellyfin.ts) restricts navigation to its configured
 origin. Its isolated [preload](../../src/home/jellyfin-preload.ts) can request the
 one-time `home:jellyfin-login` response only from the expected main document.
+When automatic casting is active, the response includes the local controllable
+session ID for Jellyfin Web’s `autocastPlayerId`. The tab uses a separate device
+ID so Jellyfin Web can see the desktop player.
 
 ## Trace a renderer action
 

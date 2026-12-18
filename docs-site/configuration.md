@@ -136,7 +136,7 @@ Warmups load components in the background at startup. Turn one off to load it on
 | `startupWarmups.mecab`                 | `true`  | Load the MeCab tokenizer                                                      |
 | `startupWarmups.yomitanExtension`      | `true`  | Load the Yomitan extension                                                    |
 | `startupWarmups.subtitleDictionaries`  | `true`  | Load the JLPT and frequency dictionaries                                      |
-| `startupWarmups.jellyfinRemoteSession` | `false` | Connect the Jellyfin remote session (also needs Jellyfin remote auto-connect) |
+| `startupWarmups.jellyfinRemoteSession` | `false` | Start discovery even when automatic casting in Home is off                    |
 
 ### WebSocket server
 
@@ -567,7 +567,8 @@ Log in to a Jellyfin server, browse libraries, and play or cast to SubMiner. Log
 | `jellyfin.serverUrl`                   | `""`                             | Server URL, for example `http://localhost:8096`                                                                          |
 | `jellyfin.username`                    | `""`                             | Default username for `subminer jellyfin -l`                                                                              |
 | `jellyfin.remoteControlEnabled`        | `true`                           | Let Jellyfin apps cast to SubMiner                                                                                       |
-| `jellyfin.remoteControlAutoConnect`    | `true`                           | Connect the cast session on startup (also needs `startupWarmups.jellyfinRemoteSession`)                                  |
+| `jellyfin.remoteControlAutoConnect`    | `true`                           | Allow automatic discovery at startup and after sign-in                                                                  |
+| `jellyfin.autoCastToThisComputer`      | `true`                           | When signed in, start discovery at launch and select this computer in Home’s Jellyfin tab                                |
 | `jellyfin.autoAnnounce`                | `false`                          | Announce SubMiner as a cast target on connect                                                                            |
 | `jellyfin.pullPictures`                | `false`                          | Fetch posters for launcher pickers                                                                                       |
 | `jellyfin.iconCacheDir`                | `"/tmp/subminer-jellyfin-icons"` | Poster cache folder                                                                                                      |

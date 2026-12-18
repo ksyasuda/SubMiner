@@ -47,10 +47,46 @@ test('without Quick Connect only the verified account can resume the saved sessi
   };
   const signal = new AbortController().signal;
   const login = await webLogin(target, signal, request);
+  assert.equal(login?.castPlayerId, undefined);
   assert.equal(login?.server.AccessToken, config.accessToken);
   assert.equal(login?.server.ManualAddress, 'https://media.example/jellyfin');
   user = 'two';
   await assert.rejects(webLogin(target, signal, request), /Unexpected Jellyfin session/);
   user = '';
   assert.equal(await webLogin(target, signal, request), null);
+});
+
+test('shared-token login waits for the local controllable session and keeps Web distinct', async () => {
+  const castTarget = { ...target, castSession: { isConnected: () => true } };
+  const local = { DeviceId: client.deviceId, Client: client.clientName, UserId: config.userId };
+  let attempts = 0;
+  let webAuth = '';
+  const request: typeof fetch = async (url, init) => {
+    if (String(url).endsWith('/Initiate')) return new Response(null, { status: 403 });
+    if (String(url).endsWith('/Users/Me')) return Response.json({ ServerId: 'test', Id: 'one' });
+    attempts++;
+    webAuth = new Headers(init?.headers).get('Authorization') ?? '';
+    return Response.json([
+      { ...local, Id: 'other-user', UserId: 'two' },
+      { ...local, Id: 'other-device', DeviceId: 'tv' },
+      { ...local, Id: 'other-client', Client: 'Jellyfin Web' },
+      { ...local, Id: 'starting', SupportsRemoteControl: false },
+      ...(attempts > 1 ? [{ ...local, Id: 'ready', SupportsRemoteControl: true }] : []),
+    ]);
+  };
+  const login = await webLogin(castTarget, new AbortController().signal, request);
+  assert.equal(login?.castPlayerId, 'ready');
+  assert.notEqual(login?.deviceId, client.deviceId);
+  assert.ok(webAuth.includes(`DeviceId="${login?.deviceId}"`));
+});
+
+test('a failed session lookup leaves Jellyfin Web signed in without a default player', async () => {
+  const castTarget = { ...target, castSession: { isConnected: () => true } };
+  const request: typeof fetch = async (url) => {
+    if (String(url).endsWith('/Users/Me')) return Response.json({ ServerId: 'test', Id: 'one' });
+    return new Response(null, { status: 403 });
+  };
+  const login = await webLogin(castTarget, new AbortController().signal, request);
+  assert.equal(login?.server.UserId, config.userId);
+  assert.equal(login?.castPlayerId, undefined);
 });

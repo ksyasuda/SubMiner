@@ -1098,7 +1098,8 @@
     "username": "", // Default Jellyfin username used during CLI login.
     "defaultLibraryId": "", // Optional default Jellyfin library ID for item listing.
     "remoteControlEnabled": true, // Enable Jellyfin remote cast control mode. Values: true | false
-    "remoteControlAutoConnect": true, // Auto-connect to the configured remote control target. Values: true | false
+    "remoteControlAutoConnect": true, // Allow Jellyfin discovery to start automatically after sign-in or at launch. Values: true | false
+    "autoCastToThisComputer": true, // When signed in, start discovery at launch and select this computer for playback in Home’s Jellyfin tab. Values: true | false
     "autoAnnounce": false, // When enabled, automatically trigger remote announce/visibility check on websocket connect. Values: true | false
     "pullPictures": false, // Enable Jellyfin poster/icon fetching for launcher menus. Values: true | false
     "iconCacheDir": "/tmp/subminer-jellyfin-icons", // Directory used by launcher for cached Jellyfin poster icons.

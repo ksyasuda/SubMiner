@@ -345,6 +345,7 @@ export function applyIntegrationConfig(context: ResolveContext): void {
     const booleanKeys = [
       'remoteControlEnabled',
       'remoteControlAutoConnect',
+      'autoCastToThisComputer',
       'autoAnnounce',
       'directPlayPreferred',
       'pullPictures',

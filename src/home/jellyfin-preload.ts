@@ -7,6 +7,7 @@ if (process.isMainFrame) {
   const login: WebLogin = ipcRenderer.sendSync('home:jellyfin-login');
   if (login) {
     localStorage.setItem('_deviceId2', login.deviceId);
+    if (login.castPlayerId) localStorage.setItem('autocastPlayerId', login.castPlayerId);
     localStorage.setItem('enableAutoLogin', 'true');
     localStorage.setItem('jellyfin_credentials', JSON.stringify({ Servers: [login.server] }));
   }

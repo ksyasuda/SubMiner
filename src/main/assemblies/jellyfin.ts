@@ -44,7 +44,11 @@ import {
   PLUGIN_ENTRY_OPTIONS_USER_DATA,
 } from '../runtime/jellyfin-episode-playlist';
 import { createJellyfinSubtitleCacheIo } from '../runtime/jellyfin-subtitle-cache-io';
-import { clearJellyfinAuthSessionAndRefreshTray as clearJellyfinAuthSessionAndRefreshTrayRuntime } from '../runtime/jellyfin-tray-discovery';
+import {
+  clearJellyfinAuthSessionAndRefreshTray as clearJellyfinAuthSessionAndRefreshTrayRuntime,
+  isJellyfinConfiguredForTray,
+  toggleJellyfinDiscoveryFromTray,
+} from '../runtime/jellyfin-tray-discovery';
 import { resolveMpvExecutablePath, spawnMpvProcess } from '../runtime/mpv-process';
 import type { createOverlayNotificationsRuntime } from '../runtime/overlay-notifications-runtime';
 import { createCreateJellyfinSetupWindowHandler } from '../runtime/setup-window-factory';
@@ -127,6 +131,7 @@ export function createJellyfinAssembly(deps: JellyfinAssemblyDeps) {
   });
 
   let jellyfinPlayQuitOnDisconnectArmed = false;
+  let discoveryPaused = false;
   let activeJellyfinRemotePlayback: ActiveJellyfinRemotePlaybackState | null = null;
   let jellyfinRemoteLastProgressAtMs = 0;
   let jellyfinMpvAutoLaunchInFlight: Promise<boolean> | null = null;
@@ -348,6 +353,7 @@ export function createJellyfinAssembly(deps: JellyfinAssemblyDeps) {
       logWarn: (message) => logger.warn(message),
     },
     startJellyfinRemoteSessionMainDeps: {
+      isDiscoveryPaused: () => discoveryPaused,
       getCurrentSession: () => appState.jellyfinRemoteSession,
       setCurrentSession: (session) => {
         appState.jellyfinRemoteSession = session as typeof appState.jellyfinRemoteSession;
@@ -479,9 +485,17 @@ export function createJellyfinAssembly(deps: JellyfinAssemblyDeps) {
     ensureMpvConnectedForPlayback,
     getWebConfig: () => {
       const config = getResolvedJellyfinConfig();
-      return { config, client: getJellyfinClientInfo(config) };
+      return {
+        config,
+        client: getJellyfinClientInfo(config),
+        castSession: config.autoCastToThisComputer ? appState.jellyfinRemoteSession : null,
+      };
     },
-    getTrayDiscoveryDeps: getJellyfinTrayDiscoveryDeps,
+    isConfiguredForTray: () => isJellyfinConfiguredForTray(getJellyfinTrayDiscoveryDeps()),
+    toggleDiscovery: (desiredActive: boolean) => {
+      discoveryPaused = !desiredActive;
+      return toggleJellyfinDiscoveryFromTray(getJellyfinTrayDiscoveryDeps(), { desiredActive });
+    },
     getActivePlayback: () => activeJellyfinRemotePlayback,
     /**
      * Called with each new mpv path: takes over a queued Jellyfin episode mpv started from its
