@@ -11,6 +11,7 @@ import {
   fillEpisodeTitles,
   loadTitles,
   missingSeasons,
+  UNMATCHED_RETRY_MS,
   type EpisodeClient,
 } from './episode-titles';
 import type {
@@ -36,8 +37,6 @@ type LibraryDeps = {
   download?: typeof downloadCoverImage;
   legacyPath?: string;
 };
-
-const DAY = 86400000;
 
 function category(row: FileRow, format?: string | null) {
   const kind = libraryCategory(path.basename(row.path), row.season);
@@ -71,6 +70,7 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
   const queue = new Set<string>();
   const selectedPosters = new Map<string, string>();
   const titleQueue = new Set<string>();
+  const titlesWithNewFiles = new Set<string>();
   let episodeTitles = store.episodeTitles();
   const missingDescriptions = new Map<string, number[]>();
   const attempted = new Set<number>();
@@ -82,6 +82,7 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
     files: 0,
     total: 0,
     pending: 0,
+    showMetadataProgress: false,
     warnings: [],
   };
   let files = store.files();
@@ -148,7 +149,9 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
   function publish(reset = false) {
     if (closed) return;
     status.total = shows.size;
-    status.pending = new Set([...queue, ...titleQueue]).size;
+    const pending = [...queue, ...titleQueue];
+    status.pending = new Set(pending).size;
+    status.showMetadataProgress = pending.some((key) => titlesWithNewFiles.has(key));
     if (reset || changed.size) {
       const batch = reset ? [...shows.values()] : [...changed].map((key) => shows.get(key)!);
       deps.emit({ type: 'shows', shows: batch, reset });
@@ -297,7 +300,7 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
           );
           if (signal.aborted) return;
           if (details) info.remote = details;
-          info.retryAt = details ? null : Date.now() + DAY;
+          info.retryAt = details ? null : Date.now() + UNMATCHED_RETRY_MS;
         }
         const missing = needsPoster(info);
         let posterFailed = false;
@@ -378,6 +381,7 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
       offline = false,
     ) {
       const { key, title, path: file, season, episode } = row;
+      if (!files.has(file)) titlesWithNewFiles.add(key);
       nextFiles.set(file, row);
       const show: Show = nextShows.get(key) ?? { key, title, episodes: [] };
       const old = offline || poster || seasonPoster ? priorInfo(row) : undefined;
@@ -557,6 +561,7 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
     refreshCatalog();
     queue.clear();
     titleQueue.clear();
+    titlesWithNewFiles.clear();
     missingDescriptions.clear();
     rescan = false;
     status.scanning = true;

@@ -121,6 +121,17 @@ test('main mpv event binder runs mpv-connected callback on connection', () => {
   assert.deepEqual(calls, ['mpv-connected']);
 });
 
+test('a requested mpv reconnect preserves the immersion session until playback reports its path', () => {
+  const calls: string[] = [];
+  const emit = bindEvents({ syncImmersionMediaState: () => calls.push('sync') });
+
+  emit('connection-change', { connected: false, reconnecting: true });
+  emit('connection-change', { connected: true });
+  assert.deepEqual(calls, []);
+  emit('media-path-change', { path: '/tmp/episode.mkv' });
+  assert.deepEqual(calls, ['sync']);
+});
+
 test('main mpv event binder clears media path on disconnect', () => {
   const calls: string[] = [];
   const emit = bindEvents({

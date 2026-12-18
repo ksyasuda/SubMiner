@@ -123,6 +123,7 @@ export interface MpvIpcClientProtocolDeps {
 export interface MpvIpcClientDeps extends MpvIpcClientProtocolDeps {}
 
 export interface MpvIpcClientEventMap extends PluginMpvEventMap {
+  'connection-change': { connected: boolean; reconnecting?: boolean };
   'subtitle-metrics-change': { patch: Partial<MpvSubtitleRenderMetrics> };
 }
 
@@ -324,7 +325,7 @@ export class MpvIpcClient implements MpvClient {
     this.socket = null;
     this.playbackPaused = null;
     if (wasConnected) {
-      this.emit('connection-change', { connected: false });
+      this.emit('connection-change', { connected: false, reconnecting: true });
     }
     this.failPendingRequests();
     this.connect();

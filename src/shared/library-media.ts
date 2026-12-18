@@ -108,12 +108,19 @@ export function libraryDescription(value: string | null | undefined): string | n
   );
 }
 
+export function usableEpisodeTitle(value: string | null | undefined) {
+  const title = value?.trim();
+  if (!title || /^(?:episode\s*\d+|tba|tbd)$/i.test(title)) return;
+  return title;
+}
+
 export function localEpisodeLabel(ep: {
   path: string;
   label?: string | null;
   episode: number | null;
 }) {
-  if (ep.label?.trim() || ep.episode === null) return ep.label?.trim();
+  const label = usableEpisodeTitle(ep.label);
+  if (label || ep.episode === null) return label;
   const file = ep.path.split(/[\\/]/).pop() ?? '';
   const stem = file.replace(/\.[^.]+$/, '');
   // Prefer an explicit episode marker over a release's absolute episode number.
@@ -123,8 +130,9 @@ export function localEpisodeLabel(ep: {
   // A leading bracket can be part of the title, as in "[DEBUT STREAM] …".
   const title = match[2]!.trim();
   const tags = title.indexOf('[', 1);
-  return (tags < 0 ? title : title.slice(0, tags))
+  const cleaned = (tags < 0 ? title : title.slice(0, tags))
     .replace(/[\s.-](?:WEBDL|WEBRip|BluRay|HDTV)-\d{3,4}p(?: Proper|-v\d+)?$/i, '')
     .trim()
     .replace(/^\[[^\]]*\]$/, '');
+  return usableEpisodeTitle(cleaned);
 }

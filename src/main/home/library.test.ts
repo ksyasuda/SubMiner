@@ -250,6 +250,60 @@ test('cancelling a scan during the second batch discards the partial directory',
   }
 });
 
+test('Home waits a week after a missed match and retries saved titles quietly', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'home-match-retry-'));
+  const dbPath = path.join(dir, 'catalog.sqlite');
+  const folder = path.join(dir, 'Videos');
+  const db = new Database(dbPath);
+  let lookups = 0;
+  async function scan() {
+    const progress: boolean[] = [];
+    let idle: () => void;
+    const done = new Promise<void>((resolve) => {
+      idle = resolve;
+    });
+    const home = createLibrary(dbPath, {
+      lookup: async () => {
+        lookups++;
+        return null;
+      },
+      emit(event) {
+        if (event.type !== 'status' || event.status.scanning) return;
+        if (event.status.pending) progress.push(event.status.showMetadataProgress);
+        else idle();
+      },
+    });
+    try {
+      home.scan(true);
+      await done;
+      return progress;
+    } finally {
+      home.close();
+    }
+  }
+  try {
+    await mkdir(folder);
+    await writeFile(path.join(folder, 'Alpha S01E01.mkv'), '');
+    ensureSchema(db);
+    db.prepare('INSERT INTO home_folders VALUES(?)').run(folder);
+    const week = 7 * 86400000;
+    const start = Date.now();
+    assert.deepEqual(await scan(), [true]);
+    const { retryAt } = db.prepare('SELECT retryAt FROM library_titles').get() as {
+      retryAt: number;
+    };
+    assert.ok(retryAt >= start + week && retryAt <= Date.now() + week);
+    assert.deepEqual(await scan(), []);
+    assert.equal(lookups, 1);
+    db.exec('UPDATE library_titles SET retryAt=1');
+    assert.deepEqual(await scan(), [false]);
+    assert.equal(lookups, 2);
+  } finally {
+    db.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('successful season artwork does not clear a failed series poster retry deadline', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'home-poster-retry-'));
   const dbPath = path.join(dir, 'catalog.sqlite');

@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { lookupTitle } from '../../shared/library-media';
+import { lookupTitle, usableEpisodeTitle } from '../../shared/library-media';
 import { normalizeTitleIdentity } from '../../core/utils/title-normalization';
 import {
   TmdbApiKeyMissingError,
@@ -7,7 +7,7 @@ import {
 } from '../../core/services/tmdb/tmdb-client';
 import type { EpisodeTitles, Show } from '../../home/types';
 
-const WEEK = 7 * 86400000;
+export const UNMATCHED_RETRY_MS = 7 * 86400000;
 export type EpisodeClient = Pick<TmdbSeasonClient, 'search' | 'getSeason'>;
 type Link = Pick<EpisodeTitles, 'tmdbId' | 'season' | 'manual' | 'firstEpisode'>;
 
@@ -111,6 +111,25 @@ function arcStart(show: Show, remote: Map<number, string>, count: number) {
   return first;
 }
 
+// Some releases split a single TMDB season and include both numbers, e.g. S02E02 - 014.
+function absoluteStart(local: Show['episodes']) {
+  if (!local.some((ep) => ep.label)) return null;
+  let offset: number | undefined;
+  for (const ep of local) {
+    const file = ep.path.split(/[\\/]/).pop()!;
+    const match = /\bS(\d+)E(\d+)\s*[-–]\s*(\d{1,4})\s+[-–]\s+/i.exec(file);
+    if (!match || Number(match[1]) !== ep.season || Number(match[2]) !== ep.episode) return null;
+    const delta = Number(match[3]) - ep.episode;
+    if (delta <= 0 || (offset !== undefined && offset !== delta)) return null;
+    offset = delta;
+  }
+  return offset === undefined ? null : offset + 1;
+}
+
+function episodeKey(title: string) {
+  return normalizeTitleIdentity(title.replace(/['’]/g, ''));
+}
+
 export async function loadTitles(
   client: EpisodeClient,
   show: Show,
@@ -130,7 +149,25 @@ export async function loadTitles(
     else copies.set(n, [ep]);
   }
   const numbers = [...copies.keys()];
-  const remote = link.tmdbId ? await client.getSeason(link.tmdbId, link.season, signal) : null;
+  let remote = link.tmdbId ? await client.getSeason(link.tmdbId, link.season, signal) : null;
+  if (link.tmdbId && !link.manual && season > 1 && (!remote || link.season === 1)) {
+    const start = absoluteStart(local);
+    if (start && link.season !== 1) remote = await client.getSeason(link.tmdbId, 1, signal);
+    if (
+      start &&
+      remote &&
+      local.every((ep) => {
+        if (!ep.label) return true;
+        const title = usableEpisodeTitle(remote?.get(start + ep.episode! - 1));
+        const expected = title && episodeKey(title);
+        return expected && expected === episodeKey(ep.label);
+      })
+    ) {
+      link = { ...link, season: 1, firstEpisode: start };
+    } else {
+      remote = null;
+    }
+  }
   const titles: Record<number, string> = {};
   const first =
     remote && !link.manual && link.season === 0
@@ -147,8 +184,8 @@ export async function loadTitles(
     if (link.manual || compatible || (overlapping && !standalone)) {
       for (const [n, group] of copies) {
         if (group.every((ep) => ep.label)) continue;
-        const name = nameAt(n)?.trim();
-        if (!name || /^(?:episode\s*\d+|tba|tbd)$/i.test(name)) continue;
+        const name = usableEpisodeTitle(nameAt(n));
+        if (!name) continue;
         // An extra episode need not invalidate other numbers when each has
         // independent confirmation from a locally titled copy.
         if (!link.manual && overlapping) {
@@ -171,7 +208,7 @@ export async function loadTitles(
     firstEpisode: first ?? 1,
     tmdbId: link.manual || Object.keys(titles).length ? link.tmdbId : null,
     titles,
-    retryAt: incomplete ? Date.now() + WEEK : 0,
+    retryAt: incomplete ? Date.now() + UNMATCHED_RETRY_MS : 0,
   };
 }
 

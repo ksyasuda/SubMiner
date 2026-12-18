@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { DEFAULT_CONFIG } from '../../config/definitions';
+import { ImmersionTrackerService } from '../../core/services/immersion-tracker-service';
 import { OVERLAY_WINDOW_CONTENT_READY_FLAG } from '../../core/services/overlay-window-flags';
 import type { SubtitlePrefetchService } from '../../core/services/subtitle-prefetch';
 import type { OverlayContentMeasurement, SubtitleData } from '../../types';
+import { createImmersionMediaRuntime } from '../runtime/immersion-media';
 import { createAppState } from '../state';
 import { createPlaybackAssembly, type PlaybackAssemblyDeps } from './playback';
 
@@ -232,6 +237,54 @@ test('createPlaybackAssembly does not call its deps while constructing', () => {
   createPlaybackAssembly(makeDeps(recorder));
   assert.deepEqual(recorder.names(), []);
 });
+
+for (const event of ['connection-change', 'media-path-change']) {
+  test(`Stats can delete the latest session after mpv stops via ${event}`, async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'subminer-playback-'));
+    const dbPath = join(dir, 'immersion.sqlite');
+    const tracker = new ImmersionTrackerService({ dbPath });
+    const client = { connected: true, currentVideoPath: 'https://example.invalid/episode.mkv' };
+    let currentPath = client.currentVideoPath;
+    const runtime = createImmersionMediaRuntime({
+      getResolvedConfig: () => ({}),
+      defaultImmersionDbPath: dbPath,
+      getTracker: () => tracker,
+      getMpvClient: () => client,
+      getCurrentMediaPath: () => currentPath,
+      getCurrentMediaTitle: () => null,
+      seedAttempts: 1,
+      logDebug: () => {},
+      logInfo: () => {},
+    });
+    try {
+      const { emit } = setup({
+        immersionMediaRuntime: runtime,
+        mediaRuntime: {
+          updateCurrentMediaPath: (path) => {
+            currentPath = String(path);
+          },
+          updateCurrentMediaTitle: () => {},
+          resolveCurrentMediaIdentity: () => null,
+        },
+      });
+      runtime.syncFromCurrentMediaState();
+      const [session] = await tracker.getSessionSummaries();
+      assert.ok(session);
+      if (event === 'connection-change') {
+        client.connected = false;
+        emit(event, { connected: false });
+      } else {
+        client.currentVideoPath = '';
+        emit(event, { path: '' });
+      }
+      await tracker.deleteSession(session.sessionId);
+      assert.deepEqual(await tracker.getSessionSummaries(), []);
+    } finally {
+      tracker.destroy();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
 
 test('mpv connection starts the loading OSD, resends overlay readiness, and flushes queued OSD notifications before session work', () => {
   const { recorder, emit } = setup();

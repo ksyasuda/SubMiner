@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Show } from '../../home/types';
+import { localEpisodeLabel } from '../../shared/library-media';
 import {
   batchClient,
   fillEpisodeTitles,
@@ -24,6 +25,14 @@ const result = {
   posterUrl: null,
 };
 
+test('placeholder labels yield to real filename titles or leave the episode untitled', () => {
+  const episode = { episode: 2, path: 'Show - S02E02 - 014 - Pilot [1080p].mkv' };
+  assert.equal(localEpisodeLabel({ ...episode, label: ' tbd ' }), 'Pilot');
+  assert.equal(localEpisodeLabel({ ...episode, label: 'Episode 2' }), 'Pilot');
+  assert.equal(localEpisodeLabel({ ...episode, label: 'Episode 2 Returns' }), 'Episode 2 Returns');
+  assert.equal(localEpisodeLabel({ episode: 2, path: '02 - TBA.mkv' }), undefined);
+});
+
 test('one search per series, one call per incomplete season, and no calls after restart or in local mode', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'episode-cache-'));
   const root = join(dir, 'Videos');
@@ -31,7 +40,8 @@ test('one search per series, one call per incomplete season, and no calls after 
     const folder = join(root, 'Show', 'Season ' + n);
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, 'S0' + n + 'E01-Local.mkv'), '');
-    if (n !== 3) writeFileSync(join(folder, '02.mkv'), '');
+    if (n === 1) writeFileSync(join(folder, '02.mkv'), '');
+    if (n === 2) writeFileSync(join(folder, 'Show - S02E02 - 014 - TBA [1080p].mkv'), '');
   }
   const calls: string[] = [];
   let show: Show | undefined;
@@ -216,6 +226,39 @@ async function resolve(show: Show, client: EpisodeClient) {
   });
   return show.episodeTitles?.[1];
 }
+
+test('a missing TMDB season can use consistent absolute numbers confirmed by local titles', async () => {
+  const show = series('Show');
+  for (const ep of show.episodes) {
+    ep.season = 2;
+    ep.path = ep.episode === 1 ? 'S02E01 - 013 - Valentines Day.mkv' : 'S02E02 - 014 - TBA.mkv';
+    ep.label = localEpisodeLabel(ep);
+  }
+  const client: EpisodeClient = {
+    search: async () => [result],
+    getSeason: async (_, season) =>
+      season === 1
+        ? new Map([
+            [13, "Valentine's Day"],
+            [14, 'Winter'],
+          ])
+        : null,
+  };
+  await resolve(show, client);
+  const match = show.episodeTitles?.[2];
+  assert.equal(match?.season, 1);
+  assert.equal(match?.firstEpisode, 13);
+  assert.deepEqual(match?.titles, { 2: 'Winter' });
+
+  show.episodes.push({ ...show.episodes[1]!, episode: 3, path: 'S02E03 - 016 - TBA.mkv' });
+  await resolve(show, client);
+  assert.deepEqual(show.episodeTitles?.[2]?.titles, {});
+  show.episodes.pop();
+  show.episodeTitles = {};
+  show.episodes[0]!.label = 'Different title';
+  await resolve(show, client);
+  assert.deepEqual(show.episodeTitles[2]?.titles, {});
+});
 
 test('matching standalone arcs share one Specials lookup, with no guesses across gaps or ambiguous series', async () => {
   let requests = 0;

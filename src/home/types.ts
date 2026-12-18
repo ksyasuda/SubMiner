@@ -67,6 +67,7 @@ export interface LibraryStatus {
   files: number;
   total: number;
   pending: number;
+  showMetadataProgress: boolean;
   warnings: string[];
 }
 

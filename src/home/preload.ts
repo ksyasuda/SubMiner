@@ -813,6 +813,7 @@ window.addEventListener('DOMContentLoaded', () => {
         online: enabled,
         scanning,
         pending,
+        showMetadataProgress,
         total,
         warnings,
         artwork,
@@ -850,21 +851,15 @@ window.addEventListener('DOMContentLoaded', () => {
         ' · ' +
         total +
         (total === 1 ? ' title' : ' titles');
-      byId('status').textContent = !folders.length
-        ? 'No library folders'
-        : artwork?.total
-          ? count + ' · Local artwork ' + artwork.done + ' / ' + artwork.total
-          : scanning
-            ? 'Scanning folders · ' + count
-            : count +
-              (pending
-                ? ' · Metadata ' + (total - pending) + ' / ' + total
-                : warnings.length
-                  ? ''
-                  : enabled
-                    ? ' · Up to date'
-                    : ' · Local only');
-      progress.hidden = !scanning && !pending;
+      let status = count;
+      if (!folders.length) status = 'No library folders';
+      else if (artwork?.total) status += ` · Local artwork ${artwork.done} / ${artwork.total}`;
+      else if (scanning) status = 'Scanning folders · ' + count;
+      else if (showMetadataProgress) status += ` · Metadata ${total - pending} / ${total}`;
+      else if (pending) status += ' · Updating metadata';
+      else if (!warnings.length) status += enabled ? ' · Up to date' : ' · Local only';
+      byId('status').textContent = status;
+      progress.hidden = !scanning && !showMetadataProgress;
       progress.max = artwork?.total || total || 1;
       if (artwork?.total) progress.value = artwork.done;
       else if (scanning) progress.removeAttribute('value');
