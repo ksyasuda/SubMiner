@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { bindWatched, reconcileLibrary, storePoster } from './library-catalog';
 import {
+  catalogChanged,
   ensureLibrarySchema,
   HOME_PATH_INDEX,
   EPISODE_TITLES_SCHEMA,
@@ -58,16 +59,20 @@ function importHome(db: DatabaseSync, source: DatabaseSync, fields: Set<string>)
     .all() as { key: string; data: string; retryAt: number | null; local: string | null }[];
   const imported = rows.filter((row) => put.run(row.key, row.data, row.retryAt, row.local).changes);
 
+  const existing = db.prepare('SELECT 1 FROM library_posters WHERE url=?');
   function copyPosters(sql: string) {
     const posters = source.prepare(sql).all() as { url: string; image: Buffer | ArrayBuffer }[];
     for (const { url, image } of posters)
-      if (url && image) storePoster(db, url, Buffer.isBuffer(image) ? image : Buffer.from(image));
+      if (url && image && !existing.get(url))
+        storePoster(db, url, Buffer.isBuffer(image) ? image : Buffer.from(image));
   }
   if (fields.has('poster'))
     copyPosters(
       "SELECT json_extract(data,'$.poster') AS url,poster AS image FROM metadata WHERE poster IS NOT NULL",
     );
   if (columns(source, 'posters').has('image')) copyPosters('SELECT url,image FROM posters');
+
+  if (imported.length) catalogChanged(db);
 
   // Some builds have already bound watched titles before importing Home.
   const bound = db.prepare('SELECT anime_id FROM library_bindings WHERE key=? AND season=1');

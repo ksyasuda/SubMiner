@@ -1,3 +1,4 @@
+import { parseJellyfinServer } from '../../shared/jellyfin-server';
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createAuthorizationHeader, type JellyfinClientInfo } from '../../core/services/jellyfin';
@@ -10,9 +11,8 @@ export type JellyfinWebConfig = {
 };
 
 export function webTarget({ config, client, castSession }: JellyfinWebConfig) {
-  if (!config.enabled || !URL.canParse(config.serverUrl)) return null;
-  const url = new URL(config.serverUrl);
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+  const url = config.enabled && parseJellyfinServer(config.serverUrl);
+  if (!url) return null;
   url.search = '';
   url.hash = '';
   url.pathname =

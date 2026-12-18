@@ -100,7 +100,11 @@ test('release tags, numbered films, TV episode titles and credits are distinguis
     assert.equal(libraryCategory(file), 'movie');
     assert.deepEqual(lookupTitle(cleanReleaseTitle(file)), { title: 'Perfect Blue', year: 1997 });
   }
-  for (const file of ['Perfect Blue 1997 1080p[x265].mkv', 'Perfect.Blue.1997.1080p(x265).mkv']) {
+  for (const file of [
+    'Perfect.Blue.1997.[1080p].mkv',
+    'Perfect Blue 1997 1080p[x265].mkv',
+    'Perfect.Blue.1997.1080p(x265).mkv',
+  ]) {
     assert.equal(libraryCategory(file), 'movie');
     assert.deepEqual(lookupTitle(cleanReleaseTitle(file)), { title: 'Perfect Blue', year: 1997 });
   }
@@ -127,6 +131,8 @@ test('release tags, numbered films, TV episode titles and credits are distinguis
   assert.equal(libraryCategory('Show_S01E01 - Invite Me to a Movie.mkv'), 'episode');
   assert.equal(libraryCategory('Show - 05 - Movie Night.mkv'), 'episode');
   assert.equal(libraryCategory('05 - Opening Credits.mkv'), 'episode');
+  assert.equal(libraryCategory('Show - Episode 05 - Opening Credits.mkv'), 'episode');
+  assert.equal(libraryCategory('Show - NCOP.mkv'), 'credits');
   assert.equal(libraryCategory('Show - Movie Part 1.mkv', 0), 'movie');
   assert.equal(libraryCategory('Test [S01E01] Movie.mkv'), 'episode');
   assert.equal(libraryDescription('<p>Hello</p><p>World</p>'), 'Hello\n\nWorld');

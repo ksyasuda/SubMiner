@@ -1,3 +1,5 @@
+import { hasVideoExtension } from './video-extensions';
+
 export type LibraryCategory = 'episode' | 'movie' | 'special' | 'credits';
 
 // Prefer explicit episode numbers over digits in a series name or episode subtitle.
@@ -31,8 +33,8 @@ export function libraryCategory(name: string, season?: number | null): LibraryCa
   const release = numberedRelease(stem);
   if (release && !Number.isInteger(release.episode)) return 'special';
   // Ignore the episode subtitle in "Show - 05 - Movie Night" and "05 - Movie Night".
-  const numbered = /(?:^|\s+-\s+)\d{1,4}(?:v\d+)?\s+-\s+/i.exec(name);
-  if (numbered) name = name.slice(0, numbered.index);
+  if (release) name = release.title;
+  else if (/^(?:ep(?:isode)?[ ._-]*)?\d{1,4}(?:v\d+)?\s+-\s+/i.test(name)) name = '';
   if (
     /(?:^|[ ._\-[(])(?:NC)?(?:OP|ED)(?:\d{1,2}[a-z]?)?(?:v\d+)?(?=$|[ ._\-\])])|\b(?:opening|ending) credits\b/i.test(
       name,
@@ -53,7 +55,7 @@ export function libraryCategory(name: string, season?: number | null): LibraryCa
 
 // Year detection and cleanup must agree on which tokens describe a release.
 const releaseTag =
-  /\(?(?:BD[ ._]?)?(?:\d{3,4}x\d{3,4}|2160p|1080[pi]|720p|480p|4K|WEB[ ._-]?DL|WEBRip|Blu[ ._-]?Ray|BDRip|HEVC|x26[45]|H[ ._]?26[45]|AV1|AAC|FLAC|(?:8|10)bit)/
+  /[([]?(?:BD[ ._]?)?(?:\d{3,4}x\d{3,4}|2160p|1080[pi]|720p|480p|4K|WEB[ ._-]?DL|WEBRip|Blu[ ._-]?Ray|BDRip|HEVC|x26[45]|H[ ._]?26[45]|AV1|AAC|FLAC|(?:8|10)bit)/
     .source;
 const datedRelease = new RegExp(
   '[ ._]((?:19|20)\\d{2})(?=[ ._]+(?:' + releaseTag + '|s\\d+e\\d+)(?:\\b|_))',
@@ -70,8 +72,10 @@ export function markReleaseYear(title: string) {
 }
 
 export function cleanReleaseTitle(title: string) {
+  const dot = title.lastIndexOf('.');
+  const stem = dot > 0 && hasVideoExtension(title.slice(dot)) ? title.slice(0, dot) : title;
   return (
-    markReleaseYear(title)
+    markReleaseYear(stem)
       .replace(/^(?:\s*\[[^\]]+\]\s*)+/, '')
       .replace(/\s*\[((?:19|20)\d{2})\]/g, ' ($1)')
       .replace(/\s*\[[^\]]*\]/g, ' ')
@@ -125,7 +129,7 @@ export function localEpisodeLabel(ep: {
   const stem = file.replace(/\.[^.]+$/, '');
   // Prefer an explicit episode marker over a release's absolute episode number.
   const match =
-    /\bS\d+E(\d+)\s*[-–]\s*(?:\d{1,4}\s+[-–]\s+)?(.+)/i.exec(stem) ??
+    /(?:\b|_)S\d+E(\d+)\s*[-–]\s*(?:\d{1,4}\s+[-–]\s+)?(.+)/i.exec(stem) ??
     /(?:^| - )(\d+) [-–] (.+)/.exec(stem);
   if (!match || Number(match[1]) !== ep.episode) return;
   // A leading bracket can be part of the title, as in "[DEBUT STREAM] …".

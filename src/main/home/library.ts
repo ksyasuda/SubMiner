@@ -8,6 +8,7 @@ import { watch, type FSWatcher } from 'node:fs';
 import { downloadCoverImage } from '../../core/services/anilist/cover-art-fetcher';
 import {
   batchClient,
+  conflictingTitles,
   fillEpisodeTitles,
   loadTitles,
   missingSeasons,
@@ -70,6 +71,7 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
   const queue = new Set<string>();
   const selectedPosters = new Map<string, string>();
   const titleQueue = new Set<string>();
+  let nextTitleRetry = Infinity;
   const titlesWithNewFiles = new Set<string>();
   let episodeTitles = store.episodeTitles();
   const missingDescriptions = new Map<string, number[]>();
@@ -132,12 +134,30 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
       changed.add(key);
     }
   }
+  function queueTitles() {
+    nextTitleRetry = Infinity;
+    if (!deps.tmdb || !status.online) return;
+    const now = Date.now();
+    for (const [key, show] of shows) {
+      if (missingSeasons(show).size) titleQueue.add(key);
+      for (const entry of Object.values(show.episodeTitles ?? {})) {
+        if (entry.retryAt > now) nextTitleRetry = Math.min(nextTitleRetry, entry.retryAt);
+      }
+    }
+  }
   const poll = setInterval(() => {
     if (closed || status.scanning) return;
     refreshHome();
     if (revision !== store.version()) {
       refreshCatalog();
       publish();
+    }
+    if (!active && Date.now() >= nextTitleRetry) {
+      queueTitles();
+      if (titleQueue.size) {
+        publish();
+        startEnrichment(enrichTitles);
+      }
     }
   }, 750);
   poll.unref();
@@ -249,6 +269,7 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
     if (entry) links[season] = entry;
     else delete links[season];
     episodeTitles.set(show.key, links);
+    if (entry?.retryAt && status.online) nextTitleRetry = Math.min(nextTitleRetry, entry.retryAt);
     changed.add(show.key);
     publish();
   }
@@ -331,6 +352,10 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
       queue.delete(key);
       publish();
     }
+    await enrichTitles(signal);
+  }
+
+  async function enrichTitles(signal: AbortSignal) {
     if (!deps.tmdb) return;
     const client = batchClient(deps.tmdb);
     for (const key of titleQueue) {
@@ -478,6 +503,9 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
     for (const [key, show] of shows) {
       show.seasons = seasons.get(key);
       show.episodeTitles = episodeTitles.get(key);
+      for (const [season, entry] of conflictingTitles(show)) {
+        saveTitles(show, season, entry, show.episodeTitles?.[season]);
+      }
       merge(show, metadata.get(key)!);
     }
     status.artwork = { done: 0, total: artwork.size };
@@ -523,10 +551,10 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
     // A disconnected root has no watcher to signal when the mount returns.
     if (unreachable.size && !timer) timer = setTimeout(scan, 60_000);
     for (const key of selectedPosters.keys()) if (shows.has(key)) queue.add(key);
+    queueTitles();
     if (status.online) {
       for (const key of shows.keys()) {
         const info = metadata.get(key)!;
-        if (deps.tmdb && missingSeasons(shows.get(key)!).size) titleQueue.add(key);
         if (info.retryAt && info.retryAt > Date.now()) continue;
         if (shows.get(key)!.episodes.every((ep) => ep.offline)) continue;
         if (deps.descriptions) {
@@ -548,6 +576,22 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
     }
   }
 
+  function startEnrichment(run: (signal: AbortSignal) => Promise<void>) {
+    const controller = new AbortController();
+    active = controller;
+    void run(controller.signal)
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        warn('Cannot save library metadata.');
+        queue.clear();
+        titleQueue.clear();
+        publish();
+      })
+      .finally(() => {
+        if (active === controller) active = undefined;
+      });
+  }
+
   function scan(initial = false) {
     if (closed) return;
     clearTimeout(timer);
@@ -558,6 +602,8 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
       return;
     }
     active?.abort();
+    active = undefined;
+    nextTitleRetry = Infinity;
     refreshCatalog();
     queue.clear();
     titleQueue.clear();
@@ -603,17 +649,7 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
           return;
         }
         publish(true);
-        if (queue.size || titleQueue.size) {
-          const controller = new AbortController();
-          active = controller;
-          void enrich(controller.signal).catch(() => {
-            if (controller.signal.aborted) return;
-            warn('Cannot save library metadata.');
-            queue.clear();
-            titleQueue.clear();
-            publish();
-          });
-        }
+        if (queue.size || titleQueue.size) startEnrichment(enrich);
       });
   }
   function canLink(key: string) {

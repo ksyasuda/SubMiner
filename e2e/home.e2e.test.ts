@@ -39,6 +39,23 @@ test(
         );
         return;
       }
+      if (request.url === '/media/broken/web/index.html') {
+        response.writeHead(302, { location: 'http://127.0.0.1:1/login' }).end();
+        return;
+      }
+      if (request.url === '/media/recovered/web/index.html') {
+        response
+          .writeHead(200, { 'content-type': 'text/html' })
+          .end('<title>Recovered Jellyfin</title>');
+        return;
+      }
+      if (
+        request.url?.startsWith('/media/broken/') ||
+        request.url?.startsWith('/media/recovered/')
+      ) {
+        response.writeHead(401).end();
+        return;
+      }
       if (request.method === 'POST') {
         response.setHeader('content-type', 'application/json');
         if (
@@ -212,6 +229,14 @@ test(
         !(await listCdpTargets(session.cdpPort)).some((target) => target.url.startsWith(serverUrl)),
       );
       assert.equal(authorizations, 0);
+      await home.evaluate('settingsTab.click()');
+      const settings = await session.openPage('settings/index.html');
+      const changeServer = async (url: string) => {
+        const saved = await settings.evaluate<boolean>(`window.configSettingsAPI.savePatch({
+          operations: [{op:'set', path:'jellyfin.serverUrl', value:${JSON.stringify(url)}}]
+        }).then(result => result.ok)`);
+        assert.equal(saved, true);
+      };
       await home.evaluate('statsTab.click()');
       await home.waitFor("webStatus.innerText.includes('Enable immersion tracking')", {
         description: 'Stats explains disabled tracking',
@@ -279,12 +304,19 @@ test(
       });
 
       // A settings change can reconnect a failed tab without clicking Retry.
-      const homeContents = homeWindow + '.webContents';
-      await main.evaluate(
-        `${homeContents}.send('home:update',{type:'webFailed',tab:'jellyfin',message:'Disconnected'})`,
+      await changeServer(serverUrl + 'broken/');
+      await home.waitFor(
+        "!retry.hidden && webStatus.textContent.includes('Could not open Jellyfin')",
+        {
+          description: 'failed Jellyfin server after changing Settings',
+        },
       );
-      await home.waitFor('!retry.hidden', { description: 'Jellyfin retry prompt' });
-      await main.evaluate(`${homeContents}.send('home:update',{type:'jellyfin',enabled:true})`);
+      await changeServer(serverUrl + 'recovered/');
+      const recovered = await session.openPage(serverUrl + 'recovered/web/index.html');
+      await recovered.waitFor("document.title === 'Recovered Jellyfin'", {
+        description: 'the new Jellyfin server loaded without Retry',
+      });
+      await waitUntil(webVisible, { description: 'reconnected Jellyfin visible' });
       await home.waitFor('retry.hidden', { description: 'new Jellyfin connection clears failure' });
       await home.evaluate('document.querySelector("header [data-action=paste]").click()');
       await waitUntil(async () => (await webVisible()) === false, {
@@ -331,6 +363,14 @@ test(
         const box = document.querySelector('a').getBoundingClientRect();
         return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
       })()`);
+      // A newly visible child view can drop the press before its first hit test.
+      await waitUntil(
+        async () => {
+          await youtube.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...link });
+          return youtube.evaluate<boolean>("document.querySelector('a').matches(':hover')");
+        },
+        { description: 'YouTube link under the pointer' },
+      );
       for (const type of ['mousePressed', 'mouseReleased'])
         await youtube.send('Input.dispatchMouseEvent', {
           type,
@@ -535,11 +575,22 @@ test(
             description: 'Escape returns to the Home playback card',
           },
         );
+        const previousEntry = await mpvProperty('playlist/0/id');
+        // Slow playback so a load at zero cannot reach the checkpoint during the poll.
+        await session.mpv.command('set_property', 'speed', 0.1);
         await home.evaluate('allEpisodes.click();playShow.click();detailsBack.click()');
-        await waitUntil(async () => Number(await mpvProperty('time-pos')) >= 5, {
-          description: 'resuming from the show page in mpv',
-          timeoutMs: 10000,
-        });
+        const position = await waitUntil(
+          async () => {
+            const entry = await mpvProperty('playlist/0/id');
+            if (entry == null || entry === previousEntry || (await mpvProperty('path')) !== second)
+              return;
+            const seconds = await mpvProperty('time-pos');
+            if (typeof seconds === 'number') return { seconds };
+          },
+          { description: 'newly loaded episode in mpv', timeoutMs: 10000 },
+        );
+        assert.ok(Math.abs(position.seconds - 5) < 0.5, 'Resume started at ' + position.seconds);
+        await session.mpv.command('set_property', 'speed', 1);
         await home.evaluate("hero.querySelector('.dismiss').click()");
         await home.waitFor(
           "!hero.childElementCount && !start.hidden && feedback.querySelector('button') !== null",
@@ -668,6 +719,17 @@ test(
       });
       assert.equal(await main.evaluate(visibleTab), await settings.evaluate('location.href'));
       assert.equal(await home.evaluate('settingsTab.ariaCurrent'), 'page');
+      await main.evaluate(`process.mainModule.require('electron').webContents.getAllWebContents()
+        .find(contents => contents.getURL().endsWith('/settings/index.html'))
+        .ipc.handleOnce('config:get-settings-snapshot', () => { throw new Error('fixture failure'); })`);
+      await settings.evaluate("window.dispatchEvent(new Event('focus'))");
+      await settings.waitFor("statusBanner.textContent === 'Could not refresh settings.'", {
+        description: 'Settings reports a failed refresh',
+      });
+      await settings.evaluate("window.dispatchEvent(new Event('focus'))");
+      await settings.waitFor("statusBanner.classList.contains('hidden')", {
+        description: 'an unchanged snapshot clears the refresh warning',
+      });
       assert.equal(
         await settings.evaluate(
           "window.configSettingsAPI.ankiSetup({ action: 'discover' }).then(result => result.ok)",
@@ -685,9 +747,14 @@ test(
           const state = () => [cast.disabled, cast.checked, Boolean(cast.closest('label').title)];
           const initial = state();
           server.focus();
-          server.value = 'https://media.example';
-          server.dispatchEvent(new Event('input'));
-          const configured = state();
+          const changeServer = value => {
+            server.value = value;
+            server.dispatchEvent(new Event('input'));
+            return state();
+          };
+          const invalid = changeServer('localhost:8096');
+          const credentials = changeServer('https://user:pass@media.example/');
+          const configured = changeServer('http://localhost:8096/media/');
           const keptFocus = document.activeElement === server;
           enabled.click();
           const disabled = state();
@@ -695,10 +762,12 @@ test(
           const restored = state();
           server.value = '';
           server.dispatchEvent(new Event('input'));
-          return { initial, configured, keptFocus, disabled, restored, cleared: state() };
+          return { initial, invalid, credentials, configured, keptFocus, disabled, restored, cleared: state() };
         })()`),
         {
           initial: [true, false, true],
+          invalid: [true, false, true],
+          credentials: [true, false, true],
           configured: [false, true, false],
           keptFocus: true,
           disabled: [true, false, true],

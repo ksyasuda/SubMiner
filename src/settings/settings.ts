@@ -1,3 +1,4 @@
+import { parseJellyfinServer } from '../shared/jellyfin-server';
 import { openAnkiSetup } from './anki-setup';
 import { selectSetupModel } from './settings-anki-controls';
 import type {
@@ -148,8 +149,7 @@ function syncJellyfinCastSwitch(): void {
   const input = label?.querySelector('input');
   if (!label || !input) return;
   const server = valueForPath('jellyfin.serverUrl');
-  input.disabled =
-    !valueForPath('jellyfin.enabled') || typeof server !== 'string' || !server.trim();
+  input.disabled = !valueForPath('jellyfin.enabled') || !parseJellyfinServer(server);
   input.checked = !input.disabled && Boolean(valueForPath(path));
   label.title = input.disabled ? 'Set up Jellyfin to enable automatic casting.' : '';
 }
@@ -396,18 +396,28 @@ function render(): void {
 
 configureSettingsControls({ requestRender: render });
 
+const refreshWarning = 'Could not refresh settings.';
+let snapshotRequest = 0;
+
 async function loadSnapshot(refresh = false): Promise<void> {
   const previous = state.snapshot;
   if (!refresh) clearStatus();
-  const snapshot = await window.configSettingsAPI.getSnapshot();
-  if (
-    refresh &&
-    (state.snapshot !== previous ||
+  const request = ++snapshotRequest;
+  const snapshot = await window.configSettingsAPI.getSnapshot().catch((error) => {
+    if (!refresh) throw error;
+    if (request === snapshotRequest) setStatus(refreshWarning, 'error');
+    return null;
+  });
+  if (!snapshot || request !== snapshotRequest || state.snapshot !== previous) return;
+  if (refresh) {
+    if (dom.statusBanner.textContent === refreshWarning) clearStatus();
+    if (
       getDirtyCount() ||
       state.inputErrors.size ||
-      JSON.stringify(snapshot) === JSON.stringify(previous))
-  )
-    return;
+      JSON.stringify(snapshot) === JSON.stringify(previous)
+    )
+      return;
+  }
   state.snapshot = snapshot;
   state.draft = createSettingsDraft(snapshot.values);
   initializeSettingsControls(snapshot.values);
@@ -421,6 +431,7 @@ async function save(): Promise<void> {
   if (operations.length === 0) return;
 
   dom.saveButton.disabled = true;
+  snapshotRequest++;
   setStatus('Saving...', 'info');
   let result;
   try {
@@ -467,8 +478,7 @@ const ready = loadSnapshot().catch((error) => {
 });
 
 window.addEventListener('focus', () => {
-  if (state.snapshot && !getDirtyCount() && !state.inputErrors.size)
-    void loadSnapshot(true).catch(() => setStatus('Could not refresh settings.', 'error'));
+  if (state.snapshot && !getDirtyCount() && !state.inputErrors.size) void loadSnapshot(true);
 });
 
 window.configSettingsAPI.onOpenAnkiSetup(() => {

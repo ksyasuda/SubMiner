@@ -55,15 +55,14 @@ async function findSeries(client: EpisodeClient, show: Show, signal: AbortSignal
   const normalized = normalizeTitleIdentity(name);
   const hits = (await client.search(name, signal)).filter(
     (hit) =>
-      hit.tmdbType === 'tv' && (!details?.kind || hit.isAnimation === (details.kind === 'anime')),
-  );
-  const exact = hits.filter(
-    (hit) =>
+      hit.tmdbType === 'tv' &&
       (!expectedYear || !hit.year || hit.year === expectedYear) &&
-      [hit.title, hit.originalTitle].some(
-        (title) =>
-          normalizeTitleIdentity(lookupTitle(title).title.replace(/×/g, 'x')) === normalized,
-      ),
+      (!details?.kind || hit.isAnimation === (details.kind === 'anime')),
+  );
+  const exact = hits.filter((hit) =>
+    [hit.title, hit.originalTitle].some(
+      (title) => normalizeTitleIdentity(lookupTitle(title).title.replace(/×/g, 'x')) === normalized,
+    ),
   );
   const animated = hits.filter((hit) => hit.isAnimation);
   const standalone = show.episodes.every((ep) => ep.season === null);
@@ -75,7 +74,11 @@ async function findSeries(client: EpisodeClient, show: Show, signal: AbortSignal
     !exact.some((hit) => hit.isAnimation) &&
     (!exact.length || !details?.year)
   )
-    return { id: animated[0]!.tmdbId, specials: true };
+    return {
+      id: animated[0]!.tmdbId,
+      specials: true,
+      fallback: exact.length === 1 ? exact[0]!.tmdbId : undefined,
+    };
   if (exact.length === 1) {
     const hit = exact[0]!;
     return { id: hit.tmdbId, specials: false };
@@ -117,7 +120,7 @@ function absoluteStart(local: Show['episodes']) {
   let offset: number | undefined;
   for (const ep of local) {
     const file = ep.path.split(/[\\/]/).pop()!;
-    const match = /\bS(\d+)E(\d+)\s*[-–]\s*(\d{1,4})\s+[-–]\s+/i.exec(file);
+    const match = /(?:\b|_)S(\d+)E(\d+)\s*[-–]\s*(\d{1,4})\s+[-–]\s+/i.exec(file);
     if (!match || Number(match[1]) !== ep.season || Number(match[2]) !== ep.episode) return null;
     const delta = Number(match[3]) - ep.episode;
     if (delta <= 0 || (offset !== undefined && offset !== delta)) return null;
@@ -128,6 +131,23 @@ function absoluteStart(local: Show['episodes']) {
 
 function episodeKey(title: string) {
   return normalizeTitleIdentity(title.replace(/['’]/g, ''));
+}
+
+// A newly labeled copy can invalidate a previously complete automatic match,
+// even when online lookups are disabled.
+export function conflictingTitles(show: Show) {
+  const updates = new Map<number, EpisodeTitles>();
+  for (const ep of show.episodes) {
+    if (ep.category !== 'episode' || !ep.episode || !ep.label) continue;
+    const season = ep.season ?? 1;
+    const cached = show.episodeTitles?.[season];
+    const title = cached?.titles[ep.episode];
+    if (!cached || cached.manual || !title || episodeKey(title) === episodeKey(ep.label)) continue;
+    const entry = updates.get(season) ?? { ...cached, titles: { ...cached.titles }, retryAt: 0 };
+    delete entry.titles[ep.episode];
+    updates.set(season, entry);
+  }
+  return updates;
 }
 
 export async function loadTitles(
@@ -218,13 +238,13 @@ export async function fillEpisodeTitles(
   signal: AbortSignal,
   save: (season: number, entry: EpisodeTitles) => void,
 ) {
-  let automatic: Awaited<ReturnType<typeof findSeries>> | undefined;
+  let search: ReturnType<typeof findSeries> | undefined;
+  let failure: unknown;
   for (const season of missingSeasons(show)) {
     const old = show.episodeTitles?.[season];
     let entry: EpisodeTitles;
     try {
-      if (!old?.tmdbId && automatic === undefined)
-        automatic = await findSeries(client, show, signal);
+      const automatic = old?.tmdbId ? null : await (search ??= findSeries(client, show, signal));
       signal.throwIfAborted();
       const link = old?.tmdbId
         ? old
@@ -235,6 +255,15 @@ export async function fillEpisodeTitles(
             firstEpisode: 1,
           };
       entry = await loadTitles(client, show, season, link, signal);
+      if (!entry.tmdbId && automatic?.fallback && !signal.aborted) {
+        entry = await loadTitles(
+          client,
+          show,
+          season,
+          { ...link, tmdbId: automatic.fallback, season },
+          signal,
+        );
+      }
     } catch (error) {
       if (signal.aborted) return;
       if (error instanceof TmdbApiKeyMissingError) throw error;
@@ -248,11 +277,13 @@ export async function fillEpisodeTitles(
           ...old,
           retryAt: Date.now() + 15 * 60000,
         });
-      throw error;
+      failure ??= error;
+      continue;
     }
     if (signal.aborted) return;
     if (!isDeepStrictEqual(old, show.episodeTitles?.[season])) continue;
     if (old?.manual && old.tmdbId) entry.titles = { ...old.titles, ...entry.titles };
     save(season, entry);
   }
+  if (failure) throw failure;
 }

@@ -7,6 +7,7 @@ import type { Show } from '../../home/types';
 import { localEpisodeLabel } from '../../shared/library-media';
 import {
   batchClient,
+  conflictingTitles,
   fillEpisodeTitles,
   missingSeasons,
   type EpisodeClient,
@@ -28,6 +29,7 @@ const result = {
 test('placeholder labels yield to real filename titles or leave the episode untitled', () => {
   const episode = { episode: 2, path: 'Show - S02E02 - 014 - Pilot [1080p].mkv' };
   assert.equal(localEpisodeLabel({ ...episode, label: ' tbd ' }), 'Pilot');
+  assert.equal(localEpisodeLabel({ episode: 2, path: 'Show_S02E02 - 014 - Pilot.mkv' }), 'Pilot');
   assert.equal(localEpisodeLabel({ ...episode, label: 'Episode 2' }), 'Pilot');
   assert.equal(localEpisodeLabel({ ...episode, label: 'Episode 2 Returns' }), 'Episode 2 Returns');
   assert.equal(localEpisodeLabel({ episode: 2, path: '02 - TBA.mkv' }), undefined);
@@ -106,7 +108,69 @@ test('one search per series, one call per incomplete season, and no calls after 
     assert.equal(calls.length, 3);
     assert.deepEqual(show?.episodeTitles?.[2]?.titles, { 2: 'Title 2' });
     assert.equal(show?.details?.providerId, 44);
+
+    writeFileSync(join(root, 'Show', 'Season 1', 'S01E02 - Different title.mkv'), '');
+    await wait(() => home.setOnline(false));
+    assert.deepEqual(show?.episodeTitles?.[1]?.titles, {});
+    assert.deepEqual(show?.episodeTitles?.[2]?.titles, { 2: 'Title 2' });
+    assert.equal(calls.length, 3);
   } finally {
+    home.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a failed season does not block later seasons and retries without a rescan', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'episode-retry-'));
+  const root = join(dir, 'Videos');
+  for (const n of [1, 2]) {
+    const folder = join(root, 'Show', 'Season ' + n);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, '01.mkv'), '');
+  }
+  const now = Date.now;
+  const calls: number[] = [];
+  let show: Show | undefined;
+  let done: () => void;
+  const idle = () =>
+    new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('Episode lookups did not finish')), 4000);
+      done = () => {
+        clearTimeout(timeout);
+        resolve();
+      };
+    });
+  const home = createLibrary(join(dir, 'test.sqlite'), {
+    emit(event) {
+      if (event.type === 'shows') show = event.shows[0];
+      if (event.type === 'status' && !event.status.scanning && !event.status.pending) done();
+    },
+    lookup: async () => null,
+    tmdb: {
+      search: async () => [result],
+      getSeason: async (_, season) => {
+        calls.push(season);
+        if (calls.length === 1) throw new Error('temporary TMDB failure');
+        return new Map([[1, 'Pilot']]);
+      },
+    },
+  });
+  try {
+    const initial = idle();
+    home.add([root]);
+    await initial;
+    assert.deepEqual([...calls].sort(), [1, 2]);
+    const failed = calls[0]!;
+    assert.equal(show?.episodeTitles?.[calls[1]!]?.titles[1], 'Pilot');
+    const retry = show!.episodeTitles![failed]!.retryAt;
+    assert.ok(retry > now());
+    Date.now = () => retry + 1;
+    await idle();
+    assert.equal(calls.length, 3);
+    assert.equal(calls[2], failed);
+    assert.equal(show?.episodeTitles?.[failed]?.titles[1], 'Pilot');
+  } finally {
+    Date.now = now;
     home.close();
     rmSync(dir, { recursive: true, force: true });
   }
@@ -240,7 +304,8 @@ test('a missing TMDB season can use consistent absolute numbers confirmed by loc
   const show = series('Show');
   for (const ep of show.episodes) {
     ep.season = 2;
-    ep.path = ep.episode === 1 ? 'S02E01 - 013 - Valentines Day.mkv' : 'S02E02 - 014 - TBA.mkv';
+    ep.path =
+      ep.episode === 1 ? 'S02E01 - 013 - Valentines Day.mkv' : 'Show_S02E02 - 014 - TBA.mkv';
     ep.label = localEpisodeLabel(ep);
   }
   const client: EpisodeClient = {
@@ -321,6 +386,11 @@ test('a complete animated arc outranks an unrelated exact live title and handles
       return [result, { ...result, tmdbId: 44, title: name, isAnimation: false }];
     },
     async getSeason(id, season) {
+      if (id === 44 && season === 1)
+        return new Map([
+          [1, 'Live pilot'],
+          [2, 'Live finale'],
+        ]);
       assert.deepEqual([id, season], [33, 0]);
       requests++;
       return new Map([
@@ -336,8 +406,48 @@ test('a complete animated arc outranks an unrelated exact live title and handles
   const black = await resolve(series('Nekomonogatari (Black) (v2)'), client);
   assert.equal(black?.firstEpisode, 6);
   assert.equal(black?.titles[2], 'Nekomonogatari Kuro: Tsubasa Family (2)');
-  assert.deepEqual((await resolve(series('Nekomonogatari White'), client))?.titles, {});
+  const live = await resolve(series('Nekomonogatari White'), client);
+  assert.equal(live?.tmdbId, 44);
+  assert.equal(live?.titles[1], 'Live pilot');
   assert.equal(requests, 1);
+});
+
+test('a standalone Specials arc cannot override a conflicting release year', async () => {
+  const show = series('Arc');
+  show.details = {
+    name: 'Arc',
+    year: 2022,
+    kind: 'anime',
+    format: 'TV',
+    description: null,
+    poster: null,
+  };
+  const entry = await resolve(show, {
+    search: async () => [result],
+    getSeason: async () =>
+      new Map([
+        [1, 'Arc: One'],
+        [2, 'Arc: Two'],
+      ]),
+  });
+  assert.equal(entry?.tmdbId, null);
+});
+
+test('a new conflicting copy invalidates only its automatic cached title', async () => {
+  const show = series('Show');
+  const cached = await resolve(show, {
+    search: async () => [result],
+    getSeason: async () =>
+      new Map([
+        [1, 'Pilot'],
+        [2, 'Finale'],
+      ]),
+  });
+  assert.deepEqual(cached?.titles, { 1: 'Pilot', 2: 'Finale' });
+  show.episodes.push({ ...show.episodes[0]!, path: 'copy.mkv', label: 'Different title' });
+  assert.deepEqual(conflictingTitles(show).get(1)?.titles, { 2: 'Finale' });
+  cached!.manual = true;
+  assert.equal(conflictingTitles(show).size, 0);
 });
 
 test('an automatic season loses incompatible cached titles and can match again', async () => {

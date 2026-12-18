@@ -4,12 +4,14 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Database } from './sqlite';
+import { catalogVersion } from './library-schema';
 import { ensureSchema } from './storage';
 import { mergeAnimeRecords } from './anime-merge';
 import {
   getSeason,
   publishHome,
   publishStats,
+  readPoster,
   reconcileLibrary,
   storePoster,
 } from './library-catalog';
@@ -228,6 +230,27 @@ test('v27 upgrade preserves distinct titles, unlinked season metadata, per-episo
     );
   } finally {
     db.close();
+  }
+});
+
+test('a late Home import publishes unbound titles and preserves newer artwork', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'late-home-'));
+  const file = join(dir, 'home.sqlite');
+  const db = new Database(':memory:');
+  try {
+    ensureSchema(db);
+    storePoster(db, 'cover', Buffer.from([2]));
+    const version = catalogVersion(db);
+    const home = new Database(file);
+    home.exec(`CREATE TABLE metadata(key TEXT PRIMARY KEY,data TEXT,expires INTEGER,poster BLOB);
+      INSERT INTO metadata VALUES('show','{"poster":"cover"}',0,X'01');`);
+    home.close();
+    ensureSchema(db, file);
+    assert.ok(catalogVersion(db) > version);
+    assert.deepEqual(readPoster(db, 'cover'), Buffer.from([2]));
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
