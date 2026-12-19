@@ -403,12 +403,13 @@ async function loadSnapshot(refresh = false): Promise<void> {
   const previous = state.snapshot;
   if (!refresh) clearStatus();
   const request = ++snapshotRequest;
+  const isCurrent = () => request === snapshotRequest && state.snapshot === previous;
   const snapshot = await window.configSettingsAPI.getSnapshot().catch((error) => {
     if (!refresh) throw error;
-    if (request === snapshotRequest) setStatus(refreshWarning, 'error');
+    if (isCurrent()) setStatus(refreshWarning, 'error');
     return null;
   });
-  if (!snapshot || request !== snapshotRequest || state.snapshot !== previous) return;
+  if (!snapshot || !isCurrent()) return;
   if (refresh) {
     if (dom.statusBanner.textContent === refreshWarning) clearStatus();
     if (
