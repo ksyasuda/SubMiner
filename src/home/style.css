@@ -13,6 +13,7 @@
   --hover: #494d64;
   --line: #363a4f;
   --accent: #8aadf4;
+  --green: #a6da95;
   --lavender: #b7bdf8;
   --peach: #f5a97f;
   --text: #cad3f5;
@@ -190,15 +191,18 @@ footer progress {
   object-fit: cover;
 }
 #hero progress,
+#episodes progress,
 #watching progress {
   appearance: none;
   height: 5px;
 }
 #hero progress::-webkit-progress-bar,
+#episodes progress::-webkit-progress-bar,
 #watching progress::-webkit-progress-bar {
   background: var(--hover);
 }
 #hero progress::-webkit-progress-value,
+#episodes progress::-webkit-progress-value,
 #watching progress::-webkit-progress-value {
   background: var(--accent);
 }
@@ -242,17 +246,15 @@ footer progress {
   align-self: center;
 }
 .jellyfinPoster:not(.backdrop)::after {
-  content: 'Jellyfin';
+  content: '';
   position: absolute;
   top: 7px;
   left: 7px;
-  background: #181926ed;
-  color: var(--accent);
-  font:
-    700 11px/1.5 'M PLUS 1',
-    sans-serif;
-  padding: 2px 7px;
-  border-radius: 5px;
+  width: 26px;
+  height: 26px;
+  background: #181926ed url('jellyfin.svg') center / 20px no-repeat;
+  border-radius: 6px;
+  pointer-events: none;
 }
 #hero .heroCover + div {
   display: flex;
@@ -720,6 +722,23 @@ dialog h2 {
 }
 #episodes button:disabled {
   color: var(--muted);
+}
+#episodes small {
+  flex: none;
+  color: var(--green);
+  white-space: nowrap;
+}
+#episodes .inProgress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+#episodes progress {
+  width: clamp(64px, 8vw, 112px);
+  border-radius: 4px;
+  overflow: hidden;
 }
 #matches button {
   justify-content: space-between;

@@ -5,6 +5,7 @@ import type {
   HomeUpdate,
   Show,
   Episode,
+  EpisodeProgress,
   Details,
   Provider,
   WebTab,
@@ -88,13 +89,6 @@ window.addEventListener('DOMContentLoaded', () => {
     const el = document.createElement(tag);
     el.textContent = text;
     return el;
-  }
-  function video(file: string, label: string) {
-    const button = node('button', file.split(/[\\/]/).pop() || file);
-    button.title = file;
-    button.prepend(node('span', label));
-    button.onclick = () => send({ play: file });
-    return button;
   }
   const posters = new IntersectionObserver(
     (entries) => {
@@ -269,8 +263,12 @@ window.addEventListener('DOMContentLoaded', () => {
     };
   }
   function localMatch(card: JellyfinCard) {
-    const local = shows.get(card.matchKey);
-    if (!local || (card.year && local.details?.year && card.year !== local.details.year)) return;
+    const dated = card.year ? shows.get(card.matchKey + ' ' + card.year) : undefined;
+    const local = dated ?? shows.get(card.matchKey);
+    if (!local) return;
+    const year = local.seriesDetails?.year ?? local.details?.year;
+    if (year && card.year && year !== card.year) return;
+    if (card.format === 'Series' && (!card.year || (!dated && !year))) return;
     const movie = local.episodes.some((ep) => ep.category === 'movie');
     if (movie === (card.format === 'Movie')) return local;
   }
@@ -302,6 +300,9 @@ window.addEventListener('DOMContentLoaded', () => {
         entry.featured !== featured ||
         entry.item.session !== item.session ||
         entry.item.path !== item.path ||
+        entry.item.season !== item.season ||
+        entry.item.episode !== item.episode ||
+        entry.item.category !== item.category ||
         entry.item.offline !== item.offline
       ) {
         entry?.remove();
@@ -597,6 +598,27 @@ window.addEventListener('DOMContentLoaded', () => {
     playShow.onclick = () =>
       send(progress ? { continueWatching: show.key } : { play: target.path });
   }
+  const episodeProgress = new Map<string, EpisodeProgress>();
+  const episodeRows = new Map<string, HTMLButtonElement>();
+  function updateEpisodeRow(button: HTMLButtonElement) {
+    const state = episodeProgress.get(button.value);
+    button.querySelector('small')?.remove();
+    if (!state) return;
+    if (state === 'completed') {
+      button.append(node('small', '✓ Watched'));
+      return;
+    }
+    const status = node('small', 'In progress · ' + timestamp(state.start));
+    status.className = 'inProgress';
+    if (state.duration > 0) {
+      const bar = node('progress', '');
+      bar.max = state.duration;
+      bar.value = state.start;
+      bar.setAttribute('aria-hidden', 'true');
+      status.prepend(bar);
+    }
+    button.append(status);
+  }
   function renderEpisodes(show: Show) {
     const sorted = episodesIn(show, seasonPicker.value);
     const link = show.episodeTitles?.[scope()];
@@ -608,6 +630,7 @@ window.addEventListener('DOMContentLoaded', () => {
       : 'Link episode titles';
     byId('episodeTitle').textContent =
       Number(seasonPicker.value) > 0 ? 'Episodes' : sectionName(seasonPicker.value);
+    episodeRows.clear();
     byId('episodes').replaceChildren(
       ...sorted.map((ep) => {
         const label =
@@ -617,13 +640,16 @@ window.addEventListener('DOMContentLoaded', () => {
             : undefined);
         const numbered =
           ep.episode !== null && ep.category !== 'movie' && ep.category !== 'credits';
-        const button = video(
-          ep.path,
-          ep.offline ? 'Offline' : numbered && label ? '▶ ' + ep.episode : '▶',
+        const fallback = numbered ? 'Episode ' + ep.episode : ep.path.split(/[\\/]/).pop();
+        const button = node('button', label || fallback || ep.path);
+        button.title = button.value = ep.path;
+        button.prepend(
+          node('span', ep.offline ? 'Offline' : numbered && label ? '▶ ' + ep.episode : '▶'),
         );
-        if (label) button.lastChild!.textContent = label;
-        else if (numbered) button.lastChild!.textContent = 'Episode ' + ep.episode;
+        button.onclick = () => send({ play: ep.path });
         button.disabled = Boolean(ep.offline);
+        episodeRows.set(ep.path, button);
+        updateEpisodeRow(button);
         return button;
       }),
     );
@@ -857,6 +883,15 @@ window.addEventListener('DOMContentLoaded', () => {
       if (webTab !== event.tab) return;
       byId('webStatus').textContent = event.message;
       byId('retry').hidden = false;
+    } else if (event.type === 'episodeProgress') {
+      if (event.reset) episodeProgress.clear();
+      for (const [file, state] of event.changes) {
+        if (state) episodeProgress.set(file, state);
+        else episodeProgress.delete(file);
+      }
+      for (const [file, button] of episodeRows) {
+        if (event.reset || event.changes.has(file)) updateEpisodeRow(button);
+      }
     } else if (event.type === 'watching') {
       watching = event.items;
       renderWatching();
@@ -874,7 +909,18 @@ window.addEventListener('DOMContentLoaded', () => {
         }
       }
       for (const card of event.cards) {
-        if (JSON.stringify(remote.get(card.key)) === JSON.stringify(card)) continue;
+        const prior = remote.get(card.key);
+        if (
+          prior &&
+          prior.title === card.title &&
+          prior.description === card.description &&
+          prior.format === card.format &&
+          prior.year === card.year &&
+          prior.matchKey === card.matchKey
+        ) {
+          prior.progress = card.progress;
+          continue;
+        }
         remote.set(card.key, card);
         removeTile(card.key, suggestions);
       }

@@ -17,6 +17,7 @@ import {
 } from './episode-titles';
 import type {
   Details,
+  EpisodeProgress,
   EpisodeTitles,
   HomeUpdate,
   Identity,
@@ -93,15 +94,32 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
   let metadata = store.metadata();
   let seasons = store.seasons();
   let watching: ReturnType<typeof playbackTargets> = [];
+  let episodeProgress = new Map<string, EpisodeProgress>();
   let dataVersion = 0;
   let started = new Set<string>();
   function refreshHome(reset = false) {
     const version = store.dataVersion();
     if (!reset && version === dataVersion) return;
     dataVersion = version;
-    const { started: seen, playback } = shows.size
+    const {
+      started: seen,
+      playback,
+      progress,
+    } = shows.size
       ? store.history(shows)
-      : { started: new Set<string>(), playback: [] };
+      : { started: new Set<string>(), playback: [], progress: new Map<string, EpisodeProgress>() };
+    // Send only changed files as playback advances, even if the show's target stays the same.
+    const changes = new Map<string, EpisodeProgress | null>();
+    for (const [file, state] of progress) {
+      if (reset || !isDeepStrictEqual(episodeProgress.get(file), state)) changes.set(file, state);
+    }
+    if (!reset) {
+      for (const file of episodeProgress.keys()) {
+        if (!progress.has(file)) changes.set(file, null);
+      }
+    }
+    episodeProgress = progress;
+    if (reset || changes.size) deps.emit({ type: 'episodeProgress', changes, reset });
     const next = playbackTargets(shows, playback);
     if (reset || seen.size !== started.size || [...seen].some((key) => !started.has(key))) {
       started = seen;

@@ -70,9 +70,13 @@ test('Jellyfin resume uses series artwork, a playable episode and a private acco
     const { pathname } = new URL(String(url));
     if (pathname === '/media/Items/show/Images/Primary') {
       images++;
+      if (images === 1) return new Response(null, { status: 503 });
       return new Response(Uint8Array.of(255, 216, 255), {
         headers: { 'Content-Type': 'image/jpeg' },
       });
+    }
+    if (new URL(String(url)).searchParams.get('Ids') === 'show') {
+      return Response.json({ Items: [{ Type: 'Series', Id: 'show', ProductionYear: 2020 }] });
     }
     const item = { Type: 'Episode', SeriesName: 'Show', SeriesId: 'show', ServerId: 'server' };
     if (pathname === '/media/UserItems/Resume')
@@ -81,6 +85,7 @@ test('Jellyfin resume uses series artwork, a playable episode and a private acco
           {
             ...item,
             Id: 'current',
+            ProductionYear: 2024,
             RunTimeTicks: 900000000,
             UserData: { LastPlayedDate: '2026-01-01T00:00:00Z', PlaybackPositionTicks: 120000000 },
           },
@@ -92,16 +97,20 @@ test('Jellyfin resume uses series artwork, a playable episode and a private acco
   const cards = await shelves.load();
   assert.equal(cards.length, 1);
   const { key, progress } = cards[0]!;
+  assert.equal(cards[0]!.year, 2020);
   assert.equal(progress?.started, Date.UTC(2026, 0, 1));
   assert.equal(progress?.start, 12);
   assert.equal(progress?.duration, 90);
   assert.equal(JSON.stringify(cards).includes('secret'), false);
   assert.equal(await shelves.playable(key), 'current');
   assert.equal(shelves.details(key)?.id, 'show');
+  assert.deepEqual(await Promise.all([shelves.poster(key), shelves.poster(key)]), [null, null]);
+  assert.equal(images, 1);
   const [cover, backdrop] = await Promise.all([shelves.poster(key), shelves.poster(key)]);
   assert.ok(cover?.startsWith('data:image/jpeg;base64,'));
   assert.equal(cover, backdrop);
-  assert.equal(images, 1);
+  assert.equal(await shelves.poster(key), cover);
+  assert.equal(images, 2);
   const other = createJellyfinShelves({ ...target, userId: 'other' }, request)!;
   await other.load();
   assert.equal(other.poster(key), null);

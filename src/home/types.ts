@@ -11,6 +11,8 @@ export interface Episode {
   episode: number | null;
 }
 
+export type EpisodeProgress = 'completed' | { start: number; duration: number };
+
 export interface WatchProgress extends Omit<Episode, 'path'> {
   started: number;
   start: number;
@@ -91,6 +93,7 @@ export interface JellyfinCard {
 export type HomeUpdate =
   | { type: 'jellyfinCards'; cards: JellyfinCard[] }
   | { type: 'watching'; items: WatchingItem[] }
+  | { type: 'episodeProgress'; changes: Map<string, EpisodeProgress | null>; reset: boolean }
   | { type: 'discover'; keys: string[] }
   | { type: 'jellyfin'; enabled: boolean }
   | { type: 'status'; status: LibraryStatus }

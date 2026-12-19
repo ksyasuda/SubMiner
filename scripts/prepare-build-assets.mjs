@@ -122,6 +122,10 @@ function main() {
     path.join(repoRoot, 'assets', 'SubMiner.png'),
     path.join(repoRoot, 'dist', 'home', 'icon.png'),
   );
+  copyFile(
+    path.join(repoRoot, 'docs-site', 'public', 'assets', 'jellyfin.svg'),
+    path.join(repoRoot, 'dist', 'home', 'jellyfin.svg'),
+  );
   MACOS_HELPERS.forEach(buildMacosHelper);
   stageIntegrationKeys();
 }

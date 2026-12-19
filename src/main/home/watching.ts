@@ -42,13 +42,21 @@ function compareEpisodes(a: Episode, b: Episode) {
   return (a.season ?? 1) - (b.season ?? 1) || (a.episode ?? 0) - (b.episode ?? 0);
 }
 
+export function isFinished({
+  watched,
+  duration,
+  start,
+}: Pick<Playback, 'watched' | 'duration' | 'start'>) {
+  return Boolean(watched) || (duration > 0 && start >= duration);
+}
+
 // History is newest first. A finished finale must also suppress older partial episodes.
 export function playbackTargets(shows: Map<string, Show>, history: Playback[]) {
   const seen = new Set<string>();
   const byPath = new Map(history.map((row) => [row.path, row]));
   function finished(path: string) {
     const row = byPath.get(path);
-    return row && (row.watched || (row.duration > 0 && row.start >= row.duration));
+    return row && isFinished(row);
   }
   const items: WatchingItem[] = [];
   for (const { key, path, session, started, dismissed } of history) {

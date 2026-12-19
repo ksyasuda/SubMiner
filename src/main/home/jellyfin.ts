@@ -98,9 +98,12 @@ export function attachJellyfinTab(
         login = null;
       });
       await loadWebPage(contents, current.url + initialRoute, blocked.signal);
-      if (controller.signal.aborted) return;
-      if (route !== initialRoute) await contents.loadURL(current.url + route);
-      view.show(selected);
+      let loaded = initialRoute;
+      while (!controller.signal.aborted && loaded !== route) {
+        loaded = route;
+        await contents.loadURL(current.url + loaded);
+      }
+      if (!controller.signal.aborted) view.show(selected);
     } catch {
       if (controller.signal.aborted) return;
       dispose();
@@ -164,11 +167,12 @@ export function attachJellyfinTab(
     refresh,
     show,
     poster: (key: string) => shelves?.poster(key),
-    async playback(key: string) {
+    async playback(key: string, ensureReady: () => Promise<void>) {
       const source = shelves;
       if (!source || !target?.userId || !target.accessToken)
         throw new Error('Sign in to Jellyfin.');
       const itemId = await source.playable(key);
+      await ensureReady();
       if (source !== shelves || window.isDestroyed() || webTarget(getConfig())?.key !== target.key)
         throw new Error('Jellyfin account changed.');
       return {

@@ -124,6 +124,14 @@ export async function startFakeJellyfin(episodes: FakeJellyfinEpisode[]): Promis
       });
     }
     if (url.pathname === '/Items') {
+      if (url.searchParams.has('Ids')) {
+        return json(200, {
+          Items: [
+            { Type: 'Series', Id: SERIES_ID, Name: 'E2E Show', ProductionYear: 2024 },
+            { Type: 'Series', Id: 'another', Name: 'Another Show', ProductionYear: 1980 },
+          ],
+        });
+      }
       return json(200, {
         Items: [
           ...(!parent || parent === 'shows'

@@ -177,7 +177,7 @@ test(
     });
     assert.equal(await home.evaluate('home.hidden'), false);
     const library = path.join(session.root, 'library');
-    for (const title of ['E2E Show', 'Local Show']) {
+    for (const title of ['E2E Show (2024)', 'Another Show']) {
       const folder = path.join(library, title, 'Season 1');
       fs.mkdirSync(folder, { recursive: true });
       fs.copyFileSync(episodes[0]!.mediaPath, path.join(folder, '01.mkv'));
@@ -192,10 +192,10 @@ test(
     });
     await home.evaluate('homeTab.click()');
     await home.waitFor(
-      `picks.childElementCount === 2 && picks.innerText.includes('Local Show') &&
+      `picks.childElementCount === 2 && picks.innerText.includes('Another Show') &&
       picks.innerText.includes('First Film') && !picks.innerText.includes('E2E Show')`,
       {
-        description: 'local and remote suggestions exclude the local copy of the resumed series',
+        description: 'only the confirmed same-year local copy is excluded from suggestions',
       },
     );
     await home.evaluate('settingsTab.click()');
@@ -224,7 +224,7 @@ test(
     await saveFilter('input[value=movies]', 1);
     await home.waitFor(
       `hero.innerText.includes('E2E Show') && watchList.innerText.includes('Another Show') &&
-      picks.childElementCount === 1 && picks.innerText.includes('Local Show')`,
+      picks.childElementCount === 1 && picks.innerText.includes('Another Show')`,
       {
         description: 'filtering out movies preserves episodes and local suggestions',
       },
@@ -233,7 +233,7 @@ test(
     await saveFilter('input[value=shows]', 0);
     await home.waitFor(
       `!hero.innerText.includes('E2E Show') && !watchList.innerText.includes('Another Show') &&
-      picks.childElementCount === 2 && picks.innerText.includes('Local Show') && picks.innerText.includes('E2E Show')`,
+      picks.childElementCount === 2 && picks.innerText.includes('Another Show') && picks.innerText.includes('E2E Show')`,
       {
         description: 'unchecking all libraries leaves local titles only',
       },

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { detectImageContentType, readCoverImage } from '../../core/services/cover-thumbnail';
-import { libraryDescription } from '../../shared/library-media';
+import { libraryDescription, lookupTitle } from '../../shared/library-media';
 import { createAuthorizationHeader, ticksToSeconds } from '../../core/services/jellyfin';
 import { normalizeTitleIdentity } from '../../core/utils/title-normalization';
 import type { JellyfinCard } from '../../home/types';
@@ -97,6 +97,23 @@ export function createJellyfinShelves(target: Target, request = fetch) {
         48,
       ),
     ]);
+    // A later episode's production year can differ from its series premiere.
+    const seriesYears = new Map<string, number>();
+    const seriesIds = new Set<string>();
+    for (const item of [...resume, ...next]) {
+      if (item.Type === 'Episode' && validId(item.SeriesId)) seriesIds.add(item.SeriesId);
+    }
+    if (seriesIds.size) {
+      const series = await list('/Items', {
+        Ids: [...seriesIds].join(','),
+        IncludeItemTypes: 'Series',
+        Fields: '',
+      }).catch(() => []);
+      for (const item of series) {
+        if (item.Type === 'Series' && item.ProductionYear)
+          seriesYears.set(item.Id, item.ProductionYear);
+      }
+    }
     const cards: JellyfinCard[] = [];
     const current: typeof entries = new Map();
     function add(item: Item, watching: boolean) {
@@ -121,12 +138,13 @@ export function createJellyfinShelves(target: Target, request = fetch) {
         serverId: item.ServerId,
         itemId: item.Type === 'Series' ? undefined : item.Id,
       });
+      const identity = lookupTitle(title);
       cards.push({
         key,
         title,
-        matchKey: normalizeTitleIdentity(title),
+        matchKey: normalizeTitleIdentity(identity.title),
         format: item.Type === 'Movie' ? 'Movie' : 'Series',
-        year: episode ? undefined : item.ProductionYear,
+        year: (episode ? seriesYears.get(id) : item.ProductionYear) ?? identity.year ?? undefined,
         description:
           typeof item.Overview === 'string'
             ? (libraryDescription(item.Overview) ?? undefined)
@@ -165,7 +183,10 @@ export function createJellyfinShelves(target: Target, request = fetch) {
       if (!entry) return null;
       const cached = posters.get(key);
       if (cached) return cached;
-      const result = image(entry.id).catch(() => null);
+      const result = image(entry.id).catch(() => {
+        if (posters.get(key) === result) posters.delete(key);
+        return null;
+      });
       posters.set(key, result);
       return result;
     },

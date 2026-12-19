@@ -1,10 +1,10 @@
 import { Database } from '../../core/services/immersion-tracker/sqlite';
 import { recomputeLifetimeAnimeCompleted } from '../../core/services/immersion-tracker/lifetime';
 import { SOURCE_TYPE_LOCAL } from '../../core/services/immersion-tracker/types';
-import { localEpisode, type Playback } from './watching';
+import { isFinished, localEpisode, type Playback } from './watching';
 import { detectImageContentType } from '../../core/services/cover-thumbnail';
 import { libraryDescription } from '../../shared/library-media';
-import type { Episode, EpisodeTitles, Show } from '../../home/types';
+import type { Episode, EpisodeProgress, EpisodeTitles, Show } from '../../home/types';
 import { mkdirSync } from 'node:fs';
 import { uniqueFolders } from './scan';
 import { basename, dirname, relative } from 'node:path';
@@ -156,17 +156,23 @@ export function openLibraryStore(dbPath: string, legacyPath?: string) {
         started: number;
       })[];
       const started = new Set<string>();
-      const result = new Map<string, Playback>();
+      const progress = new Map<string, EpisodeProgress>();
+      const playback: Playback[] = [];
       for (const row of rows) {
         const file = row.key
           ? { key: row.key, path: row.path }
           : row.title && localEpisode(shows, row.title, row.season, row.episode, row.path);
         if (!file) continue;
         started.add(file.key);
-        if (!row.session || result.has(file.path)) continue;
+        if (progress.has(file.path)) continue;
+        // Watched flags survive session pruning, but cannot supply a resume target.
+        if (isFinished(row)) progress.set(file.path, 'completed');
+        else if (row.start > 0)
+          progress.set(file.path, { start: row.start, duration: row.duration });
+        if (!row.session) continue;
         const decision = dismissed.get(file.key);
         const { session, watched, start, duration } = row;
-        result.set(file.path, {
+        playback.push({
           ...file,
           session,
           watched,
@@ -177,7 +183,7 @@ export function openLibraryStore(dbPath: string, legacyPath?: string) {
             decision && (decision.session_uuid === session || row.started < decision.started_at_ms),
         });
       }
-      return { started, playback: [...result.values()] };
+      return { started, progress, playback };
     },
     importDismissals(entries: [string, string][]) {
       const imported: string[] = [];

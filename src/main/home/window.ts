@@ -23,6 +23,7 @@ export function createDesktopHome(
     >;
     statsUrl: () => Promise<string | null>;
     jellyfin: () => void;
+    ensurePlaybackRuntimeReady: () => Promise<void>;
     playJellyfin: JellyfinAssembly['playFromHome'];
     jellyfinWebConfig: Parameters<typeof attachJellyfinTab>[1];
     settings: () => SettingsAssembly['tab'];
@@ -277,7 +278,11 @@ export function createDesktopHome(
       }
       if ('webTab' in action) showTab(action.webTab, action.jellyfinDetails);
       if ('jellyfinPlay' in action) {
-        await deps.playJellyfin(await jellyfinTab.playback(action.jellyfinPlay));
+        const selection = await jellyfinTab.playback(
+          action.jellyfinPlay,
+          deps.ensurePlaybackRuntimeReady,
+        );
+        await deps.playJellyfin(selection);
       }
       if ('remove' in action) library.remove(action.remove);
       if ('online' in action && typeof action.online === 'boolean')

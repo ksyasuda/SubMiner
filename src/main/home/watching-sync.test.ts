@@ -222,12 +222,15 @@ test('pruning raw sessions does not make a watched show new or invent a resume p
     desktop.db.exec('UPDATE imm_videos SET watched=1; DELETE FROM imm_sessions');
     assert.deepEqual(desktop.store.history(desktop.shows), {
       started: new Set(['show']),
+      progress: new Map([['/Show/01.mkv', 'completed']]),
       playback: [],
     });
     desktop.db.exec(
       'UPDATE imm_videos SET watched=0; INSERT INTO imm_lifetime_media(video_id,total_sessions) VALUES(1,1)',
     );
-    assert.ok(desktop.store.history(desktop.shows).started.has('show'));
+    const history = desktop.store.history(desktop.shows);
+    assert.ok(history.started.has('show'));
+    assert.equal(history.progress.size, 0);
   } finally {
     desktop.close();
     rmSync(dir, { recursive: true, force: true });
@@ -247,6 +250,10 @@ test('synced dismissals and Undo survive stale snapshots and new playback maps t
     createDbSnapshot(desktop.file, hidden);
     mergeSnapshotIntoDb(laptop.file, hidden);
     assert.deepEqual(laptop.items(), []);
+    assert.deepEqual(laptop.store.history(laptop.shows).progress.get('D:\\Shows\\Show\\01.mkv'), {
+      start: 6,
+      duration: 1200,
+    });
     desktop.store.setDismissed('show', 'recent', false);
     createDbSnapshot(desktop.file, snapshot);
     mergeSnapshotIntoDb(laptop.file, snapshot);

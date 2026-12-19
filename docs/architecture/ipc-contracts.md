@@ -26,6 +26,10 @@ when a command works inside Electron but fails from the launcher.
 The sandboxed [Home preload](../../src/home/preload.ts) invokes `home:action` and
 `home:poster` on the [window](../../src/main/home/window.ts) and receives
 `home:update` events. [Home types](../../src/home/types.ts) define the payloads.
+The [library](../../src/main/home/library.ts) sends `episodeProgress` by local path
+independently of the show's `watching` target. A reset replaces all markers.
+Subsequent updates carry changed paths only, with `null` clearing a marker.
+
 Embedded Settings uses the same preload as standalone Settings. The
 [Settings assembly](../../src/main/assemblies/settings.ts) accepts either live main frame.
 The [Jellyfin tab](../../src/main/home/jellyfin.ts) restricts navigation to its configured

@@ -35,7 +35,7 @@ Open [**Settings**](/configuration#settings) to edit your configuration inside H
 
 Use **Open video** or **Paste URL** to play something else. The [YouTube](/youtube-integration#browse-youtube-in-subminer) tab opens inside Home and plays videos in mpv.
 
-Choose **Set up Jellyfin** on Home to [connect your server](/jellyfin-integration#setup). Once you sign in through SubMiner, Home mixes Jellyfin resumes, next episodes and unwatched suggestions with local titles. Look for the **Jellyfin** badge. Select the poster to open the series or movie in the **Jellyfin** tab, or use the play button to watch directly in mpv. Jellyfin progress works even with immersion tracking off.
+Choose **Set up Jellyfin** on Home to [connect your server](/jellyfin-integration#setup). Once you sign in through SubMiner, Home mixes Jellyfin resumes, next episodes and unwatched suggestions with local titles. Look for the Jellyfin logo in the top-left corner of each Jellyfin poster. Select the poster to open the series or movie in the **Jellyfin** tab, or use the play button to watch directly in mpv. Jellyfin progress works even with immersion tracking off.
 
 ### Build a local library
 
@@ -54,6 +54,8 @@ In mixed folders, give each title its own poster named after the video, such as 
 For ambiguous numbers, use `Show - 12.mkv` or `Show S01E12.mkv` to identify an episode. Home treats `Apollo 13.mkv`, `1917.mkv` and `2012.mkv` as separate titles in a Movies or Films folder. In a folder named Shows, TV, Episodes or Series, it treats a trailing number as an episode. A movie NFO takes precedence.
 
 Home reads local Jellyfin artwork such as `poster.jpg`, `folder.png` and season posters such as `season02-poster.jpg`, along with `tvshow.nfo`, `movie.nfo`, `season.nfo` and episode NFO files named after the video. Local details take precedence. A multi-season card uses the series poster, and selecting a season shows its own poster when available. Stats can still match a watched show to AniList or TMDB while keeping your local poster. Changes appear while Home is open. Use **Rescan** if a network folder misses a change or after restoring read access to an NFO file.
+
+The episode list shows a green check beside **Watched** episodes. **In progress** shows the saved playback time and a blue progress bar when the duration is known. Episodes without recorded progress have no marker.
 
 Home reads episode titles from matching NFO files first, then from filenames such as `Show - S01E01 - Pilot [1080p].mkv` or `Show - 01 - Pilot.mkv`. It treats placeholders such as `TBA`, `TBD` and `Episode 1` as missing titles. If only the number is known, Home shows **Episode 1**. If both are missing, it shows the filename. Hover over an episode to see its full path.
 

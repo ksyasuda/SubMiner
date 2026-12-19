@@ -552,8 +552,18 @@ test(
         );
         await home.evaluate('libraryTab.click();grid.firstChild.click()');
         assert.ok(await home.evaluate("playShow.innerText.includes('Resume S1 E2 at 0:02')"));
-        await home.evaluate('homeTab.click()');
+        await home.evaluate('episodes.lastChild.focus()');
         record.run('partial', 100, 5000);
+        await home.waitFor(
+          `episodes.lastChild.innerText.includes('In progress · 0:05') &&
+           episodes.querySelector('progress')?.position === 5 / 15 &&
+           document.activeElement === episodes.lastChild && !episodes.firstChild.querySelector('small')`,
+          {
+            description:
+              'live episode progress preserves focus and leaves skipped episodes unmarked',
+          },
+        );
+        await home.evaluate('homeTab.click()');
         await home.waitFor("hero.innerText.includes('0:05') && hero.innerText.includes('Resume')", {
           description: 'live resume checkpoint',
         });
@@ -626,6 +636,13 @@ test(
         );
         await home.evaluate('allEpisodes.click()');
         assert.ok(await home.evaluate("playShow.innerText.includes('Play S2 E1')"));
+        assert.ok(await home.evaluate("!episodes.querySelector('small')"));
+        await home.evaluate("season.value='1';season.dispatchEvent(new Event('change'))");
+        assert.ok(
+          await home.evaluate(
+            "episodes.lastChild.innerText.includes('Watched') && !episodes.querySelector('progress')",
+          ),
+        );
         await home.evaluate('playShow.click();detailsBack.click()');
         await waitUntil(
           async () => (await mpvProperty('path')) === path.join(later, 'S02E01-Pilot.mkv'),

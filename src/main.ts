@@ -782,10 +782,8 @@ const desktopHome = createDesktopHome({
   statsUrl: stats.getDashboardUrl,
   jellyfin: () => jellyfin.openJellyfinSetupWindow(),
   jellyfinWebConfig: () => jellyfin.getWebConfig(),
-  playJellyfin: async (selection) => {
-    await startup.ensureYoutubePlaybackRuntimeReady();
-    await jellyfin.playFromHome(selection);
-  },
+  ensurePlaybackRuntimeReady: () => startup.ensureYoutubePlaybackRuntimeReady(),
+  playJellyfin: (selection) => jellyfin.playFromHome(selection),
   settings: () => settings.tab,
   stream: async (url) => {
     if (process.platform !== 'win32' && !(await jellyfin.ensureMpvConnectedForPlayback())) {
