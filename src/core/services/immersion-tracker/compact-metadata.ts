@@ -36,33 +36,45 @@ export async function compactStoredCovers(
     const original = Buffer.from(row.image);
     const data = await compactCover(original);
     if (stopped()) return;
-    if (locked()) continue;
-    cursor = row.id;
     if (data.length < original.length) {
       const hash = createHash('sha256').update(data).digest('hex');
-      db.exec('SAVEPOINT shrink_cover');
-      try {
-        db.prepare(
-          `INSERT OR IGNORE INTO imm_cover_art_blobs(blob_hash,cover_blob,CREATED_DATE,LAST_UPDATE_DATE)
-          SELECT ?,?,CREATED_DATE,LAST_UPDATE_DATE FROM imm_cover_art_blobs WHERE blob_hash=?`,
-        ).run(hash, data, row.hash);
-        db.prepare(
-          'UPDATE imm_media_art SET cover_blob_hash=?,cover_blob=? WHERE cover_blob_hash=?',
-        ).run(hash, buildCoverBlobReference(hash), row.hash);
-        db.prepare('UPDATE library_posters SET hash=? WHERE hash=?').run(hash, row.hash);
-        db.prepare('DELETE FROM imm_cover_art_blobs WHERE blob_hash=?').run(row.hash);
-        db.exec('RELEASE shrink_cover');
-      } catch (error) {
-        db.exec('ROLLBACK TO shrink_cover; RELEASE shrink_cover');
-        if (
-          error instanceof Error &&
-          (('code' in error && String(error.code).startsWith('SQLITE_BUSY')) ||
-            error.message.includes('database is locked'))
-        )
-          continue;
-        throw error;
+      // Keep the encoded bytes across retries. Never sleep with a transaction open.
+      while (!stopped()) {
+        if (!locked() && tryReplaceCover(db, row.hash, hash, data)) break;
+        await delay(1000, undefined, { ref: false });
       }
     }
+    cursor = row.id;
     await delay(100, undefined, { ref: false });
+  }
+}
+
+function tryReplaceCover(db: DatabaseSync, oldHash: string, hash: string, data: Buffer) {
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare(
+        `INSERT OR IGNORE INTO imm_cover_art_blobs(blob_hash,cover_blob,CREATED_DATE,LAST_UPDATE_DATE)
+        SELECT ?,?,CREATED_DATE,LAST_UPDATE_DATE FROM imm_cover_art_blobs WHERE blob_hash=?`,
+      ).run(hash, data, oldHash);
+      db.prepare(
+        'UPDATE imm_media_art SET cover_blob_hash=?,cover_blob=? WHERE cover_blob_hash=?',
+      ).run(hash, buildCoverBlobReference(hash), oldHash);
+      db.prepare('UPDATE library_posters SET hash=? WHERE hash=?').run(hash, oldHash);
+      db.prepare('DELETE FROM imm_cover_art_blobs WHERE blob_hash=?').run(oldHash);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+    return true;
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (('code' in error && String(error.code).startsWith('SQLITE_BUSY')) ||
+        error.message.includes('database is locked'))
+    )
+      return false;
+    throw error;
   }
 }

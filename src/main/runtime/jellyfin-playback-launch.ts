@@ -181,6 +181,8 @@ function prepareJellyfinPlayback(
 }
 
 export type PlayJellyfinItemInMpvHandler = ((params: {
+  /** Home selections can expire while mpv connects or the server prepares a stream. */
+  assertCurrent?: () => void;
   session: JellyfinAuthSession;
   clientInfo: JellyfinClientInfo;
   jellyfinConfig: JellyfinConfig;
@@ -377,6 +379,7 @@ export function createPlayJellyfinItemInMpvHandler(deps: {
 
   const play = async (params: Parameters<PlayJellyfinItemInMpvHandler>[0]): Promise<void> => {
     const connected = await deps.ensureMpvConnectedForPlayback();
+    params.assertCurrent?.();
     const mpvClient = deps.getMpvClient();
     if (!connected || !mpvClient) {
       throw new Error(
@@ -393,10 +396,12 @@ export function createPlayJellyfinItemInMpvHandler(deps: {
       subtitleStreamIndex: params.subtitleStreamIndex,
     });
 
-    entryLoadMode = await deps.resolveEntryLoadMode().catch((error: unknown) => {
+    const mode = await deps.resolveEntryLoadMode().catch((error: unknown) => {
       deps.logDebug('Failed to detect how mpv takes playlist titles', error);
       return 'loadfile' as const;
     });
+    params.assertCurrent?.();
+    entryLoadMode = mode;
     deps.applyJellyfinMpvDefaults(mpvClient);
     deps.sendMpvCommand(['set_property', 'sub-auto', 'no']);
     deps.sendMpvCommand(['set_property', 'sid', 'no']);

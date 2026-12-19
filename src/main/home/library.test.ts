@@ -109,12 +109,12 @@ test('equivalent roots retain one copy and a failed commit cannot publish new sh
   }
 });
 
-test('Home reuses parsed files when Stats corrects a match during a scan', async () => {
+test('Home retries a scan after a Stats correction without publishing removed or incomplete shows', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'home-concurrent-'));
   const file = path.join(dir, 'catalog.sqlite');
   const folder = path.join(dir, 'Videos');
   await mkdir(folder);
-  await writeFile(path.join(folder, 'Alpha S01E01.mkv'), '');
+  await writeFile(path.join(folder, 'Alpha S01E01 - Real Pilot.mkv'), '');
   const db = new Database(file);
   ensureSchema(db);
   db.exec(`INSERT INTO imm_anime(anime_id,normalized_title_key,canonical_title,anilist_id)
@@ -125,6 +125,12 @@ test('Home reuses parsed files when Stats corrects a match during a scan', async
   const initial = catalogVersion(db);
   publishStats(db, 1);
   assert.equal(catalogVersion(db), initial);
+  db.prepare(
+    "INSERT INTO home_files(path,title,key,season,episode) VALUES(?,'Beta','beta',1,1)",
+  ).run(path.join(folder, 'Beta S01E01.mkv'));
+  db.exec(`INSERT INTO library_titles(key,local,data) VALUES('beta','{}','null');
+    INSERT INTO library_episode_titles(key,season,data) VALUES('alpha',1,'{"titles":{"1":"Old Pilot"}}')`);
+  const batches: Show[][] = [];
   let parses = 0;
   let selected: number | undefined;
   let done!: () => void;
@@ -141,7 +147,10 @@ test('Home reuses parsed files when Stats corrects a match during a scan', async
       return parseVideos(...args);
     },
     emit(event) {
-      if (event.type === 'shows') selected = event.shows[0]?.details?.providerId;
+      if (event.type === 'shows') {
+        batches.push(structuredClone(event.shows));
+        selected = event.shows[0]?.details?.providerId;
+      }
       if (event.type === 'status' && !event.status.scanning && !event.status.pending) done();
     },
   });
@@ -150,6 +159,15 @@ test('Home reuses parsed files when Stats corrects a match during a scan', async
     await ready;
     assert.equal(parses, 1);
     assert.equal(selected, 22);
+    assert.equal(batches[0]?.[0]?.key, 'beta');
+    for (const batch of batches.slice(1)) {
+      assert.deepEqual(
+        batch.map((show) => show.key),
+        ['alpha'],
+      );
+      assert.equal(batch[0]?.details?.providerId, 22);
+      assert.deepEqual(batch[0]?.episodeTitles?.[1]?.titles, {});
+    }
   } finally {
     home.close();
     db.close();
@@ -616,6 +634,45 @@ test('overlapping folders share one lookup per show, cache results and respect l
     assert.equal(downloads, 1);
   } finally {
     library.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('an offline season keeps its cached poster while another season is online', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'home-split-'));
+  const mounts = ['first', 'second'].map((name) => path.join(root, name));
+  let finish: () => void;
+  let show: Show | undefined;
+  const home = createLibrary(path.join(root, 'library.sqlite'), {
+    lookup: async () => null,
+    emit(event) {
+      if (event.type === 'shows') show = event.shows[0];
+      if (event.type === 'status' && !event.status.scanning && !event.status.pending) finish();
+    },
+  });
+  function scan() {
+    return new Promise<void>((resolve) => {
+      finish = resolve;
+      home.add(mounts);
+    });
+  }
+  try {
+    for (const [i, mount] of mounts.entries()) {
+      const dir = path.join(mount, 'Show', 'Season ' + (i + 1));
+      await mkdir(dir, { recursive: true });
+      await writeFile(path.join(dir, '01.mkv'), '');
+      await writeFile(path.join(dir, 'poster.jpg'), Buffer.from([255, 216, 255, i]));
+    }
+    await scan();
+    const poster = home.poster('show', 2);
+    assert.ok(poster);
+    assert.notEqual(home.poster('show', 1), poster);
+    await rename(mounts[1]!, path.join(root, 'disconnected'));
+    await scan();
+    assert.ok(show?.episodes.find((ep) => ep.season === 2)?.offline);
+    assert.equal(home.poster('show', 2), poster);
+  } finally {
+    home.close();
     await rm(root, { recursive: true, force: true });
   }
 });

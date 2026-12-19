@@ -117,6 +117,53 @@ test('Jellyfin resume uses series artwork, a playable episode and a private acco
   await assert.rejects(other.playable(key), /unavailable/);
 });
 
+test('Next Up uses the series or latest played episode date without resuming the prior episode', async () => {
+  const next = ['alpha', 'beta'].map((id) => ({
+    Id: id + '3',
+    Type: 'Episode',
+    SeriesId: id,
+    SeriesName: id,
+    IndexNumber: 3,
+  }));
+  const request: typeof fetch = async (url) => {
+    const { pathname, searchParams } = new URL(String(url));
+    if (pathname.endsWith('/NextUp')) return Response.json({ Items: next });
+    if (searchParams.has('Ids'))
+      return Response.json({
+        Items: [{ Id: 'alpha', Type: 'Series', UserData: { LastPlayedDate: '2026-01-02' } }],
+      });
+    if (searchParams.get('Filters') === 'IsPlayed') {
+      assert.equal(searchParams.get('ParentId'), 'shows');
+      assert.equal(searchParams.get('SortBy'), 'DatePlayed');
+      return Response.json({
+        Items: [
+          {
+            Id: 'beta2',
+            SeriesId: 'beta',
+            Type: 'Episode',
+            UserData: { LastPlayedDate: '2026-01-03' },
+          },
+          {
+            Id: 'beta1',
+            SeriesId: 'beta',
+            Type: 'Episode',
+            UserData: { LastPlayedDate: '2026-01-01' },
+          },
+        ],
+      });
+    }
+    return Response.json({ Items: [] });
+  };
+  const shelves = createJellyfinShelves({ ...target, homeLibraryIds: ['shows'] }, request)!;
+  const cards = await shelves.load();
+  assert.deepEqual(
+    cards.map((c) => c.progress?.started),
+    [Date.UTC(2026, 0, 2), Date.UTC(2026, 0, 3)],
+  );
+  assert.equal(cards[1]?.progress?.start, 0);
+  assert.equal(await shelves.playable(cards[1]!.key), 'beta3');
+});
+
 test('Home scopes all three Jellyfin queries to each chosen library and skips empty selections', async () => {
   const queries: string[] = [];
   const request: typeof fetch = async (url) => {

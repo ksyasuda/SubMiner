@@ -20,6 +20,7 @@ export function attachJellyfinTab(
   let loading: typeof shelves;
   let refreshedAt = 0;
   let route = '';
+  let navigation = 0;
   let serverId: string | undefined;
 
   async function refreshShelves(force = false) {
@@ -101,7 +102,7 @@ export function attachJellyfinTab(
       let loaded = initialRoute;
       while (!controller.signal.aborted && loaded !== route) {
         loaded = route;
-        await contents.loadURL(current.url + loaded);
+        await navigateDetails(view, current.url + loaded);
       }
       if (!controller.signal.aborted) view.show(selected);
     } catch {
@@ -136,6 +137,17 @@ export function attachJellyfinTab(
     emit({ type: 'jellyfin', enabled: Boolean(target) });
     if (selected) show(true);
   }
+  async function navigateDetails(view: ReturnType<typeof createWebTab>, url: string) {
+    const request = ++navigation;
+    try {
+      await view.contents.loadURL(url);
+    } catch (error) {
+      if (web !== view || request !== navigation) return;
+      if (error instanceof Error && 'code' in error && error.code === 'ERR_ABORTED') return;
+      dispose();
+      emit({ type: 'webFailed', tab: 'jellyfin', message: 'Could not open Jellyfin details.' });
+    }
+  }
   function show(visible: boolean, detailsKey?: string) {
     selected = visible && Boolean(target);
     const entry = detailsKey && shelves?.details(detailsKey);
@@ -148,11 +160,7 @@ export function attachJellyfinTab(
         const view = web;
         const url = view.contents.getURL().split('#')[0];
         const base = url === target.base + '/web/' ? url : target.url;
-        void view.contents.loadURL(base + route).catch(() => {
-          if (web !== view) return;
-          dispose();
-          emit({ type: 'webFailed', tab: 'jellyfin', message: 'Could not open Jellyfin details.' });
-        });
+        void navigateDetails(view, base + route);
       }
     }
     if (selected && target && !web && !pending) void create(target);
@@ -169,18 +177,26 @@ export function attachJellyfinTab(
     poster: (key: string) => shelves?.poster(key),
     async playback(key: string, ensureReady: () => Promise<void>) {
       const source = shelves;
-      if (!source || !target?.userId || !target.accessToken)
+      const current = target;
+      if (!source || !current?.userId || !current.accessToken)
         throw new Error('Sign in to Jellyfin.');
+      const assertCurrent = () => {
+        if (window.isDestroyed() || webTarget(getConfig())?.key !== current.key)
+          throw new Error('Jellyfin account changed.');
+        if (source !== shelves)
+          throw new Error('Jellyfin libraries changed. Select the title again.');
+      };
       const itemId = await source.playable(key);
+      assertCurrent();
       await ensureReady();
-      if (source !== shelves || window.isDestroyed() || webTarget(getConfig())?.key !== target.key)
-        throw new Error('Jellyfin account changed.');
+      assertCurrent();
       return {
         itemId,
+        assertCurrent,
         session: {
-          serverUrl: target.base,
-          accessToken: target.accessToken,
-          userId: target.userId,
+          serverUrl: current.base,
+          accessToken: current.accessToken,
+          userId: current.userId,
           username: '',
         },
       };

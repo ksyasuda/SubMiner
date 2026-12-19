@@ -2354,6 +2354,7 @@ export class ImmersionTrackerService {
         this.logger.warn('Deferred Stats compaction failed', error);
       }
     }, 60_000);
+    this.vacuumTimer.unref();
   }
 
   private vacuumIfDue(now: number): void {

@@ -1,6 +1,7 @@
 import { Database } from '../../core/services/immersion-tracker/sqlite';
 import { recomputeLifetimeAnimeCompleted } from '../../core/services/immersion-tracker/lifetime';
 import { SOURCE_TYPE_LOCAL } from '../../core/services/immersion-tracker/types';
+import { DEFAULT_MIN_WATCH_RATIO } from '../../shared/watch-threshold';
 import { localEpisode, type Playback } from './watching';
 import { detectImageContentType } from '../../core/services/cover-thumbnail';
 import { libraryDescription } from '../../shared/library-media';
@@ -114,8 +115,19 @@ export function openLibraryStore(dbPath: string, legacyPath?: string) {
   db.exec(
     'CREATE INDEX IF NOT EXISTS idx_home_sessions ON imm_sessions(video_id, CAST(started_at_ms AS INTEGER) DESC, session_uuid DESC)',
   );
+  // The video stays watched in Stats. Resume a later partial viewing only
+  // when there is evidence of a previous watch, including pruned history.
   const history = db.prepare(`
     SELECT f.key, COALESCE(f.path, v.source_path) AS path, s.session_uuid AS session, v.watched,
+      CASE WHEN v.watched=1 AND s.ended_media_ms >= 1000
+        AND s.ended_media_ms < v.duration_ms * ${DEFAULT_MIN_WATCH_RATIO}
+      THEN (lm.completed=1 AND CAST(lm.first_watched_ms AS INTEGER) < CAST(s.started_at_ms AS INTEGER))
+        OR EXISTS (
+          SELECT 1 FROM imm_sessions prior WHERE prior.video_id=v.video_id
+            AND CAST(prior.started_at_ms AS INTEGER) < CAST(s.started_at_ms AS INTEGER)
+            AND prior.ended_media_ms >= v.duration_ms * ${DEFAULT_MIN_WATCH_RATIO}
+        )
+      END AS rewatch,
       CAST(s.started_at_ms AS INTEGER) AS started, v.parsed_title AS title, v.parsed_season AS season, v.parsed_episode AS episode,
       CAST(COALESCE(s.ended_media_ms, 0) / 1000 AS INTEGER) AS start,
       CAST((v.duration_ms + 999) / 1000 AS INTEGER) AS duration
@@ -150,6 +162,7 @@ export function openLibraryStore(dbPath: string, legacyPath?: string) {
       const rows = history.all(SOURCE_TYPE_LOCAL) as {
         path: string;
         watched: number;
+        rewatch: number | null;
         start: number;
         duration: number;
         session: string | null;
@@ -170,7 +183,8 @@ export function openLibraryStore(dbPath: string, legacyPath?: string) {
         started.add(file.key);
         if (progress.has(file.path)) continue;
         const { session, watched, start, duration } = row;
-        if (watched || (duration > 0 && start >= duration)) progress.set(file.path, 'completed');
+        if ((watched && !row.rewatch) || (duration > 0 && start >= duration))
+          progress.set(file.path, 'completed');
         else if (start > 0) progress.set(file.path, { start, duration });
         if (!session) continue;
         const decision = dismissed.get(file.key);

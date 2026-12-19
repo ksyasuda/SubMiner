@@ -485,7 +485,9 @@ export function createJellyfinAssembly(deps: JellyfinAssemblyDeps) {
     openJellyfinSetupWindow,
     ensureMpvConnectedForPlayback,
     playFromHome: (
-      selection: Pick<Parameters<typeof playJellyfinItemInMpv>[0], 'itemId' | 'session'>,
+      selection: Pick<Parameters<typeof playJellyfinItemInMpv>[0], 'itemId' | 'session'> & {
+        assertCurrent: () => void;
+      },
     ) => {
       const jellyfinConfig = getResolvedJellyfinConfig();
       return playJellyfinItemInMpv({

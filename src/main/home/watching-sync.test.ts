@@ -213,6 +213,30 @@ test('sync binds locally unwatched shows and preserves provider artwork behind l
   }
 });
 
+test('a partial rewatch resumes until it reaches the watch threshold again', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'home-rewatch-'));
+  const desktop = device(join(dir, 'desktop.sqlite'), '/Show/01.mkv');
+  try {
+    desktop.shows
+      .get('show')!
+      .episodes.push({ path: '/Show/02.mkv', season: 1, episode: 2, category: 'episode' });
+    desktop.play('first', 1700000000000, 1200000);
+    desktop.db.exec('UPDATE imm_videos SET watched=1');
+    desktop.play('again', 1700100000000, 300000);
+    assert.equal(desktop.items()[0]?.episode, 1);
+    assert.equal(desktop.items()[0]?.start, 300);
+    desktop.db.exec(`DELETE FROM imm_sessions WHERE session_uuid='first';
+      INSERT INTO imm_lifetime_media(video_id,total_sessions,completed,first_watched_ms)
+      VALUES(1,2,1,1700000000000)`);
+    assert.equal(desktop.items()[0]?.start, 300);
+    desktop.db.exec("UPDATE imm_sessions SET ended_media_ms=1020000 WHERE session_uuid='again'");
+    assert.equal(desktop.items()[0]?.episode, 2);
+  } finally {
+    desktop.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('next up skips a watched episode whose session was pruned', () => {
   const dir = mkdtempSync(join(tmpdir(), 'home-next-'));
   const desktop = device(join(dir, 'desktop.sqlite'), '/Show/01.mkv');

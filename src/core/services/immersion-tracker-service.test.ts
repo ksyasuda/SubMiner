@@ -3526,6 +3526,7 @@ test('applies configurable queue, flush, and retention policy', async () => {
     );
     assert.ok(!vacuum.get());
     assert.ok(privateApi.vacuumTimer);
+    assert.equal(privateApi.vacuumTimer.hasRef(), false);
     privateApi.db
       .exec(`INSERT INTO imm_videos(video_id,video_key,canonical_title,source_type,duration_ms)
       VALUES(1,'test-video','Test video',1,60000)`);

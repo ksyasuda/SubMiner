@@ -276,7 +276,7 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
         : null,
     );
     if (saved === null) {
-      publish();
+      if (!status.scanning) publish();
       throw new Error('Library changed. Try again.');
     }
     revision = saved;
@@ -285,8 +285,11 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
     else delete links[season];
     episodeTitles.set(show.key, links);
     if (entry?.retryAt && status.online) nextTitleRetry = Math.min(nextTitleRetry, entry.retryAt);
-    changed.add(show.key);
-    publish();
+    // During indexing the full snapshot follows once all shows have been merged.
+    if (!status.scanning) {
+      changed.add(show.key);
+      publish();
+    }
   }
 
   async function enrich(signal: AbortSignal) {
@@ -436,8 +439,9 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
         artwork.set(key, { key, file: poster });
         if (old?.local.poster) info.local.poster = old.local.poster;
       }
-      if (seasonPoster && season !== null) {
-        artwork.set(JSON.stringify([key, season]), { key, file: seasonPoster, season });
+      if ((seasonPoster || offline) && season !== null) {
+        if (seasonPoster)
+          artwork.set(JSON.stringify([key, season]), { key, file: seasonPoster, season });
         const priorPoster = old?.local.seasonPosters?.[season];
         if (priorPoster) (info.local.seasonPosters ??= {})[season] = priorPoster;
       }
@@ -511,6 +515,8 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
     }
     files = nextFiles;
     shows = nextShows;
+    // A revision retry can have queued changes for titles removed by this scan.
+    changed.clear();
     metadata = store.metadata();
     seasons = store.seasons();
     revision = committed;

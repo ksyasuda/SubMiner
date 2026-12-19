@@ -118,7 +118,13 @@ export function withLegacyHome(
       }
     }
   } finally {
-    if (sourceLocked) source.exec('ROLLBACK');
+    if (sourceLocked) {
+      try {
+        source.exec('ROLLBACK');
+      } catch {
+        // SQLite can roll back automatically. Preserve the original failure.
+      }
+    }
     source.close();
   }
 }

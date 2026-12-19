@@ -31,6 +31,10 @@ interface Item {
 const validId = (value: unknown): value is string =>
   typeof value === 'string' && /^[\w-]+$/.test(value);
 
+function lastPlayed(item: Item) {
+  return Date.parse(item.UserData?.LastPlayedDate ?? '') || 0;
+}
+
 // Each signed-in account gets its own opaque keys. Only items on the current
 // shelves can be opened or played, and credentials stay in the main process.
 export function createJellyfinShelves(target: Target, request = fetch) {
@@ -99,6 +103,7 @@ export function createJellyfinShelves(target: Target, request = fetch) {
     ]);
     // A later episode's production year can differ from its series premiere.
     const seriesYears = new Map<string, number>();
+    const seriesPlayed = new Map<string, number>();
     const seriesIds = new Set<string>();
     for (const item of [...resume, ...next]) {
       if (item.Type === 'Episode' && validId(item.SeriesId)) seriesIds.add(item.SeriesId);
@@ -110,8 +115,34 @@ export function createJellyfinShelves(target: Target, request = fetch) {
         Fields: '',
       }).catch(() => []);
       for (const item of series) {
-        if (item.Type === 'Series' && item.ProductionYear)
-          seriesYears.set(item.Id, item.ProductionYear);
+        if (item.Type !== 'Series') continue;
+        if (item.ProductionYear) seriesYears.set(item.Id, item.ProductionYear);
+        if (lastPlayed(item)) seriesPlayed.set(item.Id, lastPlayed(item));
+      }
+    }
+    // Next Up describes an unwatched episode. Some servers only date the
+    // previously played episode, so batch the fallback by library, not by show.
+    if (
+      next.some(
+        (item) => validId(item.SeriesId) && !lastPlayed(item) && !seriesPlayed.has(item.SeriesId),
+      )
+    ) {
+      const recent = await shelf(
+        '/Items',
+        {
+          Recursive: 'true',
+          IncludeItemTypes: 'Episode',
+          Filters: 'IsPlayed',
+          SortBy: 'DatePlayed',
+          SortOrder: 'Descending',
+          Fields: '',
+        },
+        100,
+      );
+      for (const item of recent) {
+        const id = item.SeriesId;
+        if (id && seriesIds.has(id) && lastPlayed(item) > (seriesPlayed.get(id) ?? 0))
+          seriesPlayed.set(id, lastPlayed(item));
       }
     }
     const cards: JellyfinCard[] = [];
@@ -152,7 +183,7 @@ export function createJellyfinShelves(target: Target, request = fetch) {
         progress: watching
           ? {
               key,
-              started: Date.parse(data?.LastPlayedDate ?? '') || 0,
+              started: lastPlayed(item) || (episode && seriesPlayed.get(id)) || 0,
               start: ticksToSeconds(data?.PlaybackPositionTicks ?? 0),
               duration: ticksToSeconds(item.RunTimeTicks ?? 0),
               category: episode ? 'episode' : 'movie',

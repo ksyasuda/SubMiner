@@ -21,7 +21,7 @@ SubMiner saves a session token for the server you signed into and turns the inte
 
 After you sign in through SubMiner, [Home](/usage#desktop-home) shows unfinished videos, next episodes and suggestions from your account. Select a **Jellyfin** poster for series or movie details. Use **Play** or **Resume** on Home to launch mpv directly, even with casting off. A new series starts with its first regular episode.
 
-Home combines local and Jellyfin series when their titles and premiere years match. If either year is missing, you may see both copies. Include the year in the local folder name, such as `Shōgun (2024)`, to distinguish remakes.
+Home combines local and Jellyfin series when their titles and premiere years match. The most recent playback takes priority. For **Next Up**, Home checks the series and recently played episodes for a playback date. If either premiere year is missing, you may see both copies. Include the year in the local folder name, such as `Shōgun (2024)`, to distinguish remakes.
 
 To choose which libraries appear on Home, open **Settings > Integrations > Jellyfin > Libraries shown on Home**. Uncheck any libraries you want to hide and select **Save**. This updates Currently Watching, next episodes and suggestions right away. Clear all the checkboxes for local titles only, or use **Reset** and save to include all libraries again. The Jellyfin tab still shows your full library.
 

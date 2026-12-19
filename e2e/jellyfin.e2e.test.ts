@@ -166,9 +166,11 @@ test(
         description: 'the poster opens the signed-in series page',
       },
     );
-    await home.evaluate('homeTab.click(); picks.querySelector(".poster").click()');
+    // A second details request can supersede the first before Chromium finishes it.
+    await home.evaluate(`homeTab.click(); watchList.querySelector(".poster").click();
+      homeTab.click(); picks.querySelector(".poster").click()`);
     await web.waitFor("location.hash === '#/details?id=film&serverId=server'", {
-      description: 'a movie suggestion reuses the Jellyfin tab',
+      description: 'the latest poster opens in the same signed-in Jellyfin tab',
     });
     await home.evaluate('homeTab.click(); hero.querySelector(".primary").click()');
     await waitUntil(() => reported('playing', 'ep1') >= 0, {
