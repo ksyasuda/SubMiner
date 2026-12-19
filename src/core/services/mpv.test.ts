@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import {
   MpvIpcClient,
   MpvIpcClientDeps,
+  type MpvIpcClientEventMap,
   MpvIpcClientProtocolDeps,
   MPV_REQUEST_ID_SECONDARY_SUB_VISIBILITY,
 } from './mpv';
@@ -265,10 +266,10 @@ test('MpvIpcClient requestProperty throws on mpv error response', async () => {
 test('MpvIpcClient reconnect clears stale connected state and starts a fresh transport connect', () => {
   const client = new MpvIpcClient('/tmp/mpv.sock', makeDeps());
   const calls: string[] = [];
-  const connectionChanges: boolean[] = [];
+  const connectionChanges: MpvIpcClientEventMap['connection-change'][] = [];
   const resolved: unknown[] = [];
-  client.on('connection-change', ({ connected }) => {
-    connectionChanges.push(connected);
+  client.on('connection-change', (event) => {
+    connectionChanges.push(event);
   });
   (client as any).connected = true;
   (client as any).connecting = false;
@@ -289,7 +290,7 @@ test('MpvIpcClient reconnect clears stale connected state and starts a fresh tra
   assert.equal(client.connected, false);
   assert.equal((client as any).connecting, true);
   assert.equal((client as any).socket, null);
-  assert.deepEqual(connectionChanges, [false]);
+  assert.deepEqual(connectionChanges, [{ connected: false, reconnecting: true }]);
   assert.deepEqual(resolved, [{ request_id: 10, error: 'disconnected' }]);
 });
 

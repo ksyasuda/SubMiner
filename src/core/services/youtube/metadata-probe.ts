@@ -128,6 +128,5 @@ export async function probeYoutubeVideoMetadata(
     uploaderId: info.uploader_id?.trim() || null,
     uploaderUrl: info.uploader_url?.trim() || null,
     description: info.description?.trim() || null,
-    metadataJson: JSON.stringify(info),
   };
 }

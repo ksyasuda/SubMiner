@@ -1,3 +1,4 @@
+import { searchTmdb } from '../library-search';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createLiveActionMetadataResolver, titlesMatch } from './live-action-resolver.js';
@@ -105,4 +106,21 @@ test('resolveByTitle returns null when nothing matches or the key is missing', a
   assert.equal(await resolver.resolveByTitle('Hanzawa Naoki'), null);
   assert.equal(await resolver.resolveById('tv', 1), null);
   assert.equal(infoCount, 1);
+});
+
+test('TMDB requires a unique compatible format and manual IDs bypass title search', async () => {
+  const client: TmdbClient = {
+    search: async () => [
+      searchResult({ tmdbId: 1, year: 2015 }),
+      searchResult({ tmdbId: 2, tmdbType: 'movie', year: 2020 }),
+    ],
+    getDetails: async (tmdbType, tmdbId) =>
+      details({ tmdbId, tmdbType, titleEnglish: 'Show', allTitles: ['Show'] }),
+  };
+  const resolver = createLiveActionMetadataResolver(client, silentLogger);
+  assert.equal(await resolver.resolveByTitle('Show'), null);
+  assert.equal((await resolver.resolveByTitle('Show', 'movie'))?.tmdbId, 2);
+  assert.equal((await resolver.resolveByTitle('Show (2015)'))?.tmdbId, 1);
+  assert.equal(await resolver.resolveByTitle('Show 2019'), null);
+  assert.equal((await searchTmdb('tv/42', client))[0]?.tmdbId, 42);
 });

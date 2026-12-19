@@ -33,6 +33,7 @@ export function resolveTrayIconPathRuntime(deps: {
 
 export type TrayMenuActionHandlers = {
   platform?: string;
+  openHome?: () => void;
   openSessionHelp: () => void;
   openChangelog: () => void;
   openTexthookerInBrowser: () => void;
@@ -74,6 +75,7 @@ export function buildTrayMenuTemplateRuntime(handlers: TrayMenuActionHandlers): 
       : 'Jellyfin Discovery';
 
   return [
+    ...(handlers.openHome ? [{ label: 'Open Home', click: handlers.openHome }] : []),
     {
       label: 'Open Help',
       click: handlers.openSessionHelp,

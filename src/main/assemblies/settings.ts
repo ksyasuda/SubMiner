@@ -1,9 +1,10 @@
 import { createAnkiSetupHandler } from '../runtime/anki-setup';
 import type { SetupBackend } from '../../core/services/tokenizer/anki-setup-backend';
+import type { ConfigSettingsAPI } from '../../types/settings';
 import type { SetupRequest } from '../../shared/anki-setup';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { BrowserWindow, BrowserWindowConstructorOptions } from 'electron';
+import type { BrowserWindow, BrowserWindowConstructorOptions, WebContents } from 'electron';
 import { AnkiConnectClient } from '../../anki-connect';
 import { DEFAULT_CONFIG } from '../../config/definitions';
 import type { ConfigService } from '../../config/service';
@@ -60,6 +61,7 @@ export interface SettingsAssemblyDeps {
   mainDirname: string;
   openPath: (targetPath: string) => Promise<string>;
   ipcMain: ConfigSettingsIpcMainLike;
+  getJellyfinLibraries: ConfigSettingsAPI['getJellyfinLibraries'];
   inspectAnkiSetup(): Promise<SetupBackend>;
   openExternal(url: string): Promise<void>;
 }
@@ -111,6 +113,34 @@ export function createSettingsAssembly(deps: SettingsAssemblyDeps) {
     },
   });
 
+  const preloadPath = path.join(deps.mainDirname, 'preload-settings.js');
+  const settingsHtmlPath = path.join(deps.mainDirname, 'settings', 'index.html');
+  let tabContents: WebContents | undefined;
+  const tab = {
+    preloadPath,
+    load(contents: WebContents) {
+      tabContents = contents;
+      contents.once('destroyed', () => {
+        if (tabContents === contents) tabContents = undefined;
+      });
+      contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      contents.on('will-navigate', (event) => event.preventDefault());
+      return contents.loadFile(settingsHtmlPath);
+    },
+  };
+
+  function isSettingsFrame(frame: unknown) {
+    const window = appState.configSettingsWindow;
+    return (
+      !!frame &&
+      ((!!window &&
+        !window.isDestroyed() &&
+        !window.webContents.isDestroyed() &&
+        frame === window.webContents.mainFrame) ||
+        (!!tabContents && !tabContents.isDestroyed() && frame === tabContents.mainFrame))
+    );
+  }
+
   const configSettingsRuntime = createConfigSettingsRuntime({
     fields: configSettingsFields,
     getConfigPath: () => configService.getConfigPath(),
@@ -128,9 +158,9 @@ export function createSettingsAssembly(deps: SettingsAssemblyDeps) {
     },
     createSettingsWindow: createCreateConfigSettingsWindowHandler({
       createBrowserWindow: (options) => deps.createBrowserWindow(options),
-      preloadPath: path.join(deps.mainDirname, 'preload-settings.js'),
+      preloadPath,
     }),
-    settingsHtmlPath: path.join(deps.mainDirname, 'settings', 'index.html'),
+    settingsHtmlPath,
     promoteSettingsWindowAboveOverlay: (window) =>
       promoteSettingsWindowAboveOverlay(window as BrowserWindow),
     openPath: (targetPath) => deps.openPath(targetPath),
@@ -152,16 +182,21 @@ export function createSettingsAssembly(deps: SettingsAssemblyDeps) {
     openExternal: deps.openExternal,
     client: (url) => new AnkiConnectClient(url),
   });
-  deps.ipcMain.handle(IPC_CHANNELS.request.ankiSetup, (event, request) => {
-    const window = appState.configSettingsWindow;
+  function requireSettingsFrame(event: unknown) {
     if (
-      !window ||
       !event ||
       typeof event !== 'object' ||
       !('senderFrame' in event) ||
-      event.senderFrame !== window.webContents.mainFrame
+      !isSettingsFrame(event.senderFrame)
     )
-      throw new Error('Open Anki setup in Settings.');
+      throw new Error('This action requires Settings.');
+  }
+  deps.ipcMain.handle(IPC_CHANNELS.request.getJellyfinLibraries, (event) => {
+    requireSettingsFrame(event);
+    return deps.getJellyfinLibraries();
+  });
+  deps.ipcMain.handle(IPC_CHANNELS.request.ankiSetup, (event, request) => {
+    requireSettingsFrame(event);
     return setup(request as SetupRequest);
   });
 
@@ -177,6 +212,8 @@ export function createSettingsAssembly(deps: SettingsAssemblyDeps) {
   }
 
   return {
+    tab,
+    isSettingsFrame,
     openAnkiSetup,
     hotReload: configHotReloadRuntime,
     window: configSettingsRuntime,

@@ -197,6 +197,11 @@ function repairLeakedJellyfinAnimeTitles(db: DatabaseSync, currentTimestamp: str
           `,
         )
         .run(candidate.anime_id, candidate.anime_id, candidate.anime_id) as { changes: number };
+      if (
+        animeDelete.changes &&
+        db.prepare("SELECT 1 FROM sqlite_master WHERE name='library_bindings'").get()
+      )
+        db.prepare('DELETE FROM library_bindings WHERE anime_id=?').run(candidate.anime_id);
       if (videoUpdate.changes > 0 || subtitleUpdate.changes > 0) {
         repaired += 1;
       } else if (animeDelete.changes > 0) {

@@ -104,6 +104,7 @@ export interface StatsDictionaryWordQuery {
 }
 
 export interface StatsAnilistSearchResult {
+  format?: string | null;
   id: number;
   episodes: number | null;
   season: string | null;
@@ -133,6 +134,7 @@ export interface StatsTmdbAssignment {
 }
 
 export interface StatsAnilistAssignment {
+  format?: string | null;
   anilistId: number;
   titleRomaji?: string | null;
   titleEnglish?: string | null;
@@ -379,9 +381,9 @@ export interface StatsHttpClient {
   getKnownWordsSummary: () => Promise<StatsKnownWordsSummary>;
   getAnimeKnownWordsSummary: (animeId: number) => Promise<StatsKnownWordsSummary>;
   getMediaKnownWordsSummary: (videoId: number) => Promise<StatsKnownWordsSummary>;
-  searchAnilist: (query: string) => Promise<StatsAnilistSearchResult[]>;
+  searchAnilist: (query: string, signal?: AbortSignal) => Promise<StatsAnilistSearchResult[]>;
   reassignAnimeAnilist: (animeId: number, info: StatsAnilistAssignment) => Promise<void>;
-  searchTmdb: (query: string) => Promise<StatsTmdbSearchResult[]>;
+  searchTmdb: (query: string, signal?: AbortSignal) => Promise<StatsTmdbSearchResult[]>;
   reassignAnimeTmdb: (animeId: number, info: StatsTmdbAssignment) => Promise<void>;
   mineCard: (params: StatsMineCardParams) => Promise<StatsMineCardResponse>;
   ankiBrowse: (noteId: number) => Promise<void>;

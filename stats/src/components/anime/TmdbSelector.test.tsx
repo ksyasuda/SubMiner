@@ -295,8 +295,11 @@ test('TmdbSelector invalidates requests as soon as the user edits or clears the 
   const uninstallDom = installDom();
   const originalSearch = apiClient.searchTmdb;
   const requests: Array<(results: StatsTmdbSearchResult[]) => void> = [];
-  apiClient.searchTmdb = () =>
+  const signals: AbortSignal[] = [];
+  apiClient.searchTmdb = (_query, signal) =>
     new Promise((resolve) => {
+      assert.ok(signal);
+      signals.push(signal);
       requests.push(resolve);
     });
   const container = document.createElement('div');
@@ -336,7 +339,16 @@ test('TmdbSelector invalidates requests as soon as the user edits or clears the 
     }) as unknown as typeof globalThis.clearTimeout;
     try {
       await edit('Second');
+      assert.ok(signals[0]?.aborted);
       await act(async () => {
+        root.render(
+          <TmdbSelector
+            animeId={1}
+            initialQuery="Updated"
+            onClose={() => {}}
+            onLinked={() => {}}
+          />,
+        );
         requests[0]!([HANZAWA]);
       });
       assert.doesNotMatch(container.textContent ?? '', /Hanzawa|No results/);
@@ -345,7 +357,9 @@ test('TmdbSelector invalidates requests as soon as the user edits or clears the 
         for (const fn of pendingTimers.splice(0)) fn();
       });
       assert.equal(requests.length, 2);
+      assert.equal(input.value, 'Second');
       await edit('');
+      assert.ok(signals[1]?.aborted);
       assert.doesNotMatch(container.textContent ?? '', /Searching/);
       await act(async () => {
         requests[1]!([HANZAWA]);

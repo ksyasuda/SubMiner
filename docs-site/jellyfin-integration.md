@@ -12,14 +12,32 @@ If your anime lives on a [Jellyfin](https://jellyfin.org) server, SubMiner can a
 You need a Jellyfin server (Jellyfin 12 is supported) and your username and password.
 
 1. Start SubMiner and leave it in the system tray.
-2. Open the tray menu and click **Configure Jellyfin**. You can also run `subminer jellyfin`.
+2. Choose **Set up Jellyfin** on [Home](/usage#desktop-home), click **Configure Jellyfin** in the tray menu or run `subminer jellyfin`.
 3. Enter the **Server URL** (for example `http://127.0.0.1:8096`), **Username**, and **Password**, then click **Login**.
 
-SubMiner stores an encrypted session token, not your password, and turns the integration on. Reopen the same window to switch servers or log out.
+SubMiner saves a session token for the server you signed into and turns the integration on. Reopen the same window to switch servers or log out. If an older login has no recorded server and no recent server history, sign in again to connect it to your server.
+
+## Jellyfin Web in Home
+
+After you sign in through SubMiner, [Home](/usage#desktop-home) shows unfinished videos, next episodes and suggestions from your account. Select a **Jellyfin** poster for series or movie details. Use **Play** or **Resume** on Home to launch mpv directly, even with casting off. A new series starts with its first regular episode.
+
+Home combines local and Jellyfin series when their titles and premiere years match. The most recent playback takes priority. For **Next Up**, Home checks the series and recently played episodes for a playback date. If either premiere year is missing, you may see both copies. Include the year in the local folder name, such as `Shōgun (2024)`, to distinguish remakes.
+
+To choose which libraries appear on Home, open **Settings > Integrations > Jellyfin > Libraries shown on Home**. Uncheck any libraries you want to hide and select **Save**. This updates Currently Watching, next episodes and suggestions right away. Clear all the checkboxes for local titles only, or use **Reset** and save to include all libraries again. The Jellyfin tab still shows your full library.
+
+To browse the full library, run `subminer app` and choose **Jellyfin**. The tab appears when the integration is enabled and a server URL is set. It loads the web app from that server when you first select it. Server URLs with a path prefix are supported.
+
+If you’re already signed in to SubMiner, the tab opens your account automatically. SubMiner handles Quick Connect in the background, so you don’t need to enter a code. By default, the tab selects this computer as its cast target. Press **Play** to watch in mpv with the mining overlay. You can switch players in the cast menu. Switching tabs keeps Jellyfin Web open.
+
+To choose a player manually, turn off **Settings > Integrations > Jellyfin > Automatically cast to this computer** and restart SubMiner. The switch is unavailable until you set up a server. If the local player takes too long to appear, the tab still opens and you can select it from the cast menu once it connects.
+
+If Quick Connect is unavailable, the tab verifies and shares SubMiner’s existing session. In that case, signing out in the web app can also sign SubMiner out. If the server rejects the saved login, you can sign in directly in the tab. If the server is temporarily unreachable, choose **Retry connection** once it’s available. To renew an expired SubMiner session, use **Configure Jellyfin**.
 
 ## Casting from Jellyfin
 
-After you sign in, tick **Jellyfin Discovery** in the tray menu. SubMiner then shows up in the cast ("Play on") menu under your computer's hostname until it quits. To connect every time SubMiner starts, turn on `startupWarmups.jellyfinRemoteSession` and leave `remoteControlAutoConnect` on.
+After you sign in, automatic casting starts **Jellyfin Discovery** at launch. You can cast from your phone or another computer even before you open Home. Untick **Jellyfin Discovery** in the tray to stop discovery until you turn it back on or restart SubMiner. Changing discovery reloads an open Jellyfin tab when automatic casting is on.
+
+To advertise this computer at startup while choosing the player manually in Home, turn off automatic casting and enable `startupWarmups.jellyfinRemoteSession`. Both startup modes require `remoteControlEnabled` and `remoteControlAutoConnect`.
 
 1. In the Jellyfin web or mobile app, start playing an episode.
 2. Open the cast menu and pick your computer.
@@ -60,7 +78,8 @@ All options are under **Settings > Integrations > Jellyfin**, or `jellyfin` in `
 | `enabled`                     | Turns the integration on. Set for you when you sign in.                |
 | `serverUrl`                   | Your Jellyfin server. Filled in when you sign in.                      |
 | `remoteControlEnabled`        | Lets SubMiner act as a cast target.                                    |
-| `remoteControlAutoConnect`    | Connects at startup when `startupWarmups.jellyfinRemoteSession` is on. |
+| `remoteControlAutoConnect`    | Allows automatic discovery at launch and after sign-in.                |
+| `autoCastToThisComputer`      | Starts discovery at launch and selects this computer in Home.          |
 | `autoAnnounce`                | Re-announces the device on connect. Try it if SubMiner appears late.   |
 | `transcodeVideoCodec`         | Video codec requested when Jellyfin transcodes.                        |
 | `episodePlaylist.enabled`     | Adds the surrounding episodes to mpv's playlist.                       |

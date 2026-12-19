@@ -1075,11 +1075,12 @@ export function createPlaybackAssembly(deps: PlaybackAssemblyDeps) {
           return startupWarmups.subtitleDictionaries;
         },
         shouldWarmupJellyfinRemoteSession: () => {
-          const startupWarmups = configService.getConfig().startupWarmups;
-          if (startupWarmups.lowPowerMode) {
-            return false;
-          }
-          return startupWarmups.jellyfinRemoteSession;
+          const { jellyfin, startupWarmups } = configService.getConfig();
+          return Boolean(
+            jellyfin.serverUrl &&
+            (jellyfin.autoCastToThisComputer ||
+              (!startupWarmups.lowPowerMode && startupWarmups.jellyfinRemoteSession)),
+          );
         },
         shouldAutoConnectJellyfinRemote: () => {
           const jellyfin = configService.getConfig().jellyfin;

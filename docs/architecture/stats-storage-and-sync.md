@@ -46,6 +46,23 @@ together. The [trends guide](./stats-trends-data-flow.md) explains chart aggrega
 
 ## Library identity
 
+Schema 28 shares a [catalog](../../src/core/services/immersion-tracker/library-catalog.ts)
+between Home and Stats. [Migration](../../src/core/services/immersion-tracker/library-migration.ts)
+imports the legacy Home cache in the tracker upgrade transaction. If the cache
+is in a separate file, migration holds its writer lock until the tracker commits
+and only then retires the old tables. Home keeps its folder and file index in
+`home_*`. On Windows, schema initialization creates a case-insensitive
+path index even when Stats opens the database first. The `library_*` tables hold series and season matches, local episode
+titles, poster references and bindings to Stats entries. Home checks `library_revision`
+inside the write transaction before publishing scan results or background lookups.
+Home reuses parsed files after concurrent Stats edits and discards stale lookups
+when the corresponding match or season link has changed. Stats polls
+`/api/stats/library-version` while the library is visible. Republishing identical
+Stats metadata and poster hashes leaves the revision unchanged.
+Provider cover downloads, including retries from synced records, require HTTPS on
+an AniList subdomain or `image.tmdb.org`. Images must be JPEG, PNG or WebP, at most
+10 MiB, and cannot redirect.
+
 `imm_videos`, `imm_media_art` and `imm_youtube_videos` hold media metadata.
 Keep identity aliases and merge recommendations in the storage domain.
 [Franchise grouping](../../src/core/services/immersion-tracker/query-library-groups.ts)
@@ -60,6 +77,12 @@ staleness window. Failed fetches preserve cached relations.
 value joins the franchise containing that AniList ID.
 
 ## Synchronization
+
+[Snapshot creation](../../src/core/services/stats-sync/shared.ts) stages a copy beside
+the destination, fills missing watched descriptions and removes Home and catalog
+tables before publishing it by rename. Both peers must use the same schema.
+`imm_watching_dismissals` syncs the latest hide or undo decision per series.
+The session UUID ties each decision to playback across different local paths.
 
 [CLI bindings](../../src/main/sync-cli.ts) and the [sync assembly](../../src/main/assemblies/sync.ts)
 connect the UI and scheduler to [the sync flow](../../src/core/services/stats-sync/sync-flow.ts).

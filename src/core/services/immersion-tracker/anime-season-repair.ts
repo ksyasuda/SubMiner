@@ -1,3 +1,4 @@
+import { catalogDescription } from './library-schema';
 import type { DatabaseSync } from './sqlite';
 import {
   animeSeasonsAreMergeCompatible,
@@ -132,7 +133,7 @@ function getAnimeRow(db: DatabaseSync, animeId: number): AnimeRow | null {
           title_english,
           title_native,
           episodes_total,
-          description
+          COALESCE(description,${catalogDescription}) AS description
         FROM imm_anime
         WHERE anime_id = ? AND media_kind != 'youtube'
       `,
@@ -317,6 +318,7 @@ function redistributeAnimeRowByParsedSeasonsInTransaction(
       changes: number;
     };
     if (deleted.changes > 0) {
+      db.prepare('DELETE FROM library_bindings WHERE anime_id=?').run(animeId);
       summary.deletedAnimeRows += 1;
     }
   }

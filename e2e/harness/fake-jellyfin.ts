@@ -82,6 +82,67 @@ export async function startFakeJellyfin(episodes: FakeJellyfinEpisode[]): Promis
       response.end(JSON.stringify(body));
     };
 
+    if (url.pathname === '/web/index.html') {
+      response.writeHead(200, { 'content-type': 'text/html' });
+      return response.end('<title>Jellyfin</title>');
+    }
+    if (url.pathname === '/Users/Me') return json(200, { Id: 'e2e-user', ServerId: 'server' });
+    if (url.pathname === '/Users/e2e-user/Views') {
+      return json(200, {
+        Items: [
+          { Id: 'shows', Name: 'TV Shows', CollectionType: 'tvshows' },
+          { Id: 'movies', Name: 'Movies', CollectionType: 'movies' },
+          { Id: 'music', Name: 'Music', CollectionType: 'music' },
+        ],
+      });
+    }
+    const parent = url.searchParams.get('ParentId');
+    if (url.pathname === '/UserItems/Resume') {
+      if (parent && parent !== 'shows') return json(200, { Items: [] });
+      return json(200, {
+        Items: [
+          {
+            ...itemJson(episodes[0]!.id),
+            ServerId: 'server',
+            RunTimeTicks: 120000000,
+            UserData: { PlaybackPositionTicks: 30000000 },
+          },
+        ],
+      });
+    }
+    if (url.pathname === '/Shows/NextUp') {
+      if (parent && parent !== 'shows') return json(200, { Items: [] });
+      return json(200, {
+        Items: [
+          itemJson(episodes[1]!.id),
+          {
+            ...itemJson(episodes[1]!.id),
+            SeriesId: 'another',
+            SeriesName: 'Another Show',
+          },
+        ],
+      });
+    }
+    if (url.pathname === '/Items') {
+      if (url.searchParams.has('Ids')) {
+        return json(200, {
+          Items: [
+            { Type: 'Series', Id: SERIES_ID, Name: 'E2E Show', ProductionYear: 2024 },
+            { Type: 'Series', Id: 'another', Name: 'Another Show', ProductionYear: 1980 },
+          ],
+        });
+      }
+      return json(200, {
+        Items: [
+          ...(!parent || parent === 'shows'
+            ? [{ Type: 'Series', Id: SERIES_ID, Name: 'E2E Show' }]
+            : []),
+          ...(!parent || parent === 'movies'
+            ? [{ Type: 'Movie', Id: 'film', Name: 'First Film', ServerId: 'server' }]
+            : []),
+        ],
+      });
+    }
     const stream = /^\/Videos\/([^/]+)\/stream$/.exec(url.pathname);
     if (request.method === 'GET' && stream) {
       const found = byId.get(stream[1]!);

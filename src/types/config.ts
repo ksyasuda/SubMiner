@@ -386,6 +386,8 @@ export interface ResolvedConfig {
     defaultLibraryId: string;
     remoteControlEnabled: boolean;
     remoteControlAutoConnect: boolean;
+    autoCastToThisComputer: boolean;
+    homeLibraryIds: string[];
     autoAnnounce: boolean;
     pullPictures: boolean;
     iconCacheDir: string;

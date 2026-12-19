@@ -200,7 +200,7 @@ function resolveDeliveryUrl(
   return fallback.toString();
 }
 
-function createAuthorizationHeader(client: JellyfinClientInfo, token?: string): string {
+export function createAuthorizationHeader(client: JellyfinClientInfo, token?: string): string {
   const parts = [
     `Client="${client.clientName}"`,
     `Device="${client.clientName}"`,
@@ -429,10 +429,11 @@ export async function authenticateWithPassword(
 export async function listLibraries(
   session: JellyfinAuthSession,
   client: JellyfinClientInfo,
+  signal?: AbortSignal,
 ): Promise<JellyfinLibrary[]> {
   const payload = await jellyfinRequestJson<JellyfinItemsResponse>(
     `/Users/${session.userId}/Views`,
-    { method: 'GET' },
+    { method: 'GET', signal, redirect: 'error' },
     session,
     client,
   );

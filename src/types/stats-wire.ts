@@ -383,6 +383,7 @@ export interface AnimeDetailData {
 }
 
 export interface AnimeEpisode {
+  episodeTitle?: string | null;
   videoId: number;
   episode: number | null;
   season: number | null;

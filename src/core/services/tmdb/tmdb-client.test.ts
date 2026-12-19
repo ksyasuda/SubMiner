@@ -333,3 +333,32 @@ for (const setting of ['apiKey', 'apiKeyCommand'] as const) {
     assert.equal(fs.readFileSync(counter, 'utf8'), 'xx');
   });
 }
+
+test('TMDB season retrieval keeps only numbered titles and rejects a different series', async () => {
+  const { fetchImpl, calls } = captureFetch(() =>
+    jsonResponse({
+      season_number: 3,
+      episodes: [
+        {
+          show_id: 42,
+          episode_number: 1,
+          season_number: 3,
+          name: ' Pilot ',
+          overview: 'unused',
+          still_path: 'unused',
+        },
+        { show_id: 42, episode_number: 2, season_number: 3, name: null },
+      ],
+    }),
+  );
+  const client = createTmdbClient({ resolveApiKey: async () => 'fixture', fetch: fetchImpl });
+  assert.deepEqual(
+    await client.getSeason(42, 3),
+    new Map([
+      [1, 'Pilot'],
+      [2, ''],
+    ]),
+  );
+  assert.equal(calls[0]?.url.pathname, '/3/tv/42/season/3');
+  assert.equal(await client.getSeason(43, 3), null);
+});

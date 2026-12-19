@@ -1,6 +1,5 @@
-import { useState, useEffect, useRef } from 'react';
+import { useProviderSearch } from './useProviderSearch';
 import { apiClient } from '../../lib/api-client';
-import { normalizeAnilistSearchQuery } from '../../lib/anilist-search-query';
 import type { StatsTmdbSearchResult } from '../../types/stats';
 
 interface TmdbSelectorProps {
@@ -38,65 +37,8 @@ function describeLinkError(err: unknown): string {
 }
 
 export function TmdbSelector({ animeId, initialQuery, onClose, onLinked }: TmdbSelectorProps) {
-  const [query, setQuery] = useState(() => normalizeAnilistSearchQuery(initialQuery));
-  const [results, setResults] = useState<StatsTmdbSearchResult[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [linking, setLinking] = useState<number | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const searchSequenceRef = useRef(0);
-
-  useEffect(() => {
-    inputRef.current?.focus();
-    const normalizedInitialQuery = normalizeAnilistSearchQuery(initialQuery);
-    setQuery(normalizedInitialQuery);
-    setResults([]);
-    setError(null);
-    setLoading(false);
-    setLinking(null);
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-    if (normalizedInitialQuery) void doSearch(normalizedInitialQuery);
-    return () => {
-      searchSequenceRef.current += 1;
-      if (debounceRef.current) clearTimeout(debounceRef.current);
-    };
-  }, [initialQuery, animeId]);
-
-  const doSearch = async (q: string) => {
-    const sequence = ++searchSequenceRef.current;
-    const searchQuery = normalizeAnilistSearchQuery(q);
-    if (!searchQuery) {
-      setResults([]);
-      setError(null);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    try {
-      const nextResults = await apiClient.searchTmdb(searchQuery);
-      if (sequence === searchSequenceRef.current) setResults(nextResults);
-    } catch (err) {
-      if (sequence !== searchSequenceRef.current) return;
-      setResults([]);
-      setError(describeSearchError(err));
-    } finally {
-      if (sequence === searchSequenceRef.current) setLoading(false);
-    }
-  };
-
-  const handleInput = (value: string) => {
-    searchSequenceRef.current += 1;
-    setQuery(value);
-    setResults([]);
-    setError(null);
-    const hasQuery = Boolean(normalizeAnilistSearchQuery(value));
-    setLoading(hasQuery);
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-    if (!hasQuery) return;
-    debounceRef.current = setTimeout(() => void doSearch(value), 400);
-  };
+  const { inputRef, query, handleInput, results, loading, linking, setLinking, error, setError } =
+    useProviderSearch(animeId, initialQuery, apiClient.searchTmdb, describeSearchError);
 
   const handleSelect = async (media: StatsTmdbSearchResult) => {
     setLinking(media.tmdbId);
@@ -143,10 +85,11 @@ export function TmdbSelector({ animeId, initialQuery, onClose, onLinked }: TmdbS
           </div>
           <input
             ref={inputRef}
+            disabled={linking !== null}
             type="text"
             value={query}
             onChange={(e) => handleInput(e.target.value)}
-            placeholder="Search TMDB for a drama or movie..."
+            placeholder="Title or TMDB ID (tv/123 or movie/123)"
             className="w-full bg-ctp-surface0 border border-ctp-surface1 rounded-lg px-3 py-2 text-sm text-ctp-text placeholder:text-ctp-overlay2 focus:outline-none focus:border-ctp-blue"
           />
         </div>

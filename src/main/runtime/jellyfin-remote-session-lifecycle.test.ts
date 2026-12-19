@@ -56,6 +56,7 @@ function makeHarness(
 
   const startRemote = createStartJellyfinRemoteSessionHandler({
     getJellyfinConfig: () => createConfig(options.config),
+    isDiscoveryPaused: () => false,
     getCurrentSession: () => state.current,
     setCurrentSession: (session) => {
       state.current = session;
@@ -96,6 +97,8 @@ const GATING_CASES: Array<{
   explicitCreates: boolean;
 }> = [
   { name: 'jellyfin integration is disabled', config: { enabled: false }, explicitCreates: false },
+  { name: 'no server is configured', config: { serverUrl: '' }, explicitCreates: false },
+  { name: 'no login is saved', config: { accessToken: '' }, explicitCreates: false },
   {
     name: 'remote control is disabled',
     config: { remoteControlEnabled: false },
@@ -119,6 +122,14 @@ for (const c of GATING_CASES) {
     assert.equal(created.length, c.explicitCreates ? 1 : 0);
   });
 }
+
+test('pausing discovery in the tray blocks automatic restarts until explicitly resumed', async () => {
+  const { startRemote, state } = makeHarness({ deps: { isDiscoveryPaused: () => true } });
+  await startRemote();
+  assert.equal(state.current, null);
+  await startRemote({ explicit: true });
+  assert.equal(state.started, 1);
+});
 
 test('start handler creates, starts, and stores session', async () => {
   const { startRemote, created, infos, state } = makeHarness();

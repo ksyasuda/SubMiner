@@ -1,3 +1,4 @@
+import type { MpvIpcClientEventMap } from '../../core/services/mpv';
 import type { SubtitleData } from '../../types';
 import {
   createBindMpvClientEventHandlers,
@@ -103,13 +104,14 @@ export function createBindMpvMainEventHandlersHandler(deps: {
     });
     const handleMpvConnectionChangeWithSidebarReset = ({
       connected,
-    }: {
-      connected: boolean;
-    }): void => {
+      reconnecting,
+    }: MpvIpcClientEventMap['connection-change']): void => {
       if (connected) {
         deps.resetSubtitleSidebarEmbeddedLayout();
       } else {
         deps.updateCurrentMediaPath('');
+        // Startup can reconnect to the same playing file. Wait for its path or a failed dial.
+        if (!reconnecting) deps.syncImmersionMediaState();
       }
       handleMpvConnectionChange({ connected });
     };

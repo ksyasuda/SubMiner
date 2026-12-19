@@ -135,6 +135,37 @@ test('playback handler throws when mpv is not connected', async () => {
   await assert.rejects(() => harness.play(), /MPV not connected and auto-launch failed/);
 });
 
+test('a Home selection can expire while connecting to mpv or preparing the stream', async () => {
+  for (const change of ['connect', 'plan']) {
+    let current = true;
+    let plans = 0;
+    const harness = makeHarness({
+      deps: {
+        ensureMpvConnectedForPlayback: async () => {
+          if (change === 'connect') current = false;
+          return true;
+        },
+        resolvePlaybackPlan: async () => {
+          plans++;
+          current = false;
+          return makePlan();
+        },
+      },
+    });
+    await assert.rejects(
+      harness.play({
+        assertCurrent() {
+          if (!current) throw new Error('Jellyfin account changed.');
+        },
+      }),
+      /account changed/,
+    );
+    assert.equal(plans, change === 'connect' ? 0 : 1);
+    assert.deepEqual(harness.events, []);
+    assert.deepEqual(harness.reporters, []);
+  }
+});
+
 test('playback handler disables mpv subtitle selection, then loads media and reports playback', async () => {
   const statsMetadata: unknown[] = [];
   const harness = makeHarness({

@@ -3,6 +3,7 @@ import test from 'node:test';
 import { parseArgs } from '../../cli/args';
 import {
   getStartupModeFlags,
+  shouldOpenDesktopHome,
   shouldHandleInitialArgsBeforeDeferredOverlayWarmup,
   shouldRefreshAnilistOnConfigReload,
   shouldStartAutomaticUpdateChecks,
@@ -44,3 +45,24 @@ for (const flag of ['--yomitan', '--hachidori']) {
     assert.equal(getStartupModeFlags(parseArgs([flag, '--start'])).shouldSkipHeavyStartup, false);
   });
 }
+
+test('only a standalone background launch opens desktop Home', () => {
+  assert.equal(shouldOpenDesktopHome(parseArgs(['--start', '--background'])), true);
+  assert.equal(shouldOpenDesktopHome(parseArgs(['--start'])), false);
+  for (const command of [
+    '--no-home',
+    '--managed-playback',
+    '--settings',
+    '--setup',
+    '--youtube-browser',
+    '--stats',
+    '--jellyfin-remote-announce',
+    '--socket=/tmp/mpv',
+  ]) {
+    assert.equal(
+      shouldOpenDesktopHome(parseArgs(['--start', '--background', command])),
+      false,
+      command,
+    );
+  }
+});

@@ -33,11 +33,12 @@ function toFetchHeaders(headers: IncomingMessage['headers']): Headers {
   return fetchHeaders;
 }
 
-function toFetchRequest(req: IncomingMessage): Request {
+function toFetchRequest(req: IncomingMessage, signal: AbortSignal): Request {
   const method = req.method ?? 'GET';
   const url = new URL(req.url ?? '/', `http://${req.headers.host ?? '127.0.0.1'}`);
   const init: RequestInit & { duplex?: 'half' } = {
     method,
+    signal,
     headers: toFetchHeaders(req.headers),
   };
   const hasBody =
@@ -76,9 +77,14 @@ export function startNodeHttpServer(
   createServer: (listener: http.RequestListener) => http.Server = http.createServer,
 ): Promise<StatsServer> {
   const server = createServer((req, res) => {
+    const controller = new AbortController();
+    res.once('close', () => {
+      if (!res.writableFinished) controller.abort();
+    });
     void (async () => {
       try {
-        await writeFetchResponse(res, await app.fetch(toFetchRequest(req)));
+        const response = await app.fetch(toFetchRequest(req, controller.signal));
+        if (!res.destroyed) await writeFetchResponse(res, response);
       } catch {
         res.statusCode = 500;
         res.end('Internal Server Error');

@@ -186,6 +186,7 @@ export function registerStatsLibraryRoutes(
     return c.json(statsJson('mediaDetail', { detail, sessions, rollups }));
   });
 
+  app.get('/api/stats/library-version', (c) => c.json(tracker.getLibraryVersion()));
   app.get('/api/stats/anime', async (c) => {
     const rows = await tracker.getAnimeLibrary();
     return c.json(statsJson('animeLibrary', rows));
