@@ -11,12 +11,19 @@ export interface Episode {
   episode: number | null;
 }
 
-export interface WatchingItem extends Episode {
+export interface WatchProgress extends Omit<Episode, 'path'> {
+  started: number;
   start: number;
   dismissed?: boolean;
   key: string;
-  session: string;
   duration: number;
+  session?: string;
+  path?: string;
+}
+
+export interface WatchingItem extends WatchProgress {
+  session: string;
+  path: string;
 }
 
 export type Provider = 'anilist' | 'tmdb';
@@ -71,7 +78,18 @@ export interface LibraryStatus {
   warnings: string[];
 }
 
+export interface JellyfinCard {
+  key: string;
+  title: string;
+  matchKey: string;
+  format: 'Series' | 'Movie';
+  year?: number;
+  description?: string;
+  progress?: WatchProgress;
+}
+
 export type HomeUpdate =
+  | { type: 'jellyfinCards'; cards: JellyfinCard[] }
   | { type: 'watching'; items: WatchingItem[] }
   | { type: 'discover'; keys: string[] }
   | { type: 'jellyfin'; enabled: boolean }
@@ -80,7 +98,9 @@ export type HomeUpdate =
   | { type: 'webFailed'; tab: WebTab; message: string };
 
 export type HomeAction =
-  | { webTab: WebTab | null }
+  | { webTab: WebTab | null; jellyfinDetails?: string }
+  | { jellyfinPlay: string }
+  | 'refresh-jellyfin'
   | 'ready'
   | 'add'
   | 'scan'

@@ -1,6 +1,7 @@
 import { ipcRenderer } from 'electron';
 import type {
   HomeAction,
+  JellyfinCard,
   HomeUpdate,
   Show,
   Episode,
@@ -8,8 +9,10 @@ import type {
   Provider,
   WebTab,
   WatchingItem,
+  WatchProgress,
 } from './types';
 
+type HomeTitle = Show | JellyfinCard;
 type ButtonAction = Extract<HomeAction, string>;
 
 window.addEventListener('DOMContentLoaded', () => {
@@ -35,7 +38,8 @@ window.addEventListener('DOMContentLoaded', () => {
   const details = byId('details');
   const link = document.querySelector<HTMLDialogElement>('#link')!;
   const shows = new Map<string, Show>();
-  const tiles = new Map<string, HTMLButtonElement>();
+  const remote = new Map<string, JellyfinCard>();
+  const tiles = new Map<string, HTMLElement>();
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
   let selected = '';
   let playing = false;
@@ -61,7 +65,10 @@ window.addEventListener('DOMContentLoaded', () => {
     const playback =
       action === 'open' ||
       (typeof action === 'object' &&
-        ('play' in action || 'url' in action || 'continueWatching' in action));
+        ('play' in action ||
+          'url' in action ||
+          'continueWatching' in action ||
+          'jellyfinPlay' in action));
     if (playback && playing) return;
     if (playback) {
       playing = true;
@@ -113,11 +120,12 @@ window.addEventListener('DOMContentLoaded', () => {
     },
     { rootMargin: '200px' },
   );
-  function poster(show: Show, season?: number) {
+  function poster(show: HomeTitle, season?: number) {
     const wrap = node('div', Array.from(show.title)[0] ?? '▶');
     wrap.className = 'poster';
     wrap.setAttribute('aria-hidden', 'true');
     if (
+      'format' in show ||
       show.details?.poster ||
       (season !== undefined && (show.seasonPosters?.[season] || show.seasons?.[season]?.poster))
     ) {
@@ -125,9 +133,11 @@ window.addEventListener('DOMContentLoaded', () => {
       if (season !== undefined) wrap.dataset.season = String(season);
       posters.observe(wrap);
     }
+    if ('format' in show) wrap.classList.add('jellyfinPoster');
     return wrap;
   }
-  function title(show: Show) {
+  function title(show: HomeTitle) {
+    if ('format' in show) return show.title;
     return show.details?.name || show.title;
   }
   function timestamp(seconds: number) {
@@ -150,7 +160,7 @@ window.addEventListener('DOMContentLoaded', () => {
   watchList.onscroll = updateArrows;
   new ResizeObserver(updateArrows).observe(watchList);
   // The latest playable title fills the hero. The rest share a scrolling row.
-  function createWatchCard(show: Show, item: WatchingItem, featured: boolean) {
+  function createWatchCard(show: HomeTitle, item: WatchProgress, featured: boolean) {
     const card = node('div', '');
     const play = node('button', featured ? 'Resume' : '');
     const season = item.season ?? 1;
@@ -169,12 +179,17 @@ window.addEventListener('DOMContentLoaded', () => {
     const bar = node('progress', '');
     bar.setAttribute('aria-label', 'Playback progress');
     play.disabled = !!item.offline;
-    play.onclick = () => send({ continueWatching: show.key });
+    const jellyfin = 'format' in show;
+    const openTitle = () => (jellyfin ? tab('jellyfin', show.key) : showDetails(show));
+    play.onclick = () =>
+      send(jellyfin ? { jellyfinPlay: show.key } : { continueWatching: show.key });
     const remove = node('button', featured ? 'Remove' : '×');
     remove.className = 'dismiss';
     remove.title = 'Remove ' + name + ' from Currently Watching';
     remove.setAttribute('aria-label', remove.title);
+    remove.hidden = jellyfin;
     remove.onclick = async () => {
+      if (!item.session) return;
       const target = { key: show.key, session: item.session };
       if (!(await send({ ...target, dismiss: true }))) return;
       notice('Removed from Currently Watching', () => {
@@ -188,7 +203,9 @@ window.addEventListener('DOMContentLoaded', () => {
       play.className = 'primary';
       const copy = node('div', '');
       copy.append(node('h1', name), node('p', label));
-      const description = (show.seasons?.[season] ?? show.details)?.description;
+      const description = jellyfin
+        ? show.description
+        : (show.seasons?.[season] ?? show.details)?.description;
       if (description) {
         const synopsis = node('p', description);
         synopsis.className = 'synopsis';
@@ -197,18 +214,23 @@ window.addEventListener('DOMContentLoaded', () => {
       const track = node('div', '');
       track.className = 'track';
       track.append(position, bar, status);
-      const episodes = node('button', 'All episodes');
+      const episodes = node('button', jellyfin ? 'View in Jellyfin' : 'All episodes');
       episodes.id = 'allEpisodes';
-      episodes.onclick = () => showDetails(show);
+      episodes.onclick = openTitle;
       const actions = node('div', '');
       actions.append(play, episodes, remove);
       copy.append(track, actions);
-      card.append(backdrop, images[0]!, copy);
+      const cover = node('button', '');
+      cover.className = 'heroCover';
+      cover.setAttribute('aria-label', 'View ' + name + (jellyfin ? ' in Jellyfin' : ''));
+      cover.onclick = openTitle;
+      cover.append(images[0]!);
+      card.append(backdrop, cover, copy);
     } else {
       images[0]!.append(bar);
       const open = node('button', '');
       open.append(images[0]!, node('b', name), status);
-      open.onclick = () => showDetails(show);
+      open.onclick = openTitle;
       play.className = 'watchPlay';
       play.hidden = !!item.offline;
       play.textContent = '▶';
@@ -220,7 +242,7 @@ window.addEventListener('DOMContentLoaded', () => {
       item,
       featured,
       card,
-      update({ start, duration }: WatchingItem) {
+      update({ start, duration }: WatchProgress) {
         const remaining = Math.ceil((duration - start) / 60);
         const text = item.offline
           ? 'Offline'
@@ -246,12 +268,31 @@ window.addEventListener('DOMContentLoaded', () => {
       },
     };
   }
+  function localMatch(card: JellyfinCard) {
+    const local = shows.get(card.matchKey);
+    if (!local || (card.year && local.details?.year && card.year !== local.details.year)) return;
+    const movie = local.episodes.some((ep) => ep.category === 'movie');
+    if (movie === (card.format === 'Movie')) return local;
+  }
   function renderWatching() {
     const keep = new Set<string>();
-    const visible = watching.filter((item) => !item.dismissed && shows.has(item.key));
+    const targets = new Map<string, WatchProgress>();
+    for (const item of watching) {
+      if (shows.has(item.key)) targets.set(item.key, item);
+    }
+    for (const card of remote.values()) {
+      if (!card.progress) continue;
+      const key = localMatch(card)?.key ?? card.key;
+      const local = targets.get(key);
+      if (!local || local.offline || local.started < card.progress.started)
+        targets.set(key, card.progress);
+    }
+    const visible = [...targets.values()]
+      .filter((item) => !item.dismissed)
+      .sort((a, b) => b.started - a.started);
     const latest = visible.find((item) => !item.offline) ?? visible[0];
     for (const item of latest ? [latest, ...visible.filter((other) => other !== latest)] : []) {
-      const show = shows.get(item.key)!;
+      const show = remote.get(item.key) ?? shows.get(item.key)!;
       const featured = item === latest;
       // A new checkpoint should preserve focus and the already decoded poster.
       let entry = watchCards.get(item.key);
@@ -279,16 +320,47 @@ window.addEventListener('DOMContentLoaded', () => {
       watchCards.delete(key);
     }
     byId('watching').hidden = keep.size < 2;
-    byId('start').hidden = keep.size > 0;
+    byId('start').hidden = keep.size > 0 || candidates.some((key) => remote.has(key));
     const setup = byId('jellyfin');
     const container = keep.size ? byId('home') : byId('browse').parentElement!;
     if (setup.parentElement !== container) container.append(setup);
     updateArrows();
   }
   const picks = byId('picks');
-  const suggestions = new Map<string, HTMLButtonElement>();
+  const suggestions = new Map<string, HTMLElement>();
+  let localPicks: string[] = [];
   let candidates: string[] = [];
   let capacity = 0;
+  function combinePicks() {
+    const eligible = new Set(localPicks);
+    const additions: string[] = [];
+    for (const card of remote.values()) {
+      const match = localMatch(card);
+      if (card.progress) {
+        if (match) eligible.delete(match.key);
+      } else if (!match || match.episodes.every((ep) => ep.offline)) additions.push(card.key);
+    }
+    const local = [...eligible];
+    // Keep both sources in the first row even for a large local library.
+    const mix = (keys: string[]) => {
+      const keep = new Set(keys);
+      const ordered = candidates.filter((key) => keep.delete(key));
+      const fresh = [...keep];
+      for (let i = fresh.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [fresh[i], fresh[j]] = [fresh[j]!, fresh[i]!];
+      }
+      return ordered.concat(fresh);
+    };
+    const left = mix(local);
+    const right = mix(additions);
+    candidates = [];
+    for (let i = 0; i < Math.max(left.length, right.length); i++) {
+      if (left[i]) candidates.push(left[i]!);
+      if (right[i]) candidates.push(right[i]!);
+    }
+    renderPicks();
+  }
 
   function renderPicks() {
     byId('discover').hidden = candidates.length === 0;
@@ -296,22 +368,15 @@ window.addEventListener('DOMContentLoaded', () => {
     if (candidates.length && picks.clientWidth)
       capacity = getComputedStyle(picks).gridTemplateColumns.split(' ').length;
     byId('shuffle').hidden = candidates.length <= capacity;
-    const keys = candidates.slice(0, capacity).filter((key) => shows.has(key));
+    const keys = candidates.slice(0, capacity).filter((key) => shows.has(key) || remote.has(key));
     for (const key of suggestions.keys()) {
       if (!keys.includes(key)) removeTile(key, suggestions);
     }
     renderTiles(
       picks,
       suggestions,
-      keys.map((key) => shows.get(key)!),
+      keys.map((key) => remote.get(key) ?? shows.get(key)!),
     );
-  }
-  function shufflePicks() {
-    for (let i = candidates.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [candidates[i], candidates[j]] = [candidates[j]!, candidates[i]!];
-    }
-    renderPicks();
   }
   byId('shuffle').onclick = () => {
     // Cycle through the shuffled library before repeating a title.
@@ -661,16 +726,30 @@ window.addEventListener('DOMContentLoaded', () => {
   }
   function renderTiles(
     container: HTMLElement,
-    list: Map<string, HTMLButtonElement>,
-    visible: Show[],
+    list: Map<string, HTMLElement>,
+    visible: HomeTitle[],
   ) {
     for (const [index, show] of visible.entries()) {
       let tile = list.get(show.key);
       if (!tile) {
-        tile = node('button', '');
-        tile.title = title(show) + ' · ' + describe(show);
-        tile.append(poster(show), node('b', title(show)), node('small', describe(show, true)));
-        tile.onclick = () => showDetails(show);
+        const open = node('button', '');
+        const jellyfin = 'format' in show;
+        const caption = jellyfin
+          ? [show.format, show.year].filter(Boolean).join(' · ')
+          : describe(show, true);
+        open.title = title(show) + ' · ' + (jellyfin ? 'Jellyfin' : describe(show));
+        open.append(poster(show), node('b', title(show)), node('small', caption));
+        open.onclick = () => (jellyfin ? tab('jellyfin', show.key) : showDetails(show));
+        tile = open;
+        if (jellyfin) {
+          tile = node('div', '');
+          const play = node('button', '▶');
+          play.className = 'watchPlay';
+          play.title = 'Play ' + show.title;
+          play.setAttribute('aria-label', play.title);
+          play.onclick = () => send({ jellyfinPlay: show.key });
+          tile.append(open, play);
+        }
         list.set(show.key, tile);
       }
       const current = container.children[index];
@@ -702,23 +781,29 @@ window.addEventListener('DOMContentLoaded', () => {
     settings: 'Settings',
   };
   let webTab: WebTab | null = null;
+  let jellyfinDetails: string | undefined;
   function syncWebTab() {
     const visible = !link.open && byId('feedback').hidden && byId('retry').hidden;
     if (!visible && byId('retry').hidden) byId('webStatus').textContent = '';
-    void send({ webTab: visible ? webTab : null });
+    void send({ webTab: visible ? webTab : null, jellyfinDetails });
+    if (visible) jellyfinDetails = undefined;
   }
   const overlays = new MutationObserver(() => {
     if (webTab) syncWebTab();
   });
   overlays.observe(link, { attributeFilter: ['open'] });
   overlays.observe(byId('feedback'), { attributeFilter: ['hidden'] });
-  function tab(page: 'home' | 'library' | WebTab) {
+  function tab(page: 'home' | 'library' | WebTab, detailsKey?: string) {
+    jellyfinDetails = detailsKey;
     webTab = page === 'home' || page === 'library' ? null : page;
     details.hidden = true;
     byId('home').hidden = page !== 'home';
     byId('library').hidden = page !== 'library';
     byId('web').hidden = !webTab;
-    if (page === 'home') renderPicks();
+    if (page === 'home') {
+      renderPicks();
+      void send('refresh-jellyfin');
+    }
     byId('webStatus').textContent = webTab ? 'Opening ' + webNames[webTab] + '…' : '';
     byId('retry').hidden = true;
     for (const item of document.querySelectorAll('nav button'))
@@ -778,15 +863,23 @@ window.addEventListener('DOMContentLoaded', () => {
       const current = shows.get(selected);
       if (current && !details.hidden) renderPlayShow(current);
     } else if (event.type === 'discover') {
-      const eligible = new Set(event.keys);
-      candidates = candidates.filter((key) => eligible.delete(key));
-      if (!candidates.length) {
-        candidates = [...eligible];
-        shufflePicks();
-      } else {
-        candidates = candidates.concat([...eligible]);
-        renderPicks();
+      localPicks = event.keys;
+      combinePicks();
+    } else if (event.type === 'jellyfinCards') {
+      const keep = new Set(event.cards.map((card) => card.key));
+      for (const key of remote.keys()) {
+        if (!keep.has(key)) {
+          remote.delete(key);
+          removeTile(key, suggestions);
+        }
       }
+      for (const card of event.cards) {
+        if (JSON.stringify(remote.get(card.key)) === JSON.stringify(card)) continue;
+        remote.set(card.key, card);
+        removeTile(card.key, suggestions);
+      }
+      combinePicks();
+      renderWatching();
     } else if (event.type === 'shows') {
       if (event.reset) shows.clear();
       for (const show of event.shows) {
@@ -796,14 +889,17 @@ window.addEventListener('DOMContentLoaded', () => {
         if (!details.hidden && selected === show.key) renderDetails(show);
       }
       render();
-      if (!event.reset) renderPicks();
+      if (!event.reset) {
+        if (remote.size) combinePicks();
+        else renderPicks();
+      }
       if (!details.hidden && !shows.has(selected)) {
         picker.close();
         returnFromDetails();
       }
       if (
         !event.reset &&
-        watching.some((item) => event.shows.some((show) => show.key === item.key))
+        (remote.size || watching.some((item) => event.shows.some((show) => show.key === item.key)))
       )
         renderWatching();
     } else {

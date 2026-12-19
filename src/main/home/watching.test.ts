@@ -13,7 +13,15 @@ const episodes: Episode[] = [
 const show: Show = { key: 'show', title: 'Show', episodes };
 const shows = new Map([[show.key, show]]);
 function playback(path: string, start = 0): Playback {
-  return { key: show.key, path, session: path, watched: start ? 0 : 1, start, duration: 1200 };
+  return {
+    key: show.key,
+    path,
+    session: path,
+    started: 0,
+    watched: start ? 0 : 1,
+    start,
+    duration: 1200,
+  };
 }
 
 test('next up skips credits and watched episodes and keeps existing progress across seasons', () => {

@@ -5,7 +5,11 @@ import { createAuthorizationHeader, type JellyfinClientInfo } from '../../core/s
 import type { JellyfinStoredSession } from '../../core/services/jellyfin-token-store';
 
 export type JellyfinWebConfig = {
-  config: { enabled: boolean; serverUrl: string } & Partial<JellyfinStoredSession>;
+  config: {
+    enabled: boolean;
+    serverUrl: string;
+    homeLibraryIds?: string[];
+  } & Partial<JellyfinStoredSession>;
   client: JellyfinClientInfo;
   castSession?: { isConnected: () => boolean } | null;
 };
@@ -18,11 +22,11 @@ export function webTarget({ config, client, castSession }: JellyfinWebConfig) {
   url.pathname =
     url.pathname.replace(/\/+$/, '').replace(/\/web(?:\/index\.html)?$/i, '') + '/web/index.html';
   const base = url.href.slice(0, -'/web/index.html'.length);
-  const { accessToken, userId } = config;
+  const { accessToken, userId, homeLibraryIds = ['*'] } = config;
   const key = createHash('sha256')
     .update(JSON.stringify([base, userId, accessToken]))
     .digest('hex');
-  return { url: url.href, base, key, client, accessToken, userId, castSession };
+  return { url: url.href, base, key, client, accessToken, userId, castSession, homeLibraryIds };
 }
 
 type Target = NonNullable<ReturnType<typeof webTarget>>;

@@ -6,6 +6,7 @@ export interface Playback {
   key: string;
   path: string;
   session: string;
+  started: number;
   watched: number;
   start: number;
   duration: number;
@@ -50,7 +51,7 @@ export function playbackTargets(shows: Map<string, Show>, history: Playback[]) {
     return row && (row.watched || (row.duration > 0 && row.start >= row.duration));
   }
   const items: WatchingItem[] = [];
-  for (const { key, path, session, dismissed } of history) {
+  for (const { key, path, session, started, dismissed } of history) {
     if (seen.has(key)) continue;
     const show = shows.get(key);
     const current = show?.episodes.find((ep) => ep.path === path);
@@ -75,6 +76,7 @@ export function playbackTargets(shows: Map<string, Show>, history: Playback[]) {
       ...target,
       key,
       session,
+      started,
       dismissed,
       start: progress?.start ?? 0,
       duration: progress?.duration ?? 0,

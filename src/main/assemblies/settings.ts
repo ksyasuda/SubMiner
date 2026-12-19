@@ -1,5 +1,6 @@
 import { createAnkiSetupHandler } from '../runtime/anki-setup';
 import type { SetupBackend } from '../../core/services/tokenizer/anki-setup-backend';
+import type { ConfigSettingsAPI } from '../../types/settings';
 import type { SetupRequest } from '../../shared/anki-setup';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -60,6 +61,7 @@ export interface SettingsAssemblyDeps {
   mainDirname: string;
   openPath: (targetPath: string) => Promise<string>;
   ipcMain: ConfigSettingsIpcMainLike;
+  getJellyfinLibraries: ConfigSettingsAPI['getJellyfinLibraries'];
   inspectAnkiSetup(): Promise<SetupBackend>;
   openExternal(url: string): Promise<void>;
 }
@@ -180,14 +182,21 @@ export function createSettingsAssembly(deps: SettingsAssemblyDeps) {
     openExternal: deps.openExternal,
     client: (url) => new AnkiConnectClient(url),
   });
-  deps.ipcMain.handle(IPC_CHANNELS.request.ankiSetup, (event, request) => {
+  function requireSettingsFrame(event: unknown) {
     if (
       !event ||
       typeof event !== 'object' ||
       !('senderFrame' in event) ||
       !isSettingsFrame(event.senderFrame)
     )
-      throw new Error('Open Anki setup in Settings.');
+      throw new Error('This action requires Settings.');
+  }
+  deps.ipcMain.handle(IPC_CHANNELS.request.getJellyfinLibraries, (event) => {
+    requireSettingsFrame(event);
+    return deps.getJellyfinLibraries();
+  });
+  deps.ipcMain.handle(IPC_CHANNELS.request.ankiSetup, (event, request) => {
+    requireSettingsFrame(event);
     return setup(request as SetupRequest);
   });
 

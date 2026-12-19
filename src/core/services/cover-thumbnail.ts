@@ -52,6 +52,10 @@ export async function fetchCover(url: string, signal?: AbortSignal): Promise<Buf
     redirect: 'error',
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
+  return compactCover(await readCoverImage(response));
+}
+
+export async function readCoverImage(response: Response): Promise<Buffer> {
   const type = response.headers.get('content-type');
   if (
     !response.ok ||
@@ -78,7 +82,7 @@ export async function fetchCover(url: string, signal?: AbortSignal): Promise<Buf
   const image = Buffer.concat(chunks, size);
   if (detectImageContentType(image) === 'application/octet-stream')
     throw new Error('Invalid cover image');
-  return compactCover(image);
+  return image;
 }
 
 export const COVER_THRESHOLD = 12 * 1024;

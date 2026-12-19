@@ -21,6 +21,7 @@ const HOT_RELOAD_EXACT_OR_PREFIX_PATHS = [
   'logging.level',
   'logging.rotation',
   'logging.files',
+  'jellyfin.homeLibraryIds',
   'youtube.primarySubLanguages',
   'youtube.subtitleSource',
   'ankiConnect.deck',

@@ -655,6 +655,10 @@ code {
   background: rgba(24, 25, 38, 0.58);
 }
 
+.jellyfin-libraries .field-checkbox-list {
+  max-height: 254px;
+}
+
 .field-checkbox-row {
   display: flex;
   min-height: 28px;

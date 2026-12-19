@@ -675,6 +675,13 @@ export function buildIntegrationConfigOptionRegistry(
         'When signed in, start discovery at launch and select this computer for playback in Home’s Jellyfin tab.',
     },
     {
+      path: 'jellyfin.homeLibraryIds',
+      kind: 'array',
+      defaultValue: defaultConfig.jellyfin.homeLibraryIds,
+      description:
+        'Choose which Jellyfin libraries supply progress, next episodes and suggestions on Home. Leave all unchecked for local titles only.',
+    },
+    {
       path: 'jellyfin.autoAnnounce',
       kind: 'boolean',
       defaultValue: defaultConfig.jellyfin.autoAnnounce,

@@ -4,6 +4,7 @@ import { type BrowserWindow, session } from 'electron';
 import { loadWebPage } from '../runtime/load-web-page';
 import { createWebTab } from './web-tab';
 import type { HomeUpdate } from '../../home/types';
+import { createJellyfinShelves } from './jellyfin-shelves';
 import { webTarget, webLogin, type JellyfinWebConfig } from './jellyfin-login';
 
 export function attachJellyfinTab(
@@ -15,7 +16,29 @@ export function attachJellyfinTab(
   let web: ReturnType<typeof createWebTab> | undefined;
   let pending: AbortController | undefined;
   let selected = false;
+  let shelves: ReturnType<typeof createJellyfinShelves>;
+  let loading: typeof shelves;
+  let refreshedAt = 0;
+  let route = '';
+  let serverId: string | undefined;
+
+  async function refreshShelves(force = false) {
+    const source = shelves;
+    if (!source || loading === source || (!force && Date.now() - refreshedAt < 10000)) return;
+    loading = source;
+    try {
+      const cards = await source.load();
+      if (source !== shelves || window.isDestroyed()) return;
+      refreshedAt = Date.now();
+      emit({ type: 'jellyfinCards', cards });
+    } finally {
+      if (loading === source) loading = undefined;
+    }
+  }
+
   function dispose() {
+    route = '';
+    serverId = undefined;
     pending?.abort();
     pending = undefined;
     web?.dispose();
@@ -27,6 +50,7 @@ export function attachJellyfinTab(
     try {
       let login = await webLogin(current, controller.signal);
       if (controller.signal.aborted) return;
+      serverId = login?.server.Id;
       const partition = session.fromPartition(
         login ? 'jellyfin-web-' + randomUUID() : 'persist:jellyfin-manual-' + current.key,
         { cache: false },
@@ -55,13 +79,17 @@ export function attachJellyfinTab(
       }
       contents.on('will-navigate', restrictNavigation);
       contents.on('will-redirect', restrictNavigation);
+      if (route && serverId && !route.includes('&serverId='))
+        route += '&serverId=' + encodeURIComponent(serverId);
+      const initialRoute = route;
       contents.ipc.on('home:jellyfin-login', (event) => {
         const frame = event.senderFrame;
         if (
           !login ||
           web !== view ||
           frame !== contents.mainFrame ||
-          (frame.url !== current.url && frame.url !== current.base + '/web/')
+          (frame.url !== current.url + initialRoute &&
+            frame.url !== current.base + '/web/' + initialRoute)
         ) {
           event.returnValue = null;
           return;
@@ -69,8 +97,10 @@ export function attachJellyfinTab(
         event.returnValue = login;
         login = null;
       });
-      await loadWebPage(contents, current.url, blocked.signal);
-      if (!controller.signal.aborted) view.show(selected);
+      await loadWebPage(contents, current.url + initialRoute, blocked.signal);
+      if (controller.signal.aborted) return;
+      if (route !== initialRoute) await contents.loadURL(current.url + route);
+      view.show(selected);
     } catch {
       if (controller.signal.aborted) return;
       dispose();
@@ -86,19 +116,70 @@ export function attachJellyfinTab(
   function refresh(force = false) {
     const next = webTarget(getConfig());
     const changed = next?.key !== target?.key || next?.castSession !== target?.castSession;
+    if (
+      next?.key !== target?.key ||
+      next?.homeLibraryIds.join() !== target?.homeLibraryIds.join()
+    ) {
+      shelves?.dispose();
+      shelves = next ? createJellyfinShelves(next) : undefined;
+      refreshedAt = 0;
+      emit({ type: 'jellyfinCards', cards: [] });
+    }
+    target = next;
+    void refreshShelves(force);
     if (!force && !changed) return;
     if (changed) dispose();
-    target = next;
     if (!target) selected = false;
     emit({ type: 'jellyfin', enabled: Boolean(target) });
     if (selected) show(true);
   }
-  function show(visible: boolean) {
+  function show(visible: boolean, detailsKey?: string) {
     selected = visible && Boolean(target);
+    const entry = detailsKey && shelves?.details(detailsKey);
+    if (entry && selected && target) {
+      const query = new URLSearchParams({ id: entry.id });
+      const server = entry.serverId || serverId;
+      if (server) query.set('serverId', server);
+      route = '#/details?' + query;
+      if (web && !pending) {
+        const view = web;
+        const url = view.contents.getURL().split('#')[0];
+        const base = url === target.base + '/web/' ? url : target.url;
+        void view.contents.loadURL(base + route).catch(() => {
+          if (web !== view) return;
+          dispose();
+          emit({ type: 'webFailed', tab: 'jellyfin', message: 'Could not open Jellyfin details.' });
+        });
+      }
+    }
     if (selected && target && !web && !pending) void create(target);
     if (!pending) web?.show(selected);
   }
-  window.on('closed', () => pending?.abort());
+  window.on('closed', () => {
+    pending?.abort();
+    shelves?.dispose();
+  });
   window.on('focus', () => refresh());
-  return { refresh, show };
+  return {
+    refresh,
+    show,
+    poster: (key: string) => shelves?.poster(key),
+    async playback(key: string) {
+      const source = shelves;
+      if (!source || !target?.userId || !target.accessToken)
+        throw new Error('Sign in to Jellyfin.');
+      const itemId = await source.playable(key);
+      if (source !== shelves || window.isDestroyed() || webTarget(getConfig())?.key !== target.key)
+        throw new Error('Jellyfin account changed.');
+      return {
+        itemId,
+        session: {
+          serverUrl: target.base,
+          accessToken: target.accessToken,
+          userId: target.userId,
+          username: '',
+        },
+      };
+    },
+  };
 }

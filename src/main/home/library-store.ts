@@ -170,6 +170,7 @@ export function openLibraryStore(dbPath: string, legacyPath?: string) {
           ...file,
           session,
           watched,
+          started: row.started,
           start,
           duration,
           dismissed:

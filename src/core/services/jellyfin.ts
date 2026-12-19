@@ -429,10 +429,11 @@ export async function authenticateWithPassword(
 export async function listLibraries(
   session: JellyfinAuthSession,
   client: JellyfinClientInfo,
+  signal?: AbortSignal,
 ): Promise<JellyfinLibrary[]> {
   const payload = await jellyfinRequestJson<JellyfinItemsResponse>(
     `/Users/${session.userId}/Views`,
-    { method: 'GET' },
+    { method: 'GET', signal, redirect: 'error' },
     session,
     client,
   );

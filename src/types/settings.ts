@@ -23,6 +23,7 @@ export type ConfigSettingsControl =
   | 'keyboard-shortcut'
   | 'key-code'
   | 'mpv-key'
+  | 'jellyfin-libraries'
   | 'known-words-decks'
   | 'anki-deck'
   | 'anki-note-type'
@@ -103,6 +104,7 @@ export interface ConfigSettingsAPI {
   ): Promise<ConfigSettingsAnkiListResult>;
   getYomitanAnkiDeckName(): Promise<ConfigSettingsAnkiDeckResult>;
   onOpenAnkiSetup(callback: () => void): void;
+  getJellyfinLibraries(): Promise<{ id: string; name: string }[] | null>;
   ankiSetup(request: SetupRequest): Promise<SetupResult>;
 }
 

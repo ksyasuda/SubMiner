@@ -25,7 +25,7 @@ Run `subminer app` or launch SubMiner with `--background` to open Home after fir
 
 With immersion tracking enabled, Home opens on the library show you watched last. Press **Resume** to continue at the saved time, or **Play** for the next unwatched episode, even across seasons. **All episodes** opens the full list. Under **Currently Watching**, hover over a poster or focus it with the keyboard to reveal the play button. Select the button to watch immediately, or select the poster or title to open the show page. Finished shows drop off.
 
-Choose **Remove**, or **×** on a poster, to hide a show until you watch it again. **Undo** appears in the bottom-right corner for six seconds and brings the show back immediately. Your files, watch history and progress stay intact. [Stats sync](/sync) shares removals and Undo between computers. Starting a new tracked session brings the show back, even if you resume the same episode.
+For local shows, choose **Remove**, or **×** on a poster, to hide a show until you watch it again. **Undo** appears in the bottom-right corner for six seconds and brings the show back immediately. Your files, watch history and progress stay intact. [Stats sync](/sync) shares removals and Undo between computers. Starting a new tracked session brings the show back, even if you resume the same episode.
 
 **Start something new** suggests titles from your library with no recorded watch history. Watched episodes and lifetime viewing totals still count after older sessions expire. Select a poster to see the episodes. If more titles are available than fit in one row, choose **Shuffle** for another selection.
 
@@ -35,7 +35,7 @@ Open [**Settings**](/configuration#settings) to edit your configuration inside H
 
 Use **Open video** or **Paste URL** to play something else. The [YouTube](/youtube-integration#browse-youtube-in-subminer) tab opens inside Home and plays videos in mpv.
 
-Choose **Set up Jellyfin** on Home to [connect your server](/jellyfin-integration#setup). Once configured, the **Jellyfin** tab opens your server’s web app inside Home.
+Choose **Set up Jellyfin** on Home to [connect your server](/jellyfin-integration#setup). Once you sign in through SubMiner, Home mixes Jellyfin resumes, next episodes and unwatched suggestions with local titles. Look for the **Jellyfin** badge. Select the poster to open the series or movie in the **Jellyfin** tab, or use the play button to watch directly in mpv. Jellyfin progress works even with immersion tracking off.
 
 ### Build a local library
 

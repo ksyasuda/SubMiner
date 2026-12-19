@@ -782,6 +782,10 @@ const desktopHome = createDesktopHome({
   statsUrl: stats.getDashboardUrl,
   jellyfin: () => jellyfin.openJellyfinSetupWindow(),
   jellyfinWebConfig: () => jellyfin.getWebConfig(),
+  playJellyfin: async (selection) => {
+    await startup.ensureYoutubePlaybackRuntimeReady();
+    await jellyfin.playFromHome(selection);
+  },
   settings: () => settings.tab,
   stream: async (url) => {
     if (process.platform !== 'win32' && !(await jellyfin.ensureMpvConnectedForPlayback())) {
@@ -928,12 +932,14 @@ const shortcuts = createShortcutsAssembly({
 
 const settings = createSettingsAssembly({
   appState,
+  getJellyfinLibraries: () => jellyfin.getHomeLibraries(),
   configService,
   logger,
   getOverlayNotifications: () => overlayNotificationsRuntime,
   showMpvOsd: (message) => showMpvOsd(message),
   showDesktopNotification: (title, options) => showDesktopNotification(title, options),
   hotReloadApplied: {
+    refreshJellyfinHome: () => desktopHome.refreshJellyfin(),
     refreshJellyfin: () => {
       jellyfin.stopJellyfinRemoteSession();
       desktopHome.refreshJellyfin();

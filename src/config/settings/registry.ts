@@ -229,6 +229,7 @@ const SUBSECTION_ORDER = new Map<string, number>(
 );
 
 const LABEL_OVERRIDES: Record<string, string> = {
+  'jellyfin.homeLibraryIds': 'Libraries shown on Home',
   'jellyfin.autoCastToThisComputer': 'Automatically cast to this computer',
   'ankiConnect.knownWords.highlightEnabled': 'Enabled',
   'ankiConnect.nPlusOne.enabled': 'Enabled',
@@ -560,6 +561,7 @@ function controlForPath(path: string, value: unknown): ConfigSettingsControl {
   if (getSubtitleCssScopeForPath(path)) return 'css-declarations';
   if (path === 'keybindings') return 'mpv-keybindings';
   if (path === 'ankiConnect.deck') return 'anki-deck';
+  if (path === 'jellyfin.homeLibraryIds') return 'jellyfin-libraries';
   if (path === 'ankiConnect.knownWords.decks') return 'known-words-decks';
   if (path === 'ankiConnect.isLapis.sentenceCardModel') return 'anki-note-type';
   if (path.startsWith('ankiConnect.fields.')) return 'anki-field';

@@ -235,7 +235,26 @@ footer progress {
   width: 164px;
   box-shadow: 0 10px 30px #0007;
 }
-#hero .backdrop + .poster + div {
+.heroCover {
+  padding: 0;
+  border: 0;
+  background: none;
+  align-self: center;
+}
+.jellyfinPoster:not(.backdrop)::after {
+  content: 'Jellyfin';
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  background: #181926ed;
+  color: var(--accent);
+  font:
+    700 11px/1.5 'M PLUS 1',
+    sans-serif;
+  padding: 2px 7px;
+  border-radius: 5px;
+}
+#hero .heroCover + div {
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -337,6 +356,7 @@ footer progress {
   scroll-snap-type: x proximity;
   scroll-padding: 4px;
 }
+#picks > div,
 #watchList > div {
   position: relative;
   scroll-snap-align: start;
@@ -352,7 +372,7 @@ footer progress {
   text-align: left;
   white-space: normal;
 }
-#watchList .watchPlay {
+#home .watchPlay {
   position: absolute;
   top: calc(var(--card-width) * 0.75);
   left: 50%;
@@ -362,11 +382,12 @@ footer progress {
   height: 48px;
   padding: 0 0 0 3px;
   font-size: 21px;
+  text-align: center;
   color: var(--crust);
   background: var(--accent);
   box-shadow: 0 4px 18px #0008;
 }
-#watchList .watchPlay:hover {
+#home .watchPlay:hover {
   background: var(--lavender);
 }
 #watchList .offline .poster {
@@ -414,6 +435,7 @@ footer progress {
   font-size: 18px;
 }
 @media (hover: hover) {
+  #picks > div:not(:hover, :focus-within) .watchPlay,
   #watchList > div:not(:hover, :focus-within) :is(.dismiss, .watchPlay) {
     opacity: 0;
     pointer-events: none;

@@ -141,15 +141,76 @@ function setFieldError(path: string, message: string | null): void {
   syncSaveButton();
 }
 
-function syncJellyfinCastSwitch(): void {
+let libraryRequest = 0;
+async function syncJellyfinLibraries(server: unknown, configured: boolean) {
+  const request = ++libraryRequest;
+  const control = dom.settingsContent.querySelector('.jellyfin-libraries');
+  if (!control) return;
+  const hint = createElement('div', 'control-hint');
+  control.replaceChildren(hint);
+  const saved = state.snapshot?.values;
+  if (!configured) {
+    hint.textContent = 'Set up Jellyfin to choose libraries.';
+    return;
+  }
+  if (!saved?.['jellyfin.enabled'] || saved['jellyfin.serverUrl'] !== server) {
+    hint.textContent = 'Save your server settings to load libraries.';
+    return;
+  }
+  hint.textContent = 'Loading libraries…';
+  const libraries = await window.configSettingsAPI.getJellyfinLibraries().catch(() => undefined);
+  if (request !== libraryRequest) return;
+  if (!libraries?.length) {
+    hint.textContent =
+      libraries === null
+        ? 'Sign in to Jellyfin to choose libraries.'
+        : libraries
+          ? 'No video libraries found.'
+          : 'Could not load Jellyfin libraries.';
+    const retry = createElement('button', 'reset-button');
+    retry.textContent = 'Retry';
+    retry.addEventListener('click', syncJellyfinControls);
+    control.append(retry);
+    return;
+  }
+  const path = 'jellyfin.homeLibraryIds';
+  const value = valueForPath(path);
+  const selected = new Set(Array.isArray(value) ? value : ['*']);
+  const list = createElement('div', 'field-checkbox-list');
+  list.setAttribute('role', 'group');
+  list.setAttribute('aria-label', 'Libraries shown on Home');
+  for (const { id, name } of libraries) {
+    const row = createElement('label', 'field-checkbox-row');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.value = id;
+    input.checked = selected.has('*') || selected.has(id);
+    const title = createElement('span');
+    title.textContent = name;
+    row.append(input, title);
+    list.append(row);
+  }
+  list.addEventListener('change', () => {
+    const ids = Array.from(
+      list.querySelectorAll<HTMLInputElement>('input:checked'),
+      (input) => input.value,
+    );
+    updateDraft(path, ids.length === libraries.length ? ['*'] : ids);
+  });
+  control.replaceChildren(list);
+}
+
+function syncJellyfinControls(): void {
+  const server = valueForPath('jellyfin.serverUrl');
+  const configured = Boolean(valueForPath('jellyfin.enabled') && parseJellyfinServer(server));
+  void syncJellyfinLibraries(server, configured);
   const path = 'jellyfin.autoCastToThisComputer';
   const label = dom.settingsContent.querySelector<HTMLLabelElement>(
     `[data-config-path="${path}"] .switch-control`,
   );
   const input = label?.querySelector('input');
   if (!label || !input) return;
-  const server = valueForPath('jellyfin.serverUrl');
-  input.disabled = !valueForPath('jellyfin.enabled') || !parseJellyfinServer(server);
+  input.disabled = !configured;
   input.checked = !input.disabled && Boolean(valueForPath(path));
   label.title = input.disabled ? 'Set up Jellyfin to enable automatic casting.' : '';
 }
@@ -157,7 +218,7 @@ function syncJellyfinCastSwitch(): void {
 function updateDraft(path: string, value: ConfigSettingsSnapshotValue): void {
   if (!state.draft) return;
   setDraftValue(state.draft, path, value);
-  if (path === 'jellyfin.enabled' || path === 'jellyfin.serverUrl') syncJellyfinCastSwitch();
+  if (path === 'jellyfin.enabled' || path === 'jellyfin.serverUrl') syncJellyfinControls();
   syncSaveButton();
 }
 
@@ -390,7 +451,7 @@ function render(): void {
   renderCategoryNav(snapshot);
   renderWarnings(snapshot);
   renderSettingsContent(snapshot);
-  syncJellyfinCastSwitch();
+  syncJellyfinControls();
   syncSaveButton();
 }
 

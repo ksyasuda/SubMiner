@@ -359,6 +359,27 @@ export function applyIntegrationConfig(context: ResolveContext): void {
       }
     }
 
+    const libraries = src.jellyfin.homeLibraryIds;
+    if (libraries !== undefined) {
+      if (
+        Array.isArray(libraries) &&
+        libraries.every(
+          (id) =>
+            typeof id === 'string' &&
+            (/^[\w-]+$/.test(id) || (id === '*' && libraries.length === 1)),
+        )
+      ) {
+        resolved.jellyfin.homeLibraryIds = [...new Set(libraries)];
+      } else {
+        warn(
+          'jellyfin.homeLibraryIds',
+          libraries,
+          resolved.jellyfin.homeLibraryIds,
+          'Expected an array of library IDs or ["*"] for all libraries.',
+        );
+      }
+    }
+
     if (Array.isArray(src.jellyfin.directPlayContainers)) {
       resolved.jellyfin.directPlayContainers = src.jellyfin.directPlayContainers
         .filter((item): item is string => typeof item === 'string')

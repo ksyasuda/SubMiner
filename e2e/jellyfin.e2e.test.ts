@@ -146,5 +146,110 @@ test(
     });
 
     assert.equal(await mainPid(session), pid, 'the app keeps running across episode switches');
+
+    await session.runAppCommand('--start', '--background');
+    const home = await session.openPage('home/index.html');
+    await home.waitFor(
+      `hero.innerText.includes('E2E Show') && hero.innerText.includes('0:03') &&
+      watchList.childElementCount === 1 && watchList.innerText.includes('Another Show') &&
+      picks.childElementCount === 1 && picks.innerText.includes('First Film')`,
+      {
+        description: 'Home merges resume, next up and new titles without repeating a series',
+      },
+    );
+    await home.evaluate('hero.querySelector(".heroCover").click()');
+    const web = await session.openPage(jellyfin.url + '/web/');
+    await web.waitFor(
+      `location.hash === '#/details?id=e2e-series&serverId=server' &&
+      JSON.parse(localStorage.jellyfin_credentials).Servers[0].UserId === 'e2e-user'`,
+      {
+        description: 'the poster opens the signed-in series page',
+      },
+    );
+    await home.evaluate('homeTab.click(); picks.querySelector(".poster").click()');
+    await web.waitFor("location.hash === '#/details?id=film&serverId=server'", {
+      description: 'a movie suggestion reuses the Jellyfin tab',
+    });
+    await home.evaluate('homeTab.click(); hero.querySelector(".primary").click()');
+    await waitUntil(() => reported('playing', 'ep1') >= 0, {
+      description: 'Home plays the episode directly in mpv with casting disabled',
+      timeoutMs: 30000,
+    });
+    assert.equal(await home.evaluate('home.hidden'), false);
+    const library = path.join(session.root, 'library');
+    for (const title of ['E2E Show', 'Local Show']) {
+      const folder = path.join(library, title, 'Season 1');
+      fs.mkdirSync(folder, { recursive: true });
+      fs.copyFileSync(episodes[0]!.mediaPath, path.join(folder, '01.mkv'));
+    }
+    const main = await session.mainProcess();
+    await main.evaluate(`process.mainModule.require('electron').dialog.showOpenDialog = async () => ({
+      canceled: false, filePaths: [${JSON.stringify(library)}]
+    })`);
+    await home.evaluate('libraryTab.click(); add.click()');
+    await home.waitFor('grid.childElementCount === 2', {
+      description: 'only local titles in Library',
+    });
+    await home.evaluate('homeTab.click()');
+    await home.waitFor(
+      `picks.childElementCount === 2 && picks.innerText.includes('Local Show') &&
+      picks.innerText.includes('First Film') && !picks.innerText.includes('E2E Show')`,
+      {
+        description: 'local and remote suggestions exclude the local copy of the resumed series',
+      },
+    );
+    await home.evaluate('settingsTab.click()');
+    const settings = await session.openPage('settings/index.html');
+    await settings.waitFor("document.querySelector('.category-button')", {
+      description: 'Settings loaded',
+    });
+    await settings.evaluate(`searchInput.value = 'Libraries shown on Home';
+      searchInput.dispatchEvent(new Event('input'))`);
+    const field = `document.querySelector('[data-config-path="jellyfin.homeLibraryIds"]')`;
+    await settings.waitFor(`${field}?.querySelectorAll('input:checked').length === 2`, {
+      description: 'both video libraries selected by default',
+    });
+    const saveFilter = async (selector: string, checked: number) => {
+      await settings.evaluate(`${field}.querySelector('${selector}').click(); saveButton.click()`);
+      await settings.waitFor(
+        `statusBanner.textContent === 'Saved. Live settings applied.' &&
+        ${field}?.querySelectorAll('input').length === 2 &&
+        ${field}.querySelectorAll('input:checked').length === ${checked}`,
+        {
+          description: 'saved Home library choices restored from settings',
+        },
+      );
+      await home.evaluate('homeTab.click()');
+    };
+    await saveFilter('input[value=movies]', 1);
+    await home.waitFor(
+      `hero.innerText.includes('E2E Show') && watchList.innerText.includes('Another Show') &&
+      picks.childElementCount === 1 && picks.innerText.includes('Local Show')`,
+      {
+        description: 'filtering out movies preserves episodes and local suggestions',
+      },
+    );
+    await home.evaluate('settingsTab.click()');
+    await saveFilter('input[value=shows]', 0);
+    await home.waitFor(
+      `!hero.innerText.includes('E2E Show') && !watchList.innerText.includes('Another Show') &&
+      picks.childElementCount === 2 && picks.innerText.includes('Local Show') && picks.innerText.includes('E2E Show')`,
+      {
+        description: 'unchecking all libraries leaves local titles only',
+      },
+    );
+    assert.equal(await web.evaluate('location.hash'), '#/details?id=film&serverId=server');
+    await home.evaluate('settingsTab.click()');
+    await saveFilter('.reset-button', 2);
+    await home.waitFor(
+      `hero.innerText.includes('E2E Show') && picks.innerText.includes('First Film')`,
+      {
+        description: 'reset restores all Jellyfin libraries',
+      },
+    );
+    settings.close();
+    main.close();
+    web.close();
+    home.close();
   },
 );

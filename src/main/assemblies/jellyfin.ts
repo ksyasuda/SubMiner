@@ -21,6 +21,7 @@ import type { Logger } from '../../logger';
 import { IPC_CHANNELS } from '../../shared/ipc/contracts';
 import { writeJellyfinCliResponse } from '../../shared/jellyfin-cli-response';
 import { isLogFileEnabled } from '../../shared/log-files';
+import { webTarget } from '../home/jellyfin-login';
 import { composeJellyfinRuntimeHandlers } from '../runtime/composers';
 import {
   buildJellyfinSetupFormHtml,
@@ -483,6 +484,36 @@ export function createJellyfinAssembly(deps: JellyfinAssemblyDeps) {
     runJellyfinCommand,
     openJellyfinSetupWindow,
     ensureMpvConnectedForPlayback,
+    playFromHome: (
+      selection: Pick<Parameters<typeof playJellyfinItemInMpv>[0], 'itemId' | 'session'>,
+    ) => {
+      const jellyfinConfig = getResolvedJellyfinConfig();
+      return playJellyfinItemInMpv({
+        ...selection,
+        clientInfo: getJellyfinClientInfo(jellyfinConfig),
+        jellyfinConfig,
+        setQuitOnDisconnectArm: false,
+      });
+    },
+    getHomeLibraries: async () => {
+      const config = getResolvedJellyfinConfig();
+      const client = getJellyfinClientInfo(config);
+      const target = webTarget({ config, client });
+      const session = getConfiguredJellyfinSession(config);
+      if (!target || !session) return null;
+      const libraries = await listJellyfinLibrariesRuntime(
+        { ...session, serverUrl: target.base },
+        client,
+        AbortSignal.timeout(6000),
+      );
+      return libraries
+        .filter(
+          ({ id, collectionType }) =>
+            /^[\w-]+$/.test(id) &&
+            ['', 'mixed', 'movies', 'tvshows', 'homevideos'].includes(collectionType.toLowerCase()),
+        )
+        .map(({ id, name }) => ({ id, name }));
+    },
     getWebConfig: () => {
       const config = getResolvedJellyfinConfig();
       return {

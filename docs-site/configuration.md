@@ -58,6 +58,7 @@ These apply live:
 - `logging.level`, `logging.rotation`, `logging.files`
 - `secondarySub.defaultMode`, `youtube.primarySubLanguages`, `youtube.subtitleSource`
 - `jellyfin.enabled` and `jellyfin.serverUrl` refresh the Jellyfin tab in Home.
+- `jellyfin.homeLibraryIds` refreshes Jellyfin titles on Home without interrupting the Jellyfin tab.
 - `mpv.aniskipEnabled`, `mpv.aniskipButtonKey`, `stats.toggleKey`, `stats.markWatchedKey`
 - `ankiConnect.deck`, `ankiConnect.fields.*`, `ankiConnect.behavior.autoUpdateNewCards`
 - `ankiConnect.media.normalizeAudio`, `media.mirrorMpvVolume`, `media.reviewTiming`
@@ -569,6 +570,7 @@ Log in to a Jellyfin server, browse libraries, and play or cast to SubMiner. Log
 | `jellyfin.remoteControlEnabled`        | `true`                           | Let Jellyfin apps cast to SubMiner                                                                                       |
 | `jellyfin.remoteControlAutoConnect`    | `true`                           | Allow automatic discovery at startup and after sign-in                                                                  |
 | `jellyfin.autoCastToThisComputer`      | `true`                           | When signed in, start discovery at launch and select this computer in Home’s Jellyfin tab                                |
+| `jellyfin.homeLibraryIds`              | `["*"]`                          | Show all Jellyfin libraries on Home, list selected library IDs, or use `[]` for local titles only                           |
 | `jellyfin.autoAnnounce`                | `false`                          | Announce SubMiner as a cast target on connect                                                                            |
 | `jellyfin.pullPictures`                | `false`                          | Fetch posters for launcher pickers                                                                                       |
 | `jellyfin.iconCacheDir`                | `"/tmp/subminer-jellyfin-icons"` | Poster cache folder                                                                                                      |

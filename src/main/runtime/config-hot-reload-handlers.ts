@@ -27,6 +27,7 @@ type ConfigHotReloadAppliedDeps = {
   setLogFileToggles?: (files: ResolvedConfig['logging']['files']) => void;
   applyAniSkipConfig?: () => void;
   refreshJellyfin?: () => void;
+  refreshJellyfinHome?: () => void;
 };
 
 type ConfigHotReloadMessageDeps = {
@@ -164,6 +165,8 @@ export function createConfigHotReloadAppliedHandler(deps: ConfigHotReloadApplied
   return (diff: ConfigHotReloadDiff, config: ResolvedConfig): void => {
     if (hasAnyHotReloadField(diff, ['jellyfin.enabled', 'jellyfin.serverUrl'])) {
       deps.refreshJellyfin?.();
+    } else if (diff.hotReloadFields.includes('jellyfin.homeLibraryIds')) {
+      deps.refreshJellyfinHome?.();
     }
     const payload = buildConfigHotReloadPayload(config);
     deps.setKeybindings(payload.keybindings);

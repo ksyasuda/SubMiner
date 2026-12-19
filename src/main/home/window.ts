@@ -6,6 +6,7 @@ import { VIDEO_EXTENSIONS } from '../../shared/video-extensions';
 import { attachJellyfinTab } from './jellyfin';
 import { attachStatsTab } from './stats';
 import { createWebTab } from './web-tab';
+import type { JellyfinAssembly } from '../assemblies/jellyfin';
 import type { SettingsAssembly } from '../assemblies/settings';
 import type { createYoutubeBrowserWindowRuntime } from '../runtime/youtube-browser-window';
 import { createLibrary } from './library';
@@ -22,6 +23,7 @@ export function createDesktopHome(
     >;
     statsUrl: () => Promise<string | null>;
     jellyfin: () => void;
+    playJellyfin: JellyfinAssembly['playFromHome'];
     jellyfinWebConfig: Parameters<typeof attachJellyfinTab>[1];
     settings: () => SettingsAssembly['tab'];
   },
@@ -71,9 +73,9 @@ export function createDesktopHome(
     let youtube: ReturnType<typeof createWebTab> | undefined;
     let youtubeReady = false;
     let currentTab: WebTab | null = null;
-    function showTab(page: WebTab | null) {
+    function showTab(page: WebTab | null, jellyfinDetails?: string) {
       currentTab = page;
-      jellyfinTab.show(page === 'jellyfin');
+      jellyfinTab.show(page === 'jellyfin', jellyfinDetails);
       statsTab.show(page === 'stats');
       if (page === 'settings' && !settingsTab) {
         const settings = deps.settings();
@@ -146,7 +148,9 @@ export function createDesktopHome(
       await deps.play(file, start);
     }
     contents.ipc.handle('home:poster', (event, key: string, season?: number) =>
-      event.senderFrame === contents.mainFrame ? library.poster(key, season) : null,
+      event.senderFrame === contents.mainFrame
+        ? (jellyfinTab.poster(key) ?? library.poster(key, season))
+        : null,
     );
     const results = new Map<
       string,
@@ -185,6 +189,9 @@ export function createDesktopHome(
         }
         case 'scan':
           library.scan();
+          return;
+        case 'refresh-jellyfin':
+          jellyfinTab.refresh();
           return;
         case 'jellyfin':
           deps.jellyfin();
@@ -268,7 +275,10 @@ export function createDesktopHome(
         results.clear();
         return;
       }
-      if ('webTab' in action) showTab(action.webTab);
+      if ('webTab' in action) showTab(action.webTab, action.jellyfinDetails);
+      if ('jellyfinPlay' in action) {
+        await deps.playJellyfin(await jellyfinTab.playback(action.jellyfinPlay));
+      }
       if ('remove' in action) library.remove(action.remove);
       if ('online' in action && typeof action.online === 'boolean')
         library.setOnline(action.online);
