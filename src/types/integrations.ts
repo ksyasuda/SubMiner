@@ -65,6 +65,7 @@ export interface AnilistCharacterDictionaryCollapsibleSectionsConfig {
 
 export interface AnilistCharacterDictionaryConfig {
   maxLoaded?: number;
+  maxCached?: number;
   profileScope?: AnilistCharacterDictionaryProfileScope;
   collapsibleSections?: AnilistCharacterDictionaryCollapsibleSectionsConfig;
 }

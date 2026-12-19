@@ -93,6 +93,24 @@ test('discordPresence invalid values warn and keep defaults', () => {
   assert.ok(warnedPaths.includes('discordPresence.debounceMs'));
 });
 
+test('character snapshot capacity defaults to ten and always fits the loaded shows', () => {
+  for (const [maxCached, expected] of [
+    [undefined, 10],
+    [2, 3],
+    [15, 15],
+  ] as const) {
+    const { context, warnings } = createResolveContext({
+      anilist: { characterDictionary: { maxCached } },
+    });
+    applyIntegrationConfig(context);
+    assert.equal(context.resolved.anilist.characterDictionary.maxCached, expected);
+    assert.equal(
+      warnings.some((warning) => warning.path === 'anilist.characterDictionary.maxCached'),
+      maxCached === 2,
+    );
+  }
+});
+
 test('anilist character dictionary fields are parsed, clamped, and enum-validated', () => {
   const { context, warnings } = createResolveContext({
     anilist: {
@@ -111,6 +129,7 @@ test('anilist character dictionary fields are parsed, clamped, and enum-validate
   applyIntegrationConfig(context);
 
   assert.equal(context.resolved.anilist.characterDictionary.maxLoaded, 20);
+  assert.equal(context.resolved.anilist.characterDictionary.maxCached, 20);
   assert.equal(context.resolved.anilist.characterDictionary.profileScope, 'all');
   assert.equal(context.resolved.anilist.characterDictionary.collapsibleSections.description, true);
   assert.equal(

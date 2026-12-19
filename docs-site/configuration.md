@@ -542,6 +542,7 @@ Updates your AniList watch progress after an episode, and controls the character
 | `anilist.enabled`                                                      | `false` | Enable progress updates                                       |
 | `anilist.accessToken`                                                  | `""`    | Token override. Empty uses the token saved during login       |
 | `anilist.characterDictionary.maxLoaded`                                | `3`     | How many recent shows stay in the merged character dictionary |
+| `anilist.characterDictionary.maxCached`                                | `10`    | Shows cached on disk, including loaded shows (≥ `maxLoaded`)  |
 | `anilist.characterDictionary.collapsibleSections.description`          | `false` | Open the Description section by default                       |
 | `anilist.characterDictionary.collapsibleSections.characterInformation` | `false` | Open the Character Information section by default             |
 | `anilist.characterDictionary.collapsibleSections.voicedBy`             | `false` | Open the Voiced by section by default                         |

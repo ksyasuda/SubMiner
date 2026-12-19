@@ -6,6 +6,7 @@ import test from 'node:test';
 import { isDeepStrictEqual } from 'node:util';
 import {
   getSnapshotPath,
+  maintainSnapshotCache,
   readCachedMediaResolution,
   readSnapshot,
   writeCachedMediaResolution,
@@ -35,6 +36,29 @@ function createSnapshot(): CharacterDictionarySnapshot {
     ],
   };
 }
+
+test('revisiting a show protects it after rotation without changing the snapshot or keeping stale matches', async () => {
+  const dir = makeTempDir();
+  for (const id of [1, 2]) {
+    await writeSnapshot(getSnapshotPath(dir, id), { ...createSnapshot(), mediaId: id });
+    writeCachedMediaResolution(dir, { seriesKey: String(id), mediaId: id, mediaTitle: 'Show' });
+    await maintainSnapshotCache(dir, id, [id], 2);
+  }
+  const first = getSnapshotPath(dir, 1);
+  fs.utimesSync(first, 1, 1);
+  const temp = first + '.tmp-123';
+  fs.writeFileSync(temp, 'in progress');
+  await maintainSnapshotCache(dir, 1, [1], 2);
+  await writeSnapshot(getSnapshotPath(dir, 3), { ...createSnapshot(), mediaId: 3 });
+  await maintainSnapshotCache(dir, 3, [3], 2);
+
+  assert.equal(fs.statSync(first).mtimeMs, 1000);
+  assert.equal(readCachedMediaResolution(dir, '1')?.mediaId, 1);
+  assert.equal(fs.existsSync(getSnapshotPath(dir, 2)), false);
+  assert.equal(readCachedMediaResolution(dir, '2'), null);
+  assert.equal(fs.existsSync(getSnapshotPath(dir, 3)), true);
+  assert.equal(fs.readFileSync(temp, 'utf8'), 'in progress');
+});
 
 test('writeSnapshot persists and readSnapshot restores current-format snapshots', async () => {
   const outputDir = makeTempDir();

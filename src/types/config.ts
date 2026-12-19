@@ -371,6 +371,7 @@ export interface ResolvedConfig {
     accessToken: string;
     characterDictionary: {
       maxLoaded: number;
+      maxCached: number;
       profileScope: AnilistCharacterDictionaryProfileScope;
       collapsibleSections: Required<AnilistCharacterDictionaryCollapsibleSectionsConfig>;
     };
