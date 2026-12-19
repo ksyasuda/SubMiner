@@ -44,7 +44,13 @@ SubMiner keeps your most recent shows loaded in one merged dictionary. `anilist.
 
 ### How long it takes
 
-The first time you watch a show, most of the time goes into downloading portraits, one at a time. A typical cast takes seconds to a minute. A very large cast takes much longer: One Piece has over a thousand characters and takes around 10 minutes. After that the show is cached, and later episodes load it from disk.
+The first time you watch a show, most of the time goes into downloading portraits, one at a time. A typical cast takes seconds to a minute. A very large cast takes much longer: One Piece has over a thousand characters and takes around 10 minutes. Later episodes load the show from disk while it stays cached.
+
+### How long shows stay cached
+
+By default, SubMiner keeps 10 shows on disk, including the 3 loaded in the merged dictionary. If a show leaves the dictionary, you can still return to it without downloading the cast again. Each sync or standalone dictionary build counts as a use. When the cache fills up, SubMiner removes the least recently used shows outside the loaded set.
+
+The first sync or build after upgrading trims an oversized cache immediately. SubMiner keeps loaded shows and uses file modification times to rank older snapshots with no usage history. To keep more shows, raise `anilist.characterDictionary.maxCached` before that first sync. The limit is always at least `maxLoaded`. Cleanup leaves your AniList overrides and exported ZIPs alone.
 
 ## Correcting AniList matches
 
@@ -91,6 +97,7 @@ Defaults are in the [configuration reference](/configuration).
 | `subtitleStyle.nameMatchImagesEnabled`                                 | Show a portrait next to matched names            |
 | `subtitleStyle.nameMatchColor`                                         | Color for character names                        |
 | `anilist.characterDictionary.maxLoaded`                                | Number of recent shows kept in the dictionary    |
+| `anilist.characterDictionary.maxCached`                                | Shows cached on disk, including loaded shows     |
 | `anilist.characterDictionary.collapsibleSections.description`          | Show the description expanded in the popup       |
 | `anilist.characterDictionary.collapsibleSections.characterInformation` | Show age, birthday, and similar details expanded |
 | `anilist.characterDictionary.collapsibleSections.voicedBy`             | Show the voice actor section expanded            |

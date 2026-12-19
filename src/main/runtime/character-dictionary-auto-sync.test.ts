@@ -8,6 +8,7 @@ import type {
   CharacterDictionarySnapshotResult,
   MergedCharacterDictionaryBuildResult,
 } from '../character-dictionary-runtime';
+import { getSnapshotPath } from '../character-dictionary-runtime/cache';
 import { buildDictionaryZip } from '../character-dictionary-runtime/zip';
 import {
   createCharacterDictionaryAutoSyncRuntimeService,
@@ -125,7 +126,7 @@ function makeRuntime({ snapshot, settingsChanged = true, ...overrides }: Runtime
   };
   const runtime = createCharacterDictionaryAutoSyncRuntimeService({
     userDataPath,
-    getConfig: () => ({ enabled: true, maxLoaded: 3, profileScope: 'all' }),
+    getConfig: () => ({ enabled: true, maxLoaded: 3, maxCached: 10, profileScope: 'all' }),
     getOrCreateCurrentSnapshot: async () => ({ ...DEFAULT_SNAPSHOT, ...snapshot }),
     buildMergedDictionary: async (mediaIds): Promise<MergedCharacterDictionaryBuildResult> => {
       recorded.builds.push([...mediaIds]);
@@ -175,6 +176,32 @@ function makeRuntime({ snapshot, settingsChanged = true, ...overrides }: Runtime
   };
 }
 
+test('a cache hit trims an oversized legacy cache without rebuilding or dropping active shows', async () => {
+  const r = makeRuntime();
+  const dir = dictionariesDir(r.userDataPath);
+  writeState(r.userDataPath, {
+    activeMediaIds: [7, 1, 2],
+    mergedRevision: 'current',
+    mergedDictionaryTitle: DICTIONARY_TITLE,
+  });
+  r.yomitan.revision = 'current';
+  fs.mkdirSync(path.join(dir, 'snapshots'));
+  const ids = Array.from({ length: 14 }, (_, index) => index + 1);
+  for (const id of ids) {
+    const file = getSnapshotPath(dir, id);
+    fs.writeFileSync(file, '{}');
+    fs.utimesSync(file, id, id);
+  }
+
+  await r.runtime.runSyncNow();
+
+  assert.deepEqual(r.builds, []);
+  assert.deepEqual(
+    ids.filter((id) => fs.existsSync(getSnapshotPath(dir, id))),
+    [1, 2, 7, 8, 9, 10, 11, 12, 13, 14],
+  );
+});
+
 const konosuba = { mediaId: 21202, label: '21202 - KonoSuba', title: 'KonoSuba' };
 const towerOfGod = { mediaId: 115230, label: '115230 - Tower of God', title: 'Tower of God' };
 const eminence = { mediaId: 130298, label: '130298 - Eminence', title: 'Eminence' };
@@ -184,7 +211,7 @@ test('replacement-capable imports retain the installed dictionary when an update
     let imported = false;
     const runtime = createCharacterDictionaryAutoSyncRuntimeService({
       userDataPath: makeTempDir(),
-      getConfig: () => ({ enabled: true, maxLoaded: 3, profileScope: 'all' }),
+      getConfig: () => ({ enabled: true, maxLoaded: 3, maxCached: 10, profileScope: 'all' }),
       getOrCreateCurrentSnapshot: async () => ({
         mediaId: 7,
         mediaTitle: 'Frieren',

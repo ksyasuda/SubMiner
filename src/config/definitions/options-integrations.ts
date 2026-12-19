@@ -521,6 +521,13 @@ export function buildIntegrationConfigOptionRegistry(
         'Maximum number of most-recently-used anime snapshots included in the merged Yomitan character dictionary.',
     },
     {
+      path: 'anilist.characterDictionary.maxCached',
+      kind: 'number',
+      defaultValue: defaultConfig.anilist.characterDictionary.maxCached,
+      description:
+        'Maximum number of character snapshots kept on disk, including loaded shows. At least maxLoaded.',
+    },
+    {
       path: 'anilist.characterDictionary.profileScope',
       kind: 'enum',
       enumValues: ['all', 'active'],
