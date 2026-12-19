@@ -651,7 +651,7 @@ export function buildFirstRunSetupHtml(model: FirstRunSetupHtmlModel): string {
     <div class="section-head"><h2>Optional setup</h2></div>
     <div class="card">
       <div><strong>Mine cards with Anki</strong>
-        <div class="meta">Connect your deck before finishing setup. Start with Lapis or choose Kiku for duplicate grouping.</div>
+        <div class="meta">Choose your deck and note type, then review which fields SubMiner fills.</div>
       </div>
       <button onclick="window.location.href='subminer://first-run-setup?action=open-anki-setup'">Set up Anki</button>
     </div>

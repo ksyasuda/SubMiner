@@ -1,11 +1,13 @@
 ---
 title: Make your first Anki card from Japanese subtitles
-description: Connect Yomitan to AnkiConnect, set up the Lapis note type, and check the definition, sentence audio, and screenshot on your first card.
+description: Connect Yomitan to AnkiConnect, map your note type's fields, and check the definition, sentence audio, and screenshot on your first card.
 ---
 
 # Your first card
 
-Turn one Japanese subtitle into an Anki card with a definition, sentence, audio clip, and screenshot. This walkthrough uses SubMiner's bundled Yomitan and the Lapis note type. If you already use Hachidori, follow the [Hachidori setup](#using-hachidori) below.
+Turn one Japanese subtitle into an Anki card with a definition, sentence, audio clip, and screenshot. **You can use your own Anki note type.** Lapis is an optional example.
+
+This walkthrough uses SubMiner's bundled Yomitan. If you use Hachidori, follow the [Hachidori setup](#using-hachidori) after preparing Anki.
 
 ::: tip Before you start
 Finish [Installation](/installation) first, including installing a term dictionary (**Jitendex**, **JMdict**, or both) with **Verified** lookups and downloading FFmpeg in first-run setup so cards can include audio and screenshots.
@@ -14,32 +16,39 @@ Finish [Installation](/installation) first, including installing a term dictiona
 ## 1. Prepare Anki {#_2-prepare-anki}
 
 1. Install [Anki Desktop](https://apps.ankiweb.net/). In **Tools → Add-ons → Get Add-ons**, enter `2055492159` for [AnkiConnect](https://ankiweb.net/shared/info/2055492159). Restart Anki and leave it running.
-2. Download the example deck from [Lapis releases](https://github.com/donkuri/lapis/releases/latest) and import it in Anki with **File → Import**. This adds the Lapis note type. Skip this step if you already have it.
-3. Choose or create a deck for your words. The **deck** is where you study them. The **note type** determines which fields each note has and how Anki displays them.
+2. Choose or create a **deck** for your words. Pick a **note type** with fields for the information you want on each card, such as the word, definition, sentence, audio, and picture.
+
+If you're starting from scratch, you can download the example deck from [Lapis releases](https://github.com/donkuri/lapis/releases/latest) and import it in Anki with **File → Import**. This adds the Lapis note type, which you can use in any deck.
 
 ## 2. Connect Yomitan to your deck {#_3-connect-yomitan-to-your-deck}
 
-Check the [Anki setup options for your version](/anki-integration#prerequisites). If you already connected your deck and mapped the Lapis fields, [add a word](#_4-add-a-word). Otherwise, follow the manual steps below.
+Check the [Anki setup options for your version](/anki-integration#prerequisites). If you already connected your deck and mapped your fields, [add a word](#_4-add-a-word). Otherwise, follow the manual steps below.
 
 ### Manual Yomitan setup
 
 Open SubMiner's dictionary settings with `Alt+Shift+Y`. Under **Anki**, turn on **Enable Anki integration**. SubMiner sets the server address for you.
 
-Open **Configure Anki flashcards…**. On the **Expression** tab, select your **Deck** and set **Model** to **Lapis**. The screenshot shows the initial field values for a test deck named E2E. Choose your own deck, then adjust the fields as described below.
+Open **Configure Anki flashcards…**. On the **Expression** tab, select your **Deck** and set **Model** to your note type. The screenshot uses the E2E test deck and Lapis as an example.
 
 ![Yomitan Anki Cards window with the Expression tab selected, the Lapis model, and separate fields for word and sentence audio](/screenshots/yomitan-anki.png)
 
-| Field                            | Value in Yomitan                                   |
-| -------------------------------- | -------------------------------------------------- |
-| Expression                       | `{expression}`                                     |
-| ExpressionReading                | `{reading}`                                        |
-| ExpressionFurigana               | `{furigana-plain}`                                 |
-| Glossary                         | `{glossary}`                                       |
-| ExpressionAudio                  | `{audio}` for dictionary pronunciation             |
-| Sentence                         | `{sentence}`. SubMiner fills in the subtitle line. |
-| SentenceAudio, Picture, MiscInfo | Leave blank for SubMiner to fill.                  |
+Match the fields on your note type to the values below. Skip any fields you don't use.
 
-Clear any automatic `{sentence-furigana}` value in **SentenceFurigana** so a later sentence edit cannot leave an outdated reading. See the [Lapis setup guide](https://github.com/donkuri/lapis) for additional fields. For a different note type, check [SubMiner's field mapping](/anki-integration#field-mapping).
+| Card content       | Value in Yomitan                  | Example Lapis field |
+| ------------------ | --------------------------------- | ------------------- |
+| Word               | `{expression}`                    | Expression          |
+| Reading            | `{reading}`                       | ExpressionReading   |
+| Word with furigana | `{furigana-plain}`                | ExpressionFurigana  |
+| Definition         | `{glossary}`                      | Glossary            |
+| Word pronunciation | `{audio}`                         | ExpressionAudio     |
+| Subtitle line      | `{sentence}`                      | Sentence            |
+| Sentence audio     | Leave blank for SubMiner to fill. | SentenceAudio       |
+| Screenshot         | Leave blank for SubMiner to fill. | Picture             |
+| Metadata           | Leave blank for SubMiner to fill. | MiscInfo            |
+
+If your field names differ, update [SubMiner's field mapping](/anki-integration#field-mapping) to match. For example, if your screenshot field is called **Image**, set `ankiConnect.fields.image` to `"Image"`. Keep word pronunciation and sentence audio in separate fields.
+
+**Using Lapis?** Clear any automatic `{sentence-furigana}` value in **SentenceFurigana** so a later sentence edit cannot leave an outdated reading. See the [Lapis setup guide](https://github.com/donkuri/lapis) for additional fields.
 
 ### Using Hachidori
 
