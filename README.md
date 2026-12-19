@@ -90,6 +90,8 @@ Includes the AppImage and the `subminer` command.
 <details>
 <summary><b>Linux (AppImage)</b></summary>
 
+Download the [SubMiner AppImage](https://github.com/ksyasuda/SubMiner/releases/latest/download/SubMiner.AppImage) to `~/.local/bin/` and make it executable. These commands do both.
+
 ```bash
 mkdir -p ~/.local/bin
 wget https://github.com/ksyasuda/SubMiner/releases/latest/download/SubMiner.AppImage -O ~/.local/bin/SubMiner.AppImage \
@@ -103,7 +105,7 @@ The AppImage includes the runtime for the optional `subminer` command.
 <details>
 <summary><b>macOS (DMG)</b></summary>
 
-On Apple Silicon running macOS 12 or later, download the latest DMG from [GitHub Releases](https://github.com/ksyasuda/SubMiner/releases/latest) and drag `SubMiner.app` into `/Applications`.
+On Apple Silicon running macOS 12 or later, get the latest DMG from the [macOS installation guide](https://docs.subminer.moe/installation#macos) and drag `SubMiner.app` into `/Applications`.
 
 Then enable SubMiner under **System Settings > Privacy & Security > Accessibility** (named **Device Control and Data Access** on macOS 27) so the overlay can track the mpv window. Without it, SubMiner falls back to a basic window lookup that cannot tell when mpv is minimized. If macOS blocks the first launch, right-click the app and choose **Open**.
 
@@ -112,7 +114,7 @@ Then enable SubMiner under **System Settings > Privacy & Security > Accessibilit
 <details>
 <summary><b>Windows</b></summary>
 
-Download and run the latest installer (`SubMiner-<version>.exe`) from [GitHub Releases](https://github.com/ksyasuda/SubMiner/releases/latest). A portable `.zip` is also available.
+The [Windows installation guide](https://docs.subminer.moe/installation#windows) links to the latest installer (`.exe`) and portable ZIP. Run the installer or extract the ZIP to a permanent folder.
 
 </details>
 
@@ -130,7 +132,7 @@ Open SubMiner from your applications menu, or run `~/.local/bin/SubMiner.AppImag
 ### Mine your first word
 
 1. Install [Anki](https://apps.ankiweb.net/) and [AnkiConnect](https://ankiweb.net/shared/info/2055492159). Restart Anki and leave it running.
-2. Choose **Set up Anki** in first-run setup or **Settings → Mining & Anki**. Import the Lapis example deck in Anki, click **Refresh**, choose a deck, then **Test setup** and **Apply**. [Follow the illustrated walkthrough](https://docs.subminer.moe/first-card).
+2. Choose **Set up Anki** in first-run setup or **Settings → Mining & Anki**. Select your deck and note type, review the field mappings, then click **Test setup** and **Apply**. The [illustrated walkthrough](https://docs.subminer.moe/first-card) uses Lapis as an optional example.
 3. Run `subminer video.mkv` with a video that has Japanese text subtitles. On Windows you can also drag the video onto the **SubMiner mpv** shortcut.
 4. Hover a word while holding your Yomitan scan modifier (`Shift` by default, or none if disabled), then click **+** in the dictionary popup. Check the new note in Anki's **Browse** window.
 

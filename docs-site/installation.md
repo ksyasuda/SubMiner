@@ -3,11 +3,42 @@ title: Install SubMiner for mpv on Windows, macOS, and Linux
 description: Install mpv and SubMiner on Windows, macOS, or Linux, finish first-run setup, and start looking up Japanese subtitles.
 ---
 
+<script setup>
+import { onMounted, ref } from 'vue';
+
+const releases = 'https://github.com/ksyasuda/SubMiner/releases';
+const latest = releases + '/latest';
+const installer = ref({ windows: latest, portable: latest, mac: latest });
+
+onMounted(async () => {
+  try {
+    const response = await fetch('https://api.github.com/repos/ksyasuda/SubMiner/releases/latest', {
+      referrerPolicy: 'no-referrer',
+    });
+    if (!response.ok) return;
+    const { assets } = await response.json();
+    const download = (suffix) => {
+      const url = assets.find((asset) => asset.name.endsWith(suffix))?.browser_download_url;
+      return url?.startsWith(releases + '/download/') ? url : latest;
+    };
+    installer.value = {
+      windows: download('.exe'),
+      portable: download('-win.zip'),
+      mac: download('.dmg'),
+    };
+  } catch {
+    // Keep the release page links when GitHub is unavailable.
+  }
+});
+</script>
+
 # Installation
 
 You only need [mpv](https://mpv.io) and SubMiner to start looking up Japanese subtitles. First-run setup walks you through adding a dictionary and can download FFmpeg automatically for card audio and screenshots.
 
 Jump to your platform: [Windows](#windows) · [macOS](#macos) · [Linux](#linux) · [From source](#from-source).
+
+If a download doesn't start, choose the file for your platform under **Assets** on [GitHub Releases](https://github.com/ksyasuda/SubMiner/releases/latest).
 
 ## 1. Install mpv and SubMiner {#_2-install-subminer}
 
@@ -43,12 +74,9 @@ Requires Windows 10 or later.
 
    </details>
 
-2. **Install SubMiner** from [GitHub Releases](https://github.com/ksyasuda/SubMiner/releases/latest):
-   - `SubMiner-<version>.exe`: the standard installer (recommended).
-   - `SubMiner-<version>-win.zip`: portable version.
-   - `subminer.cmd`: optional terminal command (first-run setup can install it for you).
+2. **Install SubMiner**. Download and run the <a :href="installer.windows">Windows installer (.exe)</a> or extract the <a :href="installer.portable">portable Windows ZIP</a> to a permanent folder.
 
-First-run setup can download FFmpeg for you and create a **SubMiner mpv** Start menu or desktop shortcut.
+First-run setup can download FFmpeg, install the `subminer` command, and create a **SubMiner mpv** Start menu or desktop shortcut.
 
 ### macOS {#macos}
 
@@ -60,7 +88,7 @@ Requires macOS 12 (Monterey) or later. The release DMG is built for Apple Silico
    brew install mpv
    ```
 
-2. **Install SubMiner** from [GitHub Releases](https://github.com/ksyasuda/SubMiner/releases/latest):
+2. **Install SubMiner**. Download the <a :href="installer.mac">macOS DMG for Apple Silicon</a>.
    1. Open the DMG and drag `SubMiner.app` into `/Applications`.
    2. If macOS blocks the app on first launch, right-click it and choose **Open**, or run:
 
@@ -93,7 +121,7 @@ sudo pacman -S --needed xdotool xorg-xwininfo
 
 #### Other Linux distros (AppImage) {#linux-appimage}
 
-Install `mpv` (and `fuse2` if your distro does not ship it for AppImages), then download SubMiner:
+Install `mpv` (and `fuse2` if your distro does not ship it for AppImages).
 
 <details>
 <summary><b>Ubuntu / Debian and Fedora mpv commands</b></summary>
@@ -115,6 +143,8 @@ sudo dnf install xdotool xorg-x11-utils
 ```
 
 </details>
+
+Download the [SubMiner AppImage](https://github.com/ksyasuda/SubMiner/releases/latest/download/SubMiner.AppImage) to `~/.local/bin/` and make it executable. These commands do both.
 
 ```bash
 mkdir -p ~/.local/bin
@@ -324,7 +354,7 @@ sudo chmod +x /usr/local/bin/subminer
 
 ### Windows {#manual-launcher-install-windows}
 
-Download `subminer.cmd` from [GitHub Releases](https://github.com/ksyasuda/SubMiner/releases/latest) and put it in a folder on your user `PATH`.
+Download [`subminer.cmd`](https://github.com/ksyasuda/SubMiner/releases/latest/download/subminer.cmd) and put it in a folder on your user `PATH`.
 
 ## Bundled Bun runtime {#bundled-bun-runtime}
 
