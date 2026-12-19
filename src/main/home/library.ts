@@ -101,13 +101,10 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
     const version = store.dataVersion();
     if (!reset && version === dataVersion) return;
     dataVersion = version;
-    const {
-      started: seen,
-      playback,
-      progress,
-    } = shows.size
+    const history = shows.size
       ? store.history(shows)
       : { started: new Set<string>(), playback: [], progress: new Map<string, EpisodeProgress>() };
+    const { started: seen, progress } = history;
     // Send only changed files as playback advances, even if the show's target stays the same.
     const changes = new Map<string, EpisodeProgress | null>();
     for (const [file, state] of progress) {
@@ -120,7 +117,7 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
     }
     episodeProgress = progress;
     if (reset || changes.size) deps.emit({ type: 'episodeProgress', changes, reset });
-    const next = playbackTargets(shows, playback);
+    const next = playbackTargets(shows, history);
     if (reset || seen.size !== started.size || [...seen].some((key) => !started.has(key))) {
       started = seen;
       const keys = [...shows.values()]

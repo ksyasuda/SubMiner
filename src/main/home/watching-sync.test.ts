@@ -43,8 +43,7 @@ function device(file: string, path: string) {
       record.run(session, time, time + position, position);
     },
     shows,
-    items: () =>
-      playbackTargets(shows, store.history(shows).playback).filter((item) => !item.dismissed),
+    items: () => playbackTargets(shows, store.history(shows)).filter((item) => !item.dismissed),
     close() {
       store.close();
       db.close();
@@ -210,6 +209,32 @@ test('sync binds locally unwatched shows and preserves provider artwork behind l
   } finally {
     local.close();
     remote.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('next up skips a watched episode whose session was pruned', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'home-next-'));
+  const desktop = device(join(dir, 'desktop.sqlite'), '/Show/01.mkv');
+  try {
+    const show = desktop.shows.get('show')!;
+    show.episodes.push(
+      { path: '/Show/02.mkv', season: 1, episode: 2, category: 'episode' },
+      { path: '/Show/03.mkv', season: 1, episode: 3, category: 'episode' },
+    );
+    desktop.play('pilot', 1700000000000, 1200000);
+    desktop.db.exec(`
+      INSERT INTO home_files(key,title,path,season,episode) VALUES('show','Show','/Show/02.mkv',1,2);
+      INSERT INTO imm_videos(video_key,source_type,source_path,canonical_title,duration_ms,watched)
+      VALUES('local:/Show/02.mkv',1,'/Show/02.mkv','Second',1200000,1)`);
+    assert.deepEqual(
+      desktop.items().map(({ episode, session, start }) => [episode, session, start]),
+      [[3, 'pilot', 0]],
+    );
+    desktop.db.exec('DELETE FROM imm_sessions');
+    assert.deepEqual(desktop.items(), []);
+  } finally {
+    desktop.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

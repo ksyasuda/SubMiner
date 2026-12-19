@@ -1,7 +1,7 @@
 import { Database } from '../../core/services/immersion-tracker/sqlite';
 import { recomputeLifetimeAnimeCompleted } from '../../core/services/immersion-tracker/lifetime';
 import { SOURCE_TYPE_LOCAL } from '../../core/services/immersion-tracker/types';
-import { isFinished, localEpisode, type Playback } from './watching';
+import { localEpisode, type Playback } from './watching';
 import { detectImageContentType } from '../../core/services/cover-thumbnail';
 import { libraryDescription } from '../../shared/library-media';
 import type { Episode, EpisodeProgress, EpisodeTitles, Show } from '../../home/types';
@@ -147,14 +147,18 @@ export function openLibraryStore(dbPath: string, legacyPath?: string) {
         started_at_ms: number;
       }[];
       const dismissed = new Map(decisions.map((row) => [row.show_key, row]));
-      const rows = history.all(SOURCE_TYPE_LOCAL) as (Omit<Playback, 'key' | 'session'> & {
+      const rows = history.all(SOURCE_TYPE_LOCAL) as {
+        path: string;
+        watched: number;
+        start: number;
+        duration: number;
         session: string | null;
         key: string | null;
         title: string | null;
         season: number | null;
         episode: number | null;
         started: number;
-      })[];
+      }[];
       const started = new Set<string>();
       const progress = new Map<string, EpisodeProgress>();
       const playback: Playback[] = [];
@@ -165,20 +169,15 @@ export function openLibraryStore(dbPath: string, legacyPath?: string) {
         if (!file) continue;
         started.add(file.key);
         if (progress.has(file.path)) continue;
-        // Watched flags survive session pruning, but cannot supply a resume target.
-        if (isFinished(row)) progress.set(file.path, 'completed');
-        else if (row.start > 0)
-          progress.set(file.path, { start: row.start, duration: row.duration });
-        if (!row.session) continue;
-        const decision = dismissed.get(file.key);
         const { session, watched, start, duration } = row;
+        if (watched || (duration > 0 && start >= duration)) progress.set(file.path, 'completed');
+        else if (start > 0) progress.set(file.path, { start, duration });
+        if (!session) continue;
+        const decision = dismissed.get(file.key);
         playback.push({
           ...file,
           session,
-          watched,
           started: row.started,
-          start,
-          duration,
           dismissed:
             decision && (decision.session_uuid === session || row.started < decision.started_at_ms),
         });

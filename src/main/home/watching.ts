@@ -1,4 +1,4 @@
-import type { Episode, Show, WatchingItem } from '../../home/types';
+import type { Episode, EpisodeProgress, Show, WatchingItem } from '../../home/types';
 import { normalizeTitleIdentity } from '../../core/utils/title-normalization';
 import { libraryCategory } from '../../shared/library-media';
 
@@ -7,9 +7,6 @@ export interface Playback {
   path: string;
   session: string;
   started: number;
-  watched: number;
-  start: number;
-  duration: number;
   dismissed?: boolean;
 }
 
@@ -42,30 +39,22 @@ function compareEpisodes(a: Episode, b: Episode) {
   return (a.season ?? 1) - (b.season ?? 1) || (a.episode ?? 0) - (b.episode ?? 0);
 }
 
-export function isFinished({
-  watched,
-  duration,
-  start,
-}: Pick<Playback, 'watched' | 'duration' | 'start'>) {
-  return Boolean(watched) || (duration > 0 && start >= duration);
-}
-
-// History is newest first. A finished finale must also suppress older partial episodes.
-export function playbackTargets(shows: Map<string, Show>, history: Playback[]) {
+// Sessions are newest first. Use the full progress map to skip watched episodes
+// even after their sessions expire.
+export function playbackTargets(
+  shows: Map<string, Show>,
+  { playback, progress }: { playback: Playback[]; progress: ReadonlyMap<string, EpisodeProgress> },
+) {
   const seen = new Set<string>();
-  const byPath = new Map(history.map((row) => [row.path, row]));
-  function finished(path: string) {
-    const row = byPath.get(path);
-    return row && isFinished(row);
-  }
   const items: WatchingItem[] = [];
-  for (const { key, path, session, started, dismissed } of history) {
+  for (const { key, path, session, started, dismissed } of playback) {
     if (seen.has(key)) continue;
     const show = shows.get(key);
     const current = show?.episodes.find((ep) => ep.path === path);
     if (!show || !current || current.category === 'credits') continue;
-    const done = finished(path);
+    const done = progress.get(path) === 'completed';
     if (done && (current.category !== 'episode' || current.episode === null)) continue;
+    // A finished finale must also suppress older partial episodes.
     seen.add(key);
     const target = done
       ? show.episodes
@@ -74,20 +63,19 @@ export function playbackTargets(shows: Map<string, Show>, history: Playback[]) {
               ep.category === 'episode' &&
               ep.episode !== null &&
               compareEpisodes(ep, current) > 0 &&
-              !finished(ep.path),
+              progress.get(ep.path) !== 'completed',
           )
           .sort(compareEpisodes)[0]
       : current;
     if (!target) continue;
-    const progress = byPath.get(target.path);
+    const position = progress.get(target.path);
     items.push({
       ...target,
       key,
       session,
       started,
       dismissed,
-      start: progress?.start ?? 0,
-      duration: progress?.duration ?? 0,
+      ...(typeof position === 'object' ? position : { start: 0, duration: 0 }),
     });
   }
   return items;
