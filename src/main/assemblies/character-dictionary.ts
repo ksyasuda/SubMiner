@@ -1,3 +1,4 @@
+import * as path from 'node:path';
 import {
   clearYomitanParserCachesForWindow,
   deleteYomitanDictionaryByTitle,
@@ -9,6 +10,7 @@ import { guessAnilistMediaInfo } from '../../core/services/anilist/anilist-updat
 import type { Logger } from '../../logger';
 import type { ResolvedConfig } from '../../types';
 import { createCharacterDictionaryRuntimeService } from '../character-dictionary-runtime';
+import { maintainSnapshotCache } from '../character-dictionary-runtime/cache';
 import { createCharacterDictionaryImageLookup } from '../character-dictionary-runtime/image-lookup';
 import { createCharacterNameCandidateLookup } from '../character-dictionary-runtime/name-candidates';
 import { applyCharacterDictionarySelection } from '../character-dictionary-selection';
@@ -117,6 +119,7 @@ export function createCharacterDictionaryAssembly(deps: CharacterDictionaryAssem
           deps.getYomitanProfilePolicy().isCharacterDictionaryEnabled() &&
           !deps.isYoutubePlaybackActive(),
         maxLoaded: config.maxLoaded,
+        maxCached: config.maxCached,
         profileScope: config.profileScope,
       };
     },
@@ -337,7 +340,16 @@ export function createCharacterDictionaryAssembly(deps: CharacterDictionaryAssem
       if (disabledReason) {
         throw new Error(disabledReason);
       }
-      return await runtime.generateForCurrentMedia(targetPath);
+      const result = await runtime.generateForCurrentMedia(targetPath);
+      const { entries } = getCharacterDictionaryManagerSnapshot(deps.userDataPath);
+      await maintainSnapshotCache(
+        path.join(deps.userDataPath, 'character-dictionaries'),
+        result.mediaId,
+        entries.map((entry) => entry.mediaId),
+        deps.getConfig().anilist.characterDictionary.maxCached,
+        (message) => logger.warn(message),
+      );
+      return result;
     },
     getCharacterDictionarySelection: async (targetPath?: string) =>
       runtime.getManualSelectionSnapshot(targetPath),

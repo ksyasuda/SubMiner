@@ -115,6 +115,84 @@ export function writeCachedMediaResolution(
   writeMediaResolutionEntries(outputDir, [...remaining, normalized]);
 }
 
+async function listSnapshotIds(outputDir: string): Promise<number[]> {
+  try {
+    const entries = await fs.promises.readdir(getSnapshotsDir(outputDir), { withFileTypes: true });
+    return entries
+      .filter((entry) => entry.isFile() && /^anilist-[1-9]\d*\.json$/.test(entry.name))
+      .map((entry) => entry.name)
+      .sort((left, right) => left.localeCompare(right))
+      .map((name) => Number(name.slice('anilist-'.length, -'.json'.length)))
+      .filter(Number.isSafeInteger);
+  } catch {
+    return [];
+  }
+}
+
+// Keep recency separate from snapshot mtimes, which invalidate the portrait and name indexes.
+async function readSnapshotOrder(orderPath: string): Promise<number[]> {
+  try {
+    const order: unknown = JSON.parse(await fs.promises.readFile(orderPath, 'utf8'));
+    if (Array.isArray(order)) return order.filter(Number.isSafeInteger);
+  } catch {
+    // Older caches have no order file. Fall back to snapshot modification times.
+  }
+  return [];
+}
+
+export async function maintainSnapshotCache(
+  outputDir: string,
+  currentMediaId: number,
+  activeMediaIds: number[],
+  maxCached: number,
+  logWarn?: (message: string) => void,
+): Promise<void> {
+  try {
+    const ids = new Set(await listSnapshotIds(outputDir));
+    if (!ids.size) return;
+
+    const orderPath = path.join(outputDir, 'snapshot-order.json');
+    const previous = await readSnapshotOrder(orderPath);
+    const recent = new Set([currentMediaId, ...previous].filter((id) => ids.has(id)));
+    const evicted = new Set<number>();
+    if (ids.size > maxCached) {
+      // Only untracked snapshots need a stat. Never parse the large snapshot bodies to rank them.
+      const legacy = [];
+      for (const id of ids) {
+        if (recent.has(id)) continue;
+        const { mtimeMs } = await fs.promises.stat(getSnapshotPath(outputDir, id));
+        legacy.push({ id, mtimeMs });
+      }
+      legacy.sort((a, b) => b.mtimeMs - a.mtimeMs);
+      for (const { id } of legacy) recent.add(id);
+
+      const active = new Set(activeMediaIds.filter((id) => ids.has(id)));
+      const inactive = [...recent].filter((id) => !active.has(id));
+      const available = Math.max(0, maxCached - active.size);
+      for (const id of inactive.slice(available)) {
+        try {
+          await fs.promises.unlink(getSnapshotPath(outputDir, id));
+          evicted.add(id);
+        } catch (error) {
+          logWarn?.(`[dictionary] Could not evict snapshot ${id}: ${String(error)}`);
+        }
+      }
+    }
+
+    if (evicted.size) {
+      const entries = readMediaResolutionEntries(outputDir);
+      const retained = entries.filter((entry) => !evicted.has(entry.mediaId));
+      if (retained.length !== entries.length) writeMediaResolutionEntries(outputDir, retained);
+    }
+    const order = [...recent].filter((id) => !evicted.has(id));
+    if (JSON.stringify(order) !== JSON.stringify(previous)) {
+      await fs.promises.writeFile(orderPath, JSON.stringify(order));
+    }
+  } catch (error) {
+    logWarn?.(`[dictionary] Could not maintain snapshot cache: ${String(error)}`);
+  }
+}
+
 /**
  * Snapshots for long series run to hundreds of MB each, so everything here reads them off the main
  * thread's critical path: file IO is async and only the unavoidable JSON.parse runs on the loop,
@@ -124,21 +202,10 @@ export function writeCachedMediaResolution(
 export async function readCachedSnapshots(
   outputDir: string,
 ): Promise<CharacterDictionarySnapshot[]> {
-  let entries: fs.Dirent[] = [];
-  try {
-    entries = await fs.promises.readdir(getSnapshotsDir(outputDir), { withFileTypes: true });
-  } catch {
-    return [];
-  }
-
-  const names = entries
-    .filter((entry) => entry.isFile() && /^anilist-\d+\.json$/.test(entry.name))
-    .map((entry) => entry.name)
-    .sort((left, right) => left.localeCompare(right));
-
+  const ids = await listSnapshotIds(outputDir);
   const snapshots: CharacterDictionarySnapshot[] = [];
-  for (const name of names) {
-    const snapshot = await readSnapshot(path.join(getSnapshotsDir(outputDir), name));
+  for (const id of ids) {
+    const snapshot = await readSnapshot(getSnapshotPath(outputDir, id));
     if (snapshot) {
       snapshots.push(snapshot);
     }

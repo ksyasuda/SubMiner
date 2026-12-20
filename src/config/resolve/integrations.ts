@@ -115,6 +115,21 @@ export function applyIntegrationConfig(context: ResolveContext): void {
         );
       }
 
+      const dictionary = resolved.anilist.characterDictionary;
+      const maxCached = asNumber(characterDictionary.maxCached);
+      dictionary.maxCached = Math.max(
+        dictionary.maxLoaded,
+        Math.floor(maxCached ?? dictionary.maxCached),
+      );
+      if (characterDictionary.maxCached !== undefined && dictionary.maxCached !== maxCached) {
+        warn(
+          'anilist.characterDictionary.maxCached',
+          characterDictionary.maxCached,
+          dictionary.maxCached,
+          'Expected a whole number at least as large as maxLoaded.',
+        );
+      }
+
       const profileScopeRaw = asString(characterDictionary.profileScope);
       if (profileScopeRaw !== undefined) {
         const profileScope = profileScopeRaw.trim().toLowerCase();

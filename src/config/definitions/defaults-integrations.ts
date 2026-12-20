@@ -135,6 +135,7 @@ export const INTEGRATIONS_DEFAULT_CONFIG: Pick<
     accessToken: '',
     characterDictionary: {
       maxLoaded: 3,
+      maxCached: 10,
       profileScope: 'all',
       collapsibleSections: {
         description: false,
