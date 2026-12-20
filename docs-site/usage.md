@@ -33,14 +33,14 @@ Open **Stats** to use the [immersion dashboard](/immersion-tracking#open-the-das
 
 Open [**Settings**](/configuration#settings) to edit your configuration inside Home. Switching tabs keeps unsaved edits until you close Home. If you have no pending edits, returning to Settings picks up changes made elsewhere. Click the SubMiner logo or name in the top left to return to the **Home** tab.
 
-Use **Open video** or **Paste URL** to play something else. The [YouTube](/youtube-integration#browse-youtube-in-subminer) tab opens inside Home and plays videos in mpv.
+Use **Open video** or **Paste URL** to play something else. **Open video** also resumes in-progress files in your library. The [YouTube](/youtube-integration#browse-youtube-in-subminer) tab opens inside Home and plays videos in mpv.
 
 Choose **Set up Jellyfin** on Home to [connect your server](/jellyfin-integration#setup). Once you sign in through SubMiner, Home mixes Jellyfin resumes, next episodes and unwatched suggestions with local titles. Look for the Jellyfin logo in the top-left corner of each Jellyfin poster. Select the poster to open the series or movie in the **Jellyfin** tab, or use the play button to watch directly in mpv. Jellyfin progress works even with immersion tracking off.
 
 ### Build a local library
 
 1. Open **Library** and choose **Add folders**. Select one or more folders, or repeat this step for other drives. Use the three square buttons beside the filter to choose small (default), medium or large posters. Home remembers the size on this device.
-2. Select a title to open its details page. **Play** starts the first episode or the next unwatched one. **Resume** continues a partial episode at the time shown, even if you hid the show from Currently Watching. You can also pick an episode from the list. Choose **Back** or press **Esc** to return to your place in Library or Home. You can watch while lookups continue.
+2. Select a title to open its details page. **Play** starts the first episode or the next unwatched one. **Resume** continues a partial episode at the time shown, even if you hid the show from Currently Watching. Select an in-progress episode in the list to resume at its saved time, or choose **Play from beginning** beside it to start at 0:00. Choose **Back** or press **Esc** to return to your place in Library or Home. You can watch while lookups continue.
 3. Use **Folders** to remove a location or turn off online lookups. Removing a folder keeps the original files and watch history.
 
 Home scans overlapping folders once and shows new entries after the scan succeeds. It groups seasons under one show card. For example, `Show/Season-01/S01E01-Pilot.mkv` and `Show/Season 2/03.mkv` appear under **Show**. Pick a season or **Specials** above the episode list. For a folder containing several shows, put the title in each filename, such as `Show S02E03.mkv`. Home keeps films such as `Your Name (2016).mkv` on separate cards. Fractional episodes such as `86 - 05.5.mkv` appear under **Specials**. Home skips hidden names and symbolic links. Scanning does not count as watching.

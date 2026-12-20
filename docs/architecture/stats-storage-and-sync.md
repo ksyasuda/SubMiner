@@ -46,8 +46,8 @@ together. The [trends guide](./stats-trends-data-flow.md) explains chart aggrega
 
 ## Library identity
 
-Schema 28 shares a [catalog](../../src/core/services/immersion-tracker/library-catalog.ts)
-between Home and Stats. [Migration](../../src/core/services/immersion-tracker/library-migration.ts)
+Home and Stats share a [catalog](../../src/core/services/immersion-tracker/library-catalog.ts)
+in the tracker database. [Migration](../../src/core/services/immersion-tracker/library-migration.ts)
 imports the legacy Home cache in the tracker upgrade transaction. If the cache
 is in a separate file, migration holds its writer lock until the tracker commits
 and only then retires the old tables. Home keeps its folder and file index in
@@ -81,6 +81,15 @@ value joins the franchise containing that AniList ID.
 [Snapshot creation](../../src/core/services/stats-sync/shared.ts) stages a copy beside
 the destination, fills missing watched descriptions and removes Home and catalog
 tables before publishing it by rename. Both peers must use the same schema.
+Schema 29 records the latest completion or explicit clear in `imm_videos.watched_updated_at_ms`.
+The latest decision wins during sync, with clears winning ties. A partial session
+that starts after a completion is a rewatch, even if retention removed the original
+session. Older records have no decision time. They keep the watched flag from
+either machine and use retained sessions and the earliest lifetime start as clues.
+Sync preserves that start in `imm_videos.legacy_first_watched_ms` even when all
+source sessions expired, without creating a lifetime summary on the receiving device.
+Home ignores playback positions below one second unless a watched decision covers
+the session. This keeps an accidental reopen from replacing a rewatch checkpoint.
 `imm_watching_dismissals` syncs the latest hide or undo decision per series.
 The session UUID ties each decision to playback across different local paths.
 

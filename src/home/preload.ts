@@ -599,9 +599,10 @@ window.addEventListener('DOMContentLoaded', () => {
       send(progress ? { continueWatching: show.key } : { play: target.path });
   }
   const episodeProgress = new Map<string, EpisodeProgress>();
-  const episodeRows = new Map<string, HTMLButtonElement>();
-  function updateEpisodeRow(button: HTMLButtonElement) {
+  const episodeRows = new Map<string, { button: HTMLButtonElement; restart: HTMLButtonElement }>();
+  function updateEpisodeRow(button: HTMLButtonElement, restart: HTMLButtonElement) {
     const state = episodeProgress.get(button.value);
+    restart.hidden = typeof state !== 'object';
     button.querySelector('small')?.remove();
     if (!state) return;
     if (state === 'completed') {
@@ -648,9 +649,19 @@ window.addEventListener('DOMContentLoaded', () => {
         );
         button.onclick = () => send({ play: ep.path });
         button.disabled = Boolean(ep.offline);
-        episodeRows.set(ep.path, button);
-        updateEpisodeRow(button);
-        return button;
+        const restart = node('button', 'Play from beginning');
+        restart.className = 'restart';
+        restart.setAttribute(
+          'aria-label',
+          'Play from beginning: ' + (label || fallback || ep.path),
+        );
+        restart.onclick = () => send({ play: ep.path, fromBeginning: true });
+        restart.disabled = button.disabled;
+        episodeRows.set(ep.path, { button, restart });
+        updateEpisodeRow(button, restart);
+        const row = node('div', '');
+        row.append(button, restart);
+        return row;
       }),
     );
   }
@@ -889,8 +900,8 @@ window.addEventListener('DOMContentLoaded', () => {
         if (state) episodeProgress.set(file, state);
         else episodeProgress.delete(file);
       }
-      for (const [file, button] of episodeRows) {
-        if (event.reset || event.changes.has(file)) updateEpisodeRow(button);
+      for (const [file, { button, restart }] of episodeRows) {
+        if (event.reset || event.changes.has(file)) updateEpisodeRow(button, restart);
       }
     } else if (event.type === 'watching') {
       watching = event.items;

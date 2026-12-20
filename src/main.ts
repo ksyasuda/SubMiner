@@ -798,7 +798,7 @@ const desktopHome = createDesktopHome({
     }
     const client = appState.mpvClient;
     const options = ['sub-auto=fuzzy', 'sid=auto'];
-    if (start) options.push('start=' + start);
+    if (start !== undefined) options.push('resume-playback=no', 'start=' + start);
     const version = await client.requestProperty('mpv-version').catch(() => null);
     const legacy = /(?:^|\s)v?0\.(\d+)\b/.exec(String(version));
     // mpv added an insertion index before the per-file options in 0.38.

@@ -123,6 +123,6 @@ export type HomeAction =
   | { importDismissals: [string, string][] }
   | { dismiss: boolean; key: string; session: string }
   | { remove: string }
-  | { play: string }
+  | { play: string; fromBeginning?: boolean }
   | { url: string }
   | { online: boolean };

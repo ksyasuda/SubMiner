@@ -115,18 +115,22 @@ export function openLibraryStore(dbPath: string, legacyPath?: string) {
   db.exec(
     'CREATE INDEX IF NOT EXISTS idx_home_sessions ON imm_sessions(video_id, CAST(started_at_ms AS INTEGER) DESC, session_uuid DESC)',
   );
-  // The video stays watched in Stats. Resume a later partial viewing only
-  // when there is evidence of a previous watch, including pruned history.
+  // A rewatch must start after the latest completion. Only legacy rows lack
+  // that timestamp, so keep their prior session and lifetime heuristics.
   const history = db.prepare(`
     SELECT f.key, COALESCE(f.path, v.source_path) AS path, s.session_uuid AS session, v.watched,
       CASE WHEN v.watched=1 AND s.ended_media_ms >= 1000
         AND s.ended_media_ms < v.duration_ms * ${DEFAULT_MIN_WATCH_RATIO}
-      THEN (lm.completed=1 AND CAST(lm.first_watched_ms AS INTEGER) < CAST(s.started_at_ms AS INTEGER))
+      THEN COALESCE(
+        v.watched_updated_at_ms < CAST(s.started_at_ms AS INTEGER),
+        v.legacy_first_watched_ms < CAST(s.started_at_ms AS INTEGER)
+        OR (lm.completed=1 AND CAST(lm.first_watched_ms AS INTEGER) < CAST(s.started_at_ms AS INTEGER))
         OR EXISTS (
           SELECT 1 FROM imm_sessions prior WHERE prior.video_id=v.video_id
             AND CAST(prior.started_at_ms AS INTEGER) < CAST(s.started_at_ms AS INTEGER)
             AND prior.ended_media_ms >= v.duration_ms * ${DEFAULT_MIN_WATCH_RATIO}
         )
+      )
       END AS rewatch,
       CAST(s.started_at_ms AS INTEGER) AS started, v.parsed_title AS title, v.parsed_season AS season, v.parsed_episode AS episode,
       CAST(COALESCE(s.ended_media_ms, 0) / 1000 AS INTEGER) AS start,
@@ -136,7 +140,8 @@ export function openLibraryStore(dbPath: string, legacyPath?: string) {
     LEFT JOIN imm_lifetime_media lm ON lm.video_id=v.video_id
     LEFT JOIN imm_sessions s ON s.session_id = (
       SELECT session_id FROM imm_sessions
-      WHERE video_id = v.video_id AND (v.watched = 1 OR ended_media_ms >= 1000)
+      WHERE video_id = v.video_id AND (ended_media_ms >= 1000 OR
+        (v.watched = 1 AND CAST(started_at_ms AS INTEGER) <= v.watched_updated_at_ms))
       ORDER BY CAST(started_at_ms AS INTEGER) DESC, session_uuid DESC LIMIT 1
     )
     WHERE v.source_type = ? AND v.source_path IS NOT NULL AND (f.key IS NOT NULL OR v.parsed_title IS NOT NULL)

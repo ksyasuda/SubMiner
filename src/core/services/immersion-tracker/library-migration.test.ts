@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { Database } from './sqlite';
 import { catalogVersion } from './library-schema';
 import { ensureSchema } from './storage';
+import { SCHEMA_VERSION } from './types';
 import { mergeAnimeRecords } from './anime-merge';
 import {
   getSeason,
@@ -105,7 +106,9 @@ test('a conflicting Home match does not block upgrade or take an existing Stats 
       INSERT INTO imm_videos(video_id,video_key,anime_id,canonical_title,source_type,source_path,duration_ms)
         VALUES(1,'a',1,'First',1,'/first',100),(2,'b',2,'Frieren',1,'/frieren',100);`);
     ensureSchema(db);
-    assert.ok(db.prepare('SELECT 1 FROM imm_schema_version WHERE schema_version=28').get());
+    assert.ok(
+      db.prepare('SELECT 1 FROM imm_schema_version WHERE schema_version=?').get(SCHEMA_VERSION),
+    );
     assert.ok(db.prepare('SELECT 1 FROM imm_anime WHERE anime_id=2 AND anilist_id IS NULL').get());
     const info = { local: {}, remote, retryAt: null };
     publishHome(db, 'frieren', info);
@@ -203,7 +206,9 @@ test('v27 upgrade preserves distinct titles, unlinked season metadata, per-episo
 
     ensureSchema(db);
     ensureSchema(db);
-    assert.ok(db.prepare('SELECT 1 FROM imm_schema_version WHERE schema_version=28').get());
+    assert.ok(
+      db.prepare('SELECT 1 FROM imm_schema_version WHERE schema_version=?').get(SCHEMA_VERSION),
+    );
     assert.deepEqual(db.prepare('SELECT * FROM imm_watching_dismissals').all(), []);
     assert.deepEqual(db.prepare('SELECT * FROM library_episode_titles').all(), []);
     assert.ok(
@@ -254,7 +259,7 @@ test('a late Home import publishes unbound titles and preserves newer artwork', 
   }
 });
 
-test('failed v28 commit leaves the old Home cache and unversioned catalog retryable', () => {
+test('failed upgrade commit leaves the old Home cache and unversioned catalog retryable', () => {
   const dir = mkdtempSync(join(tmpdir(), 'library-upgrade-'));
   const file = join(dir, 'home.sqlite');
   const db = new Database(':memory:');
@@ -269,7 +274,7 @@ test('failed v28 commit leaves the old Home cache and unversioned catalog retrya
       ALTER TABLE imm_sessions ADD COLUMN created_at_ms INTEGER;
       INSERT INTO library_titles(key,data,local) VALUES('empty','null','{}');
       INSERT INTO library_titles(key,data) VALUES('show','{"manual":true,"providerId":11}');
-      CREATE TRIGGER fail_upgrade BEFORE INSERT ON imm_schema_version WHEN NEW.schema_version=28
+      CREATE TRIGGER fail_upgrade BEFORE INSERT ON imm_schema_version WHEN NEW.schema_version=${SCHEMA_VERSION}
         BEGIN SELECT RAISE(ABORT,'interrupted upgrade'); END;`);
     assert.throws(() => ensureSchema(db, file), /interrupted upgrade/);
     assert.ok(
@@ -277,7 +282,7 @@ test('failed v28 commit leaves the old Home cache and unversioned catalog retrya
     );
     assert.equal(db.prepare("SELECT 1 FROM library_titles WHERE key='other'").get(), undefined);
     assert.equal(
-      db.prepare('SELECT 1 FROM imm_schema_version WHERE schema_version=28').get(),
+      db.prepare('SELECT 1 FROM imm_schema_version WHERE schema_version=?').get(SCHEMA_VERSION),
       undefined,
     );
     db.exec('DROP TRIGGER fail_upgrade');
@@ -290,7 +295,9 @@ test('failed v28 commit leaves the old Home cache and unversioned catalog retrya
       choices.map((row) => row.id),
       [42, 99, 11],
     );
-    assert.ok(db.prepare('SELECT 1 FROM imm_schema_version WHERE schema_version=28').get());
+    assert.ok(
+      db.prepare('SELECT 1 FROM imm_schema_version WHERE schema_version=?').get(SCHEMA_VERSION),
+    );
   } finally {
     db.close();
     rmSync(dir, { recursive: true, force: true });
@@ -307,9 +314,22 @@ test('an early v28 profile gains the episode cache once without rebuilding the c
         .get();
     assert.equal(pathIndex(), process.platform === 'win32');
     db.exec(
-      "DROP INDEX IF EXISTS home_path_nocase; DROP TABLE library_episode_titles; INSERT INTO library_titles(key,data) VALUES ('existing','null')",
+      `UPDATE imm_schema_version SET schema_version=28;
+       ALTER TABLE imm_videos DROP COLUMN watched_updated_at_ms;
+       ALTER TABLE imm_videos DROP COLUMN legacy_first_watched_ms;
+       INSERT INTO imm_videos(video_key,canonical_title,source_type,duration_ms,watched)
+         VALUES('video','Episode',1,1200000,1);
+       DROP INDEX IF EXISTS home_path_nocase; DROP TABLE library_episode_titles;
+       INSERT INTO library_titles(key,data) VALUES ('existing','null')`,
     );
     ensureSchema(db);
+    assert.ok(
+      db
+        .prepare(
+          'SELECT 1 FROM imm_videos WHERE watched=1 AND watched_updated_at_ms IS NULL AND legacy_first_watched_ms IS NULL',
+        )
+        .get(),
+    );
     assert.equal(pathIndex(), process.platform === 'win32');
     db.exec("INSERT INTO library_episode_titles VALUES('existing',2,'{}')");
     ensureSchema(db);
@@ -323,7 +343,7 @@ test('an early v28 profile gains the episode cache once without rebuilding the c
     assert.equal(
       (db.prepare('SELECT MAX(schema_version) AS v FROM imm_schema_version').get() as { v: number })
         .v,
-      28,
+      SCHEMA_VERSION,
     );
   } finally {
     db.close();

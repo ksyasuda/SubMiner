@@ -716,15 +716,29 @@ dialog h2 {
 #season {
   padding: 6px 12px;
 }
+#episodes > div {
+  display: flex;
+  border-bottom: 1px solid var(--line);
+}
 #episodes button {
+  min-width: 0;
+  border-bottom: 0;
   padding-inline: 12px;
   scroll-margin-block: 136px 48px;
+}
+#episodes .restart {
+  width: auto;
+  flex: none;
+  font-size: 13px;
+  color: var(--lavender);
+  white-space: nowrap;
 }
 #episodes button:disabled {
   color: var(--muted);
 }
 #episodes small {
   flex: none;
+  margin-left: auto;
   color: var(--green);
   white-space: nowrap;
 }

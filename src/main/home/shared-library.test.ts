@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { SCHEMA_VERSION } from '../../core/services/immersion-tracker/types';
 import { Database } from '../../core/services/immersion-tracker/sqlite';
 import { ensureSchema } from '../../core/services/immersion-tracker/storage';
 import { ImmersionTrackerService } from '../../core/services/immersion-tracker-service';
@@ -172,7 +173,9 @@ test('one catalog survives tracking being disabled, separate Stats connections, 
     await run(() => home.add([folder]));
     assert.equal(lookups, 1);
     assert.equal(db.prepare('SELECT 1 FROM imm_sessions').get(), undefined);
-    assert.ok(db.prepare('SELECT 1 FROM imm_schema_version WHERE schema_version=28').get());
+    assert.ok(
+      db.prepare('SELECT 1 FROM imm_schema_version WHERE schema_version=?').get(SCHEMA_VERSION),
+    );
     tracker = new ImmersionTrackerService({ dbPath });
     tracker.setCoverArtFetcher({
       fetchIfMissing: async () => {

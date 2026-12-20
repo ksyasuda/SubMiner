@@ -143,7 +143,7 @@ export function createDesktopHome(
       jellyfin = undefined;
       window = undefined;
     });
-    async function play(file: string, start?: number) {
+    async function play(file: string, start = library.resumePosition(file)) {
       if (!(await stat(file).catch(() => null))?.isFile())
         throw new Error('Video unavailable. Check the drive or rescan your folders.');
       await deps.play(file, start);
@@ -287,7 +287,8 @@ export function createDesktopHome(
       if ('remove' in action) library.remove(action.remove);
       if ('online' in action && typeof action.online === 'boolean')
         library.setOnline(action.online);
-      if ('play' in action && library.hasFile(action.play)) await play(action.play);
+      if ('play' in action && library.hasFile(action.play))
+        await play(action.play, action.fromBeginning ? 0 : undefined);
       if ('continueWatching' in action) {
         const item = library.continuation(action.continueWatching);
         if (!item || !library.hasFile(item.path)) throw new Error('Episode unavailable.');

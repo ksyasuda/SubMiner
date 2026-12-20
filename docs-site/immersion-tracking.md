@@ -14,7 +14,7 @@ SubMiner records what you watch and mine in a local SQLite database and shows it
 - Vocabulary and kanji you encounter, with how often and where.
 - Library entries per show and episode, with cover art from AniList (or TMDB for live action) and YouTube channel metadata.
 
-An episode counts as watched once you reach 85% of it.
+An episode counts as watched once you reach 85% of it. You can also press **W** to mark it watched. Home advances to the next unwatched episode even if you rewind before closing the video.
 
 ## Setup
 
@@ -30,7 +30,7 @@ To turn tracking off, set `enabled` to `false` and restart SubMiner.
 
 An empty `immersionTracking.dbPath` stores `immersion.sqlite` in SubMiner's config directory (`~/.config/SubMiner/` on Linux). See [Backup and migration](/backup) before moving an existing database.
 
-Stats and [Home](/usage#desktop-home) share the catalog in this database. Opening Stats or Home automatically upgrades the database to schema 28, including existing Stats matches and any previous Home index, preferences, manual links and posters. Open Home once on each machine to import previously hidden shows. [Stats sync](/sync) includes Currently Watching removals and Undo. Update both machines before syncing. Indexing works with tracking disabled and creates no watch sessions. Stats sync excludes the Home folder index and unwatched titles. A full database backup includes both.
+Stats and [Home](/usage#desktop-home) share the catalog in this database. Opening Stats or Home automatically upgrades the database to schema 29, including existing Stats matches and any previous Home index, preferences, manual links and posters. Open Home once on each machine to import previously hidden shows. [Stats sync](/sync) includes Currently Watching removals and Undo. Update both machines before syncing. Indexing works with tracking disabled and creates no watch sessions. Stats sync excludes the Home folder index and unwatched titles. A full database backup includes both.
 
 Stats and Home use FFmpeg to shrink larger covers to WebP thumbnails up to 320 × 448 pixels when that saves space. Stats optimizes older covers in the background and keeps YouTube titles, descriptions and channel details without the raw yt-dlp responses. SQLite can reuse freed space before the database file shrinks during maintenance.
 

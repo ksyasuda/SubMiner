@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { Database } from '../../core/services/immersion-tracker/sqlite';
+import { ImmersionTrackerService } from '../../core/services/immersion-tracker-service';
+import { pruneRawRetention } from '../../core/services/immersion-tracker/maintenance';
 import {
   deleteAnime,
   upsertCoverArt,
@@ -213,9 +215,84 @@ test('sync binds locally unwatched shows and preserves provider artwork behind l
   }
 });
 
-test('a partial rewatch resumes until it reaches the watch threshold again', () => {
+test('Home advances after a resumed completion and syncs later rewatches after retention', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'home-completion-'));
+  const path = join(dir, 'Show S01E01.mkv');
+  const desktop = device(join(dir, 'desktop.sqlite'), path);
+  const laptop = device(join(dir, 'laptop.sqlite'), path);
+  const tracker = new ImmersionTrackerService({ dbPath: desktop.file });
+  const previousTime = globalThis.__subminerTestNowMs;
+  let time = Date.now();
+  const play = async (positions: number[], mark = false) => {
+    time += 2000000;
+    globalThis.__subminerTestNowMs = time;
+    tracker.handleMediaChange(path, 'Show S01E01');
+    tracker.recordMediaDuration(1200);
+    for (const position of positions) {
+      globalThis.__subminerTestNowMs = ++time;
+      tracker.recordPlaybackPosition(position);
+    }
+    if (mark) assert.equal(await tracker.markActiveVideoWatched(), true);
+    tracker.handleMediaChange(null, null);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  };
+  const snapshot = join(dir, 'snapshot.sqlite');
+  const sync = () => {
+    createDbSnapshot(desktop.file, snapshot);
+    mergeSnapshotIntoDb(laptop.file, snapshot);
+  };
+  try {
+    for (const peer of [desktop, laptop]) {
+      peer.shows
+        .get('show')!
+        .episodes.push({ path: '02.mkv', season: 1, episode: 2, category: 'episode' });
+    }
+    await play([0, 300]);
+    await play([300, 600], true);
+    assert.equal(desktop.items()[0]?.episode, 2);
+    await play([0, 400]);
+    assert.equal(desktop.items()[0]?.start, 400);
+    const result = pruneRawRetention(desktop.db, time, {
+      eventsRetentionMs: 1000,
+      telemetryRetentionMs: 1000,
+      sessionsRetentionMs: 1000,
+    });
+    assert.equal(result.deletedEndedSessions, 2);
+    laptop.db.exec('DELETE FROM imm_videos');
+    sync();
+    assert.equal(laptop.items()[0]?.start, 400);
+    const rewatch = desktop.items()[0]?.session;
+    await play([0, 0.5]);
+    assert.equal(desktop.items()[0]?.session, rewatch);
+    assert.equal(desktop.items()[0]?.start, 400);
+    const stale = join(dir, 'stale.sqlite');
+    createDbSnapshot(laptop.file, stale);
+    await play([400, 1030, 1000]);
+    assert.equal(desktop.items()[0]?.episode, 2);
+    sync();
+    assert.equal(laptop.items()[0]?.episode, 2);
+    mergeSnapshotIntoDb(laptop.file, stale);
+    assert.equal(laptop.items()[0]?.episode, 2);
+    globalThis.__subminerTestNowMs = ++time;
+    await tracker.setVideoWatched(1, false);
+    sync();
+    mergeSnapshotIntoDb(laptop.file, stale);
+    assert.equal(laptop.items()[0]?.start, 1000);
+    await play([0], true);
+    assert.equal(desktop.items()[0]?.episode, 2);
+  } finally {
+    globalThis.__subminerTestNowMs = previousTime;
+    tracker.destroy();
+    desktop.close();
+    laptop.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('legacy rewatches resume after pruning and sync until they reach the threshold again', () => {
   const dir = mkdtempSync(join(tmpdir(), 'home-rewatch-'));
   const desktop = device(join(dir, 'desktop.sqlite'), '/Show/01.mkv');
+  const laptop = device(join(dir, 'laptop.sqlite'), '/Show/01.mkv');
   try {
     desktop.shows
       .get('show')!
@@ -229,10 +306,51 @@ test('a partial rewatch resumes until it reaches the watch threshold again', () 
       INSERT INTO imm_lifetime_media(video_id,total_sessions,completed,first_watched_ms)
       VALUES(1,2,1,1700000000000)`);
     assert.equal(desktop.items()[0]?.start, 300);
+    const snapshot = join(dir, 'pruned.sqlite');
+    createDbSnapshot(desktop.file, snapshot);
+    mergeSnapshotIntoDb(laptop.file, snapshot);
+    assert.equal(laptop.items()[0]?.start, 300);
     desktop.db.exec("UPDATE imm_sessions SET ended_media_ms=1020000 WHERE session_uuid='again'");
     assert.equal(desktop.items()[0]?.episode, 2);
   } finally {
     desktop.close();
+    laptop.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a legacy completion synced before the first local session still permits a rewatch', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'home-pruned-'));
+  const source = device(join(dir, 'source.sqlite'), '/Show/01.mkv');
+  const target = device(join(dir, 'target.sqlite'), '/Show/01.mkv');
+  try {
+    source.db.exec(`UPDATE imm_videos SET watched=1;
+      INSERT INTO imm_lifetime_media(video_id,total_sessions,completed,first_watched_ms)
+      VALUES(1,1,1,1700000000000)`);
+    target.db.exec('DELETE FROM imm_videos');
+    const snapshot = join(dir, 'snapshot.sqlite');
+    createDbSnapshot(source.file, snapshot);
+    mergeSnapshotIntoDb(target.file, snapshot);
+    assert.equal(target.db.prepare('SELECT 1 FROM imm_lifetime_media').get(), undefined);
+    assert.equal(target.items().length, 0);
+    const video = target.db.prepare('SELECT video_id FROM imm_videos').get() as {
+      video_id: number;
+    };
+    target.db
+      .prepare(
+        `INSERT INTO imm_sessions(session_uuid,video_id,started_at_ms,ended_at_ms,status,ended_media_ms)
+      VALUES('again',?,1700100000000,1700100300000,2,300000)`,
+      )
+      .run(video.video_id);
+    assert.equal(target.items()[0]?.start, 300);
+    target.db
+      .prepare('INSERT INTO imm_lifetime_media(video_id,total_sessions,completed) VALUES(?,1,1)')
+      .run(video.video_id);
+    mergeSnapshotIntoDb(target.file, snapshot);
+    assert.equal(target.items()[0]?.start, 300);
+  } finally {
+    source.close();
+    target.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

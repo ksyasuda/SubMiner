@@ -453,13 +453,16 @@ test(
       await home.waitFor('episodes.childElementCount === 2', {
         description: 'live episode update',
       });
-      assert.equal(await home.evaluate('episodes.firstChild.textContent'), '▶Episode 1');
-      assert.equal(await home.evaluate('episodes.firstChild.title'), path.join(folder, '01.mkv'));
+      const firstEpisodeButton = 'episodes.firstChild.firstChild';
+      const secondEpisodeButton = 'episodes.lastChild.firstChild';
+      assert.equal(await home.evaluate(firstEpisodeButton + '.textContent'), '▶Episode 1');
+      assert.equal(await home.evaluate(firstEpisodeButton + '.title'), path.join(folder, '01.mkv'));
       assert.equal(
-        await home.evaluate('episodes.lastChild.lastChild.textContent'),
+        await home.evaluate(secondEpisodeButton + '.lastChild.textContent'),
         'Second chance',
       );
-      assert.equal(await home.evaluate('episodes.lastChild.title'), second);
+      assert.equal(await home.evaluate(secondEpisodeButton + '.title'), second);
+      assert.ok(await home.evaluate("!episodes.querySelector('.restart:not([hidden])')"));
       assert.equal(authorizations, 2);
       await home.waitFor(
         "!scan.disabled && !document.querySelector('footer progress:not([hidden])')",
@@ -507,7 +510,7 @@ test(
         { description: 'replace AniList link with TMDB' },
       );
       assert.ok(await home.evaluate("episodes.innerText.includes('A hidden pilot')"));
-      await home.evaluate('episodes.lastChild.click()');
+      await home.evaluate(secondEpisodeButton + '.click()');
       await waitUntil(async () => (await mpvProperty('path')) === second, {
         description: 'second episode playing in mpv',
       });
@@ -552,12 +555,12 @@ test(
         );
         await home.evaluate('libraryTab.click();grid.firstChild.click()');
         assert.ok(await home.evaluate("playShow.innerText.includes('Resume S1 E2 at 0:02')"));
-        await home.evaluate('episodes.lastChild.focus()');
+        await home.evaluate(secondEpisodeButton + '.focus()');
         record.run('partial', 100, 5000);
         await home.waitFor(
           `episodes.lastChild.innerText.includes('In progress · 0:05') &&
            episodes.querySelector('progress')?.position === 5 / 15 &&
-           document.activeElement === episodes.lastChild && !episodes.firstChild.querySelector('small')`,
+           document.activeElement === ${secondEpisodeButton} && !episodes.firstChild.querySelector('small')`,
           {
             description:
               'live episode progress preserves focus and leaves skipped episodes unmarked',
@@ -585,21 +588,37 @@ test(
             description: 'Escape returns to the Home playback card',
           },
         );
-        const previousEntry = await mpvProperty('playlist/0/id');
         // Slow playback so a load at zero cannot reach the checkpoint during the poll.
         await session.mpv.command('set_property', 'speed', 0.1);
-        await home.evaluate('allEpisodes.click();playShow.click();detailsBack.click()');
-        const position = await waitUntil(
-          async () => {
-            const entry = await mpvProperty('playlist/0/id');
-            if (entry == null || entry === previousEntry || (await mpvProperty('path')) !== second)
-              return;
-            const seconds = await mpvProperty('time-pos');
-            if (typeof seconds === 'number') return { seconds };
-          },
-          { description: 'newly loaded episode in mpv', timeoutMs: 10000 },
-        );
-        assert.ok(Math.abs(position.seconds - 5) < 0.5, 'Resume started at ' + position.seconds);
+        await home.evaluate('allEpisodes.click()');
+        for (const [button, expected] of [
+          ['playShow', 5],
+          ["episodes.querySelector('.restart:not([hidden])')", 0],
+          [secondEpisodeButton, 5],
+        ] as const) {
+          const previousEntry = await mpvProperty('playlist/0/id');
+          await home.evaluate(button + '.click()');
+          await home.waitFor('feedback.hidden', { description: 'Home sent playback request' });
+          const position = await waitUntil(
+            async () => {
+              const entry = await mpvProperty('playlist/0/id');
+              if (
+                entry == null ||
+                entry === previousEntry ||
+                (await mpvProperty('path')) !== second
+              )
+                return;
+              const seconds = await mpvProperty('time-pos');
+              if (typeof seconds === 'number') return { seconds };
+            },
+            { description: 'newly loaded episode in mpv', timeoutMs: 10000 },
+          );
+          assert.ok(
+            Math.abs(position.seconds - expected) < 0.5,
+            button + ' started at ' + position.seconds,
+          );
+        }
+        await home.evaluate('detailsBack.click()');
         await session.mpv.command('set_property', 'speed', 1);
         await home.evaluate("hero.querySelector('.dismiss').click()");
         await home.waitFor(
@@ -640,7 +659,7 @@ test(
         await home.evaluate("season.value='1';season.dispatchEvent(new Event('change'))");
         assert.ok(
           await home.evaluate(
-            "episodes.lastChild.innerText.includes('Watched') && !episodes.querySelector('progress')",
+            "episodes.lastChild.innerText.includes('Watched') && !episodes.querySelector('progress, .restart:not([hidden])')",
           ),
         );
         await home.evaluate('playShow.click();detailsBack.click()');

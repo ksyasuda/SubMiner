@@ -37,6 +37,8 @@ const VIDEO_COPY_COLUMNS = [
   'parse_metadata_json',
   'anime_assignment_locked',
   'watched',
+  'watched_updated_at_ms',
+  'legacy_first_watched_ms',
   'duration_ms',
   'file_size_bytes',
   'codec_id',
@@ -251,13 +253,32 @@ export function mergeVideos(
 ): VideoMergeResult {
   const videoIdMap = new Map<number, number>();
   const addedVideoIds = new Set<number>();
-  const byKey = local.query('SELECT video_id, watched FROM imm_videos WHERE video_key = ?');
-  const setWatched = local.query('UPDATE imm_videos SET watched = 1 WHERE video_id = ?');
+  const byKey = local.query(
+    'SELECT video_id, watched, watched_updated_at_ms FROM imm_videos WHERE video_key = ?',
+  );
+  const setWatched = local.query(
+    'UPDATE imm_videos SET watched = ?, watched_updated_at_ms = ? WHERE video_id = ?',
+  );
+  const keepEarlierStart = local.query(`UPDATE imm_videos SET legacy_first_watched_ms = ?
+    WHERE video_id = ? AND watched_updated_at_ms IS NULL
+      AND (legacy_first_watched_ms IS NULL OR legacy_first_watched_ms > ?)`);
 
   for (const row of selectAll(
     remote,
-    `SELECT video_id, anime_id, ${VIDEO_COPY_COLUMNS.join(', ')} FROM imm_videos`,
+    `SELECT video_id, anime_id, ${VIDEO_COPY_COLUMNS.join(', ')}, first_start
+     FROM imm_videos LEFT JOIN (
+       SELECT video_id, CAST(first_watched_ms AS INTEGER) AS first_start
+       FROM imm_lifetime_media WHERE completed=1
+     ) USING(video_id)`,
   )) {
+    // A peer can receive a legacy watch before it has any sessions. Keep the
+    // evidence on the video without inventing a session or a completion time.
+    if (row.watched && row.watched_updated_at_ms === null && row.first_start !== null) {
+      row.legacy_first_watched_ms = Math.min(
+        Number(row.first_start),
+        Number(row.legacy_first_watched_ms ?? row.first_start),
+      );
+    }
     const remoteId = Number(row.video_id);
     const mappedAnimeId =
       row.anime_id === null ? null : (animeIdMap.get(Number(row.anime_id)) ?? null);
@@ -265,9 +286,19 @@ export function mergeVideos(
     if (existing) {
       const localId = Number(existing.video_id);
       videoIdMap.set(remoteId, localId);
-      if (Number(row.watched) > 0 && Number(existing.watched) <= 0) {
-        setWatched.run(localId);
+      // Preserve the watched union for untimed legacy records. Explicit decisions
+      // supersede them, with a clear winning a tie between two timed decisions.
+      const remoteTime = Number(row.watched_updated_at_ms ?? -1);
+      const localTime = Number(existing.watched_updated_at_ms ?? -1);
+      const winsTie =
+        remoteTime < 0
+          ? Number(row.watched) > Number(existing.watched)
+          : Number(row.watched) < Number(existing.watched);
+      if (remoteTime > localTime || (remoteTime === localTime && winsTie)) {
+        setWatched.run(row.watched, row.watched_updated_at_ms, localId);
       }
+      const first = row.legacy_first_watched_ms;
+      if (first !== null) keepEarlierStart.run(first, localId, first);
       continue;
     }
     const columns = ['anime_id', ...VIDEO_COPY_COLUMNS];

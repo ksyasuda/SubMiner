@@ -1071,6 +1071,8 @@ function applySchema(db: DatabaseSync, source: DatabaseSync | null): boolean {
     ON CONFLICT(state_key) DO NOTHING
   `);
   if (!recoveredEvents && currentVersion?.schema_version === SCHEMA_VERSION) {
+    // Early schema 29 builds stored timed decisions only.
+    addColumnIfMissing(db, 'imm_videos', 'legacy_first_watched_ms', 'INTEGER');
     classifyYoutubeChannels(db);
     ensureLexicalDailyRollupTables(db);
     ensureLifetimeSummaryTables(db);
@@ -1126,6 +1128,8 @@ function applySchema(db: DatabaseSync, source: DatabaseSync | null): boolean {
       parse_metadata_json TEXT,
       anime_assignment_locked INTEGER NOT NULL DEFAULT 0 CHECK(anime_assignment_locked IN (0, 1)),
       watched INTEGER NOT NULL DEFAULT 0,
+      watched_updated_at_ms INTEGER,
+      legacy_first_watched_ms INTEGER,
       duration_ms INTEGER NOT NULL CHECK(duration_ms>=0),
       file_size_bytes INTEGER CHECK(file_size_bytes>=0),
       codec_id INTEGER, container_id INTEGER,
@@ -1144,6 +1148,8 @@ function applySchema(db: DatabaseSync, source: DatabaseSync | null): boolean {
     'anime_assignment_locked',
     'INTEGER NOT NULL DEFAULT 0 CHECK(anime_assignment_locked IN (0, 1))',
   );
+  addColumnIfMissing(db, 'imm_videos', 'watched_updated_at_ms', 'INTEGER');
+  addColumnIfMissing(db, 'imm_videos', 'legacy_first_watched_ms', 'INTEGER');
   ensureAnimeMergeTables(db);
   // Schema 27: franchise grouping (AniList relation cache + per-entry override).
   ensureAnimeGroupingSchema(db);
@@ -1799,7 +1805,7 @@ function applySchema(db: DatabaseSync, source: DatabaseSync | null): boolean {
     markLexicalDailyRollupsReady(db);
   }
 
-  const imported = migrateLibrary(db, source, true);
+  const imported = migrateLibrary(db, source, (currentVersion?.schema_version ?? 0) < 28);
   db.prepare(
     'INSERT OR IGNORE INTO imm_schema_version(schema_version,applied_at_ms) VALUES(?,?)',
   ).run(SCHEMA_VERSION, toDbTimestamp(nowMs()));

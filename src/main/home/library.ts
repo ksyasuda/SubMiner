@@ -686,6 +686,11 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
       refreshHome(true);
     },
     continuation: (key: string) => watching.find((item) => item.key === key && !item.offline),
+    resumePosition(file: string) {
+      refreshHome();
+      const state = episodeProgress.get(file);
+      return typeof state === 'object' ? state.start : undefined;
+    },
     canLink,
     async linkEpisodes(
       key: string,
