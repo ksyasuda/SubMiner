@@ -825,6 +825,33 @@ test('sync keeps late daily rows alongside monthly history and restores full ses
   }
 });
 
+test('late daily history below a synced monthly cutoff needs disjoint session identities', () => {
+  const { dir, localPath, remotePath } = makeDbPair();
+  const remote = new TrackerDatabase(remotePath);
+  const day = Date.UTC(2026, 0, 5) / DAY_MS;
+  try {
+    ensureRollupArchive(remote);
+    remote.exec(`INSERT INTO imm_videos(video_id,video_key,canonical_title,source_type,duration_ms)
+      VALUES(1,'same','same',1,0);
+      INSERT INTO imm_archived_monthly VALUES(202601,1,${day + 7},1,0,0,0,3);
+      INSERT INTO imm_archived_sessions VALUES('first',1,${day},1,0)`);
+    assert.equal(mergeSnapshotIntoDb(localPath, remotePath).monthlyRollupsCopied, 1);
+    // Neither the legacy day with no UUID nor a mixed day is safe to import.
+    remote.exec(`INSERT INTO imm_archived_daily VALUES
+      (${day},1,1,0,0,0,2,0,0,NULL),
+      (${day + 1},1,1,0,0,0,4,NULL,NULL,NULL),
+      (${day + 2},1,2,0,0,0,6,0,0,NULL);
+      INSERT INTO imm_archived_sessions VALUES('late',1,${day},0,0),('partial',1,${day + 2},0,0)`);
+    assert.equal(mergeSnapshotIntoDb(localPath, remotePath).dailyRollupsCopied, 1);
+    assert.equal(mergeSnapshotIntoDb(localPath, remotePath).dailyRollupsCopied, 0);
+    assert.equal(count(localPath, 'SELECT total_cards n FROM imm_monthly_rollups'), 5);
+    assert.equal(count(localPath, 'SELECT COUNT(*) n FROM imm_archived_sessions'), 2);
+  } finally {
+    remote.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('a known UUID after the monthly cutoff does not exclude earlier archive history', () => {
   const { dir, localPath, remotePath } = makeDbPair();
   try {

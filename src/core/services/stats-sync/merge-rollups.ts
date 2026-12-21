@@ -69,6 +69,7 @@ export function copyRemoteOnlyRollups(
   const known = local.query(`SELECT 1 FROM imm_sessions WHERE session_uuid=?
     UNION ALL SELECT 1 FROM imm_archived_sessions WHERE session_uuid=? LIMIT 1`);
   const overlappingDays = new Set<string>();
+  const dailyMembers = new Map<string, number>();
   // A late session can expire into a daily row below an existing monthly
   // cutoff. Preserve its actual membership, even when another session from
   // the same date was folded into the month earlier.
@@ -79,9 +80,12 @@ export function copyRemoteOnlyRollups(
   const copiedMonths = new Map<string, number>();
   for (const identity of identities) {
     const { session_uuid, video_id, rollup_day } = identity;
-    if (!known.get(session_uuid, session_uuid)) continue;
-    if (isDaily(identity)) overlappingDays.add(`${video_id}:${rollup_day}`);
-    else {
+    const present = known.get(session_uuid, session_uuid);
+    if (isDaily(identity)) {
+      const key = `${video_id}:${rollup_day}`;
+      if (present) overlappingDays.add(key);
+      else dailyMembers.set(key, (dailyMembers.get(key) ?? 0) + 1);
+    } else if (present) {
       const key = `${video_id}:${toMonthKey(Number(rollup_day) * 86400000)}`;
       firstOverlap.set(key, Math.min(firstOverlap.get(key) ?? Infinity, Number(rollup_day)));
     }
@@ -126,9 +130,24 @@ export function copyRemoteOnlyRollups(
     monthGroups.push({ videoId, rollupMonth: Number(row.rollup_month) });
     summary.monthlyRollupsCopied++;
   }
-  const monthCoversDay = local.query(
-    'SELECT 1 FROM imm_archived_monthly WHERE video_id=? AND rollup_month=? AND through_day>=?',
-  );
+  // A peer may archive another session below a cutoff we copied earlier.
+  // Only bypass that cutoff when both totals have a complete UUID ledger.
+  const coveredMonths = new Map<string, { through: number; identified: boolean }>();
+  if (rows.length) {
+    for (const month of selectAll(
+      local,
+      `WITH members AS (
+      SELECT video_id, CAST(strftime('%Y%m',rollup_day*86400,'unixepoch') AS INTEGER) rollup_month,
+        COUNT(*) n FROM imm_archived_sessions WHERE folded=1 GROUP BY 1,2
+    ) SELECT video_id,rollup_month,through_day,total_sessions,n FROM imm_archived_monthly
+      LEFT JOIN members USING(video_id,rollup_month)`,
+    )) {
+      coveredMonths.set(`${month.video_id}:${month.rollup_month}`, {
+        through: Number(month.through_day),
+        identified: month.n === month.total_sessions,
+      });
+    }
+  }
   const insertArchive = local.query(`INSERT OR IGNORE INTO imm_archived_daily
     (rollup_day,video_id,total_sessions,total_active_min,total_lines_seen,total_tokens_seen,total_cards,lookups,hits,legacy_hit_rate)
     VALUES(?,?,?,?,?,?,?,?,?,?)`);
@@ -137,15 +156,17 @@ export function copyRemoteOnlyRollups(
   const initialDays = activeDays.size;
   for (const row of rows) {
     const videoId = videoIdMap.get(Number(row.video_id));
+    if (videoId === undefined) continue;
+    const dayKey = `${row.video_id}:${row.rollup_day}`;
+    const rollupDay = Number(row.rollup_day);
+    const rollupMonth = toMonthKey(rollupDay * 86400000);
+    const month = coveredMonths.get(`${videoId}:${rollupMonth}`);
     if (
-      videoId === undefined ||
-      overlappingDays.has(`${row.video_id}:${row.rollup_day}`) ||
-      (!copiedMonths.has(`${row.video_id}:${toMonthKey(Number(row.rollup_day) * 86400000)}`) &&
-        monthCoversDay.get(
-          videoId,
-          toMonthKey(Number(row.rollup_day) * 86400000),
-          row.rollup_day,
-        )) ||
+      overlappingDays.has(dayKey) ||
+      (month &&
+        month.through >= rollupDay &&
+        !copiedMonths.has(`${row.video_id}:${rollupMonth}`) &&
+        (!month.identified || dailyMembers.get(dayKey) !== Number(row.total_sessions))) ||
       localDailyExists.get(row.rollup_day, videoId) ||
       localDaySessions.get(videoId, row.rollup_day)
     )
@@ -165,10 +186,9 @@ export function copyRemoteOnlyRollups(
       ).changes
     )
       continue;
-    const rollupDay = Number(row.rollup_day);
-    copiedDays.add(`${row.video_id}:${rollupDay}`);
+    copiedDays.add(dayKey);
     activeDays.add(rollupDay);
-    copied.push({ videoId, rollupDay, rollupMonth: toMonthKey(rollupDay * 86400000) });
+    copied.push({ videoId, rollupDay, rollupMonth });
     summary.dailyRollupsCopied++;
   }
   const remember = local.query(

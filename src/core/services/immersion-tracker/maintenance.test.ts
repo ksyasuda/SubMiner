@@ -900,6 +900,9 @@ test('an expired day between retained dates keeps its lookup rate until counters
       'SELECT total_cards,lookup_hit_rate FROM imm_daily_rollups WHERE rollup_day=?',
     );
     assert.deepEqual(row.all(day), [{ total_cards: 5, lookup_hit_rate: 0.75 }]);
+    db.exec('UPDATE imm_archived_daily SET hits=0,lookups=0');
+    runRollupMaintenance(db, true);
+    assert.deepEqual(row.all(day), [{ total_cards: 5, lookup_hit_rate: 0.75 }]);
     db.exec('UPDATE imm_archived_daily SET hits=1,lookups=2');
     runRollupMaintenance(db, true);
     assert.deepEqual(row.all(day), [{ total_cards: 5, lookup_hit_rate: 0.5 }]);

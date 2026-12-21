@@ -213,7 +213,7 @@ function upsertDailyRollupsForGroups(
     )
     SELECT ?, ?, sessions, minutes, lines, tokens, cards,
       cards*60.0/NULLIF(minutes,0), tokens*1.0/NULLIF(minutes,0),
-      CASE WHEN lookups IS NULL THEN legacy_rate ELSE hits*1.0/NULLIF(lookups,0) END, ?, ?
+      CASE WHEN lookups > 0 THEN hits*1.0/lookups ELSE legacy_rate END, ?, ?
     FROM totals WHERE sessions > 0
     ON CONFLICT (rollup_day, video_id) DO UPDATE SET
       total_sessions = excluded.total_sessions,
