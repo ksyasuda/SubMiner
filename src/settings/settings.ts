@@ -1,3 +1,4 @@
+import { parseJellyfinServer } from '../shared/jellyfin-server';
 import { openAnkiSetup } from './anki-setup';
 import { selectSetupModel } from './settings-anki-controls';
 import type {
@@ -140,9 +141,84 @@ function setFieldError(path: string, message: string | null): void {
   syncSaveButton();
 }
 
+let libraryRequest = 0;
+async function syncJellyfinLibraries(server: unknown, configured: boolean) {
+  const request = ++libraryRequest;
+  const control = dom.settingsContent.querySelector('.jellyfin-libraries');
+  if (!control) return;
+  const hint = createElement('div', 'control-hint');
+  control.replaceChildren(hint);
+  const saved = state.snapshot?.values;
+  if (!configured) {
+    hint.textContent = 'Set up Jellyfin to choose libraries.';
+    return;
+  }
+  if (!saved?.['jellyfin.enabled'] || saved['jellyfin.serverUrl'] !== server) {
+    hint.textContent = 'Save your server settings to load libraries.';
+    return;
+  }
+  hint.textContent = 'Loading libraries…';
+  const libraries = await window.configSettingsAPI.getJellyfinLibraries().catch(() => undefined);
+  if (request !== libraryRequest) return;
+  if (!libraries?.length) {
+    hint.textContent =
+      libraries === null
+        ? 'Sign in to Jellyfin to choose libraries.'
+        : libraries
+          ? 'No video libraries found.'
+          : 'Could not load Jellyfin libraries.';
+    const retry = createElement('button', 'reset-button');
+    retry.textContent = 'Retry';
+    retry.addEventListener('click', syncJellyfinControls);
+    control.append(retry);
+    return;
+  }
+  const path = 'jellyfin.homeLibraryIds';
+  const value = valueForPath(path);
+  const selected = new Set(Array.isArray(value) ? value : ['*']);
+  const list = createElement('div', 'field-checkbox-list');
+  list.setAttribute('role', 'group');
+  list.setAttribute('aria-label', 'Libraries shown on Home');
+  for (const { id, name } of libraries) {
+    const row = createElement('label', 'field-checkbox-row');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.value = id;
+    input.checked = selected.has('*') || selected.has(id);
+    const title = createElement('span');
+    title.textContent = name;
+    row.append(input, title);
+    list.append(row);
+  }
+  list.addEventListener('change', () => {
+    const ids = Array.from(
+      list.querySelectorAll<HTMLInputElement>('input:checked'),
+      (input) => input.value,
+    );
+    updateDraft(path, ids.length === libraries.length ? ['*'] : ids);
+  });
+  control.replaceChildren(list);
+}
+
+function syncJellyfinControls(): void {
+  const server = valueForPath('jellyfin.serverUrl');
+  const configured = Boolean(valueForPath('jellyfin.enabled') && parseJellyfinServer(server));
+  void syncJellyfinLibraries(server, configured);
+  const path = 'jellyfin.autoCastToThisComputer';
+  const label = dom.settingsContent.querySelector<HTMLLabelElement>(
+    `[data-config-path="${path}"] .switch-control`,
+  );
+  const input = label?.querySelector('input');
+  if (!label || !input) return;
+  input.disabled = !configured;
+  input.checked = !input.disabled && Boolean(valueForPath(path));
+  label.title = input.disabled ? 'Set up Jellyfin to enable automatic casting.' : '';
+}
+
 function updateDraft(path: string, value: ConfigSettingsSnapshotValue): void {
   if (!state.draft) return;
   setDraftValue(state.draft, path, value);
+  if (path === 'jellyfin.enabled' || path === 'jellyfin.serverUrl') syncJellyfinControls();
   syncSaveButton();
 }
 
@@ -204,6 +280,7 @@ function renderCategoryNav(snapshot: ConfigSettingsSnapshot): void {
 
 function renderField(field: ConfigSettingsField): HTMLElement {
   const row = createElement('article', 'field-row');
+  row.dataset.configPath = field.configPath;
   const header = createElement('div', 'field-copy');
   const label = createElement('h3');
   const labelText = createElement('span', 'field-title-text');
@@ -374,14 +451,35 @@ function render(): void {
   renderCategoryNav(snapshot);
   renderWarnings(snapshot);
   renderSettingsContent(snapshot);
+  syncJellyfinControls();
   syncSaveButton();
 }
 
 configureSettingsControls({ requestRender: render });
 
-async function loadSnapshot(): Promise<void> {
-  clearStatus();
-  const snapshot = await window.configSettingsAPI.getSnapshot();
+const refreshWarning = 'Could not refresh settings.';
+let snapshotRequest = 0;
+
+async function loadSnapshot(refresh = false): Promise<void> {
+  const previous = state.snapshot;
+  if (!refresh) clearStatus();
+  const request = ++snapshotRequest;
+  const isCurrent = () => request === snapshotRequest && state.snapshot === previous;
+  const snapshot = await window.configSettingsAPI.getSnapshot().catch((error) => {
+    if (!refresh) throw error;
+    if (isCurrent()) setStatus(refreshWarning, 'error');
+    return null;
+  });
+  if (!snapshot || !isCurrent()) return;
+  if (refresh) {
+    if (dom.statusBanner.textContent === refreshWarning) clearStatus();
+    if (
+      getDirtyCount() ||
+      state.inputErrors.size ||
+      JSON.stringify(snapshot) === JSON.stringify(previous)
+    )
+      return;
+  }
   state.snapshot = snapshot;
   state.draft = createSettingsDraft(snapshot.values);
   initializeSettingsControls(snapshot.values);
@@ -395,6 +493,7 @@ async function save(): Promise<void> {
   if (operations.length === 0) return;
 
   dom.saveButton.disabled = true;
+  snapshotRequest++;
   setStatus('Saving...', 'info');
   let result;
   try {
@@ -438,6 +537,10 @@ dom.saveButton.addEventListener('click', () => {
 
 const ready = loadSnapshot().catch((error) => {
   setStatus(error instanceof Error ? error.message : 'Failed to load settings', 'error');
+});
+
+window.addEventListener('focus', () => {
+  if (state.snapshot && !getDirtyCount() && !state.inputErrors.size) void loadSnapshot(true);
 });
 
 window.configSettingsAPI.onOpenAnkiSetup(() => {

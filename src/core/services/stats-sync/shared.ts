@@ -3,6 +3,7 @@ import { recoverForSync } from '../immersion-tracker/playback-writer';
 import { withMaintenanceLock } from '../immersion-tracker/compaction-file';
 import os from 'node:os';
 import path from 'node:path';
+import { catalogDescription } from '../immersion-tracker/library-schema';
 import { SCHEMA_VERSION } from '../immersion-tracker/types';
 import { getDefaultConfigDir } from '../../../shared/setup-state';
 import { withReadonlyWalRetry } from './wal-retry';
@@ -84,23 +85,61 @@ export function createDbSnapshot(dbPath: string, outPath: string): void {
   if (!fs.existsSync(dbPath)) {
     throw new Error(`Stats database not found: ${dbPath}`);
   }
+  if (path.resolve(dbPath) === path.resolve(outPath))
+    throw new Error('Snapshot path must differ from the source');
   withMaintenanceLock(dbPath, 'snapshot', (file) => writeSnapshot(file, outPath));
 }
 
 function writeSnapshot(dbPath: string, outPath: string): void {
-  fs.rmSync(outPath, { force: true });
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   withReadonlyWalRetry(dbPath, (options) => {
-    const db = openLibsqlSyncDb(dbPath, options);
+    const staging = fs.mkdtempSync(path.join(path.dirname(outPath), '.snapshot-'));
+    const file = path.join(staging, 'stats.sqlite');
     try {
-      db.exec('PRAGMA busy_timeout = 5000');
-      assertMergeableSchema(db, 'Local');
-      db.query('VACUUM INTO ?').run(outPath);
+      const db = openLibsqlSyncDb(dbPath, options);
+      try {
+        db.exec('PRAGMA busy_timeout = 5000');
+        assertMergeableSchema(db, 'Local');
+        db.query('VACUUM INTO ?').run(file);
+      } finally {
+        db.close();
+      }
+      recoverForSync(dbPath, file);
+      const snapshot = openLibsqlSyncDb(file, { readwrite: true });
+      try {
+        snapshot.exec('BEGIN');
+        if (
+          tableExists(snapshot, 'library_bindings') &&
+          snapshot.query("SELECT 1 FROM sqlite_master WHERE name='library_descriptions'").get()
+        ) {
+          snapshot.exec(`UPDATE imm_anime SET description=${catalogDescription}
+            WHERE NULLIF(TRIM(description), '') IS NULL AND anime_id IN (SELECT anime_id FROM library_bindings)`);
+        }
+        snapshot.exec(`DROP VIEW IF EXISTS library_descriptions;
+          DROP TABLE IF EXISTS library_bindings;
+          DROP TABLE IF EXISTS library_posters;
+          DROP TABLE IF EXISTS library_titles;
+          DROP TABLE IF EXISTS library_seasons;
+          DROP TABLE IF EXISTS library_episode_titles;
+          DROP TABLE IF EXISTS library_revision;
+          DROP TABLE IF EXISTS home_files;
+          DROP TABLE IF EXISTS home_devices;
+          DROP TABLE IF EXISTS home_preferences;
+          DROP TABLE IF EXISTS home_folders;
+          DROP INDEX IF EXISTS idx_home_sessions;`);
+        if (tableExists(snapshot, 'imm_cover_art_blobs') && tableExists(snapshot, 'imm_media_art'))
+          snapshot.exec(
+            'DELETE FROM imm_cover_art_blobs WHERE blob_hash NOT IN (SELECT cover_blob_hash FROM imm_media_art WHERE cover_blob_hash IS NOT NULL)',
+          );
+        snapshot.exec('COMMIT; VACUUM;');
+      } finally {
+        snapshot.close();
+      }
+      fs.renameSync(file, outPath);
     } finally {
-      db.close();
+      fs.rmSync(staging, { recursive: true, force: true });
     }
   });
-  recoverForSync(dbPath, outPath);
 }
 
 interface DaemonStateFile {

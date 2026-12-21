@@ -26,6 +26,17 @@ test(
       const unrelated = 'subtitleStyle.autoPauseVideoOnHover';
       await search('Pause Video On Hover - Subtitles');
       assert.equal(await page.evaluate("document.querySelector('.field-row input').checked"), true);
+      // Hold a focus refresh across setup so its error arrives after the new snapshot.
+      const main = await session.mainProcess();
+      await main.evaluate(`process.mainModule.require('electron').webContents.getAllWebContents()
+        .find(contents => contents.getURL().endsWith('/settings/index.html'))
+        .ipc.handleOnce('config:get-settings-snapshot', () => new Promise((_, reject) => {
+          globalThis.failRefresh = () => reject(new Error('late refresh'));
+        }))`);
+      await page.evaluate("window.dispatchEvent(new Event('focus'))");
+      await main.waitFor('Boolean(globalThis.failRefresh)', {
+        description: 'pending Settings refresh',
+      });
       await click('.field-row input');
       await search('');
       const saveLabel = "document.getElementById('saveButton').textContent";
@@ -136,6 +147,13 @@ test(
         assert.doesNotMatch(banner, /restart/i);
       }
       await apply();
+      await main.evaluate('globalThis.failRefresh(); true');
+      // Wait for a second IPC round trip before checking the banner.
+      await page.evaluate('window.configSettingsAPI.getSnapshot().then(() => true)');
+      assert.match(
+        await page.evaluate<string>("document.getElementById('statusBanner').textContent"),
+        /Anki setup saved/,
+      );
       const target = await page.evaluate<{
         model: string;
         enabled: boolean;

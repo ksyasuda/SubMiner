@@ -1,3 +1,6 @@
+import { AnilistNotFoundError } from './anilist-graphql';
+import { libraryAnchor, type LibraryMatch } from './library-match';
+import { cleanReleaseTitle, lookupTitle } from '../../../shared/library-media';
 import { sanitizeMediaTitle } from '../../../shared/media-identity';
 
 /**
@@ -31,6 +34,7 @@ export interface AnilistSeasonMedia {
   id: number;
   episodes?: number | null;
   format?: string | null;
+  description?: string | null;
   seasonYear?: number | null;
   startDate?: { year?: number | null } | null;
   synonyms?: Array<string | null> | null;
@@ -81,6 +85,7 @@ export interface AnilistSeasonResolution {
 }
 
 export interface ResolveAnilistSeasonMediaInput {
+  anchorId?: number;
   title: string;
   season?: number | null;
   episode?: number | null;
@@ -89,6 +94,8 @@ export interface ResolveAnilistSeasonMediaInput {
 export interface ResolveAnilistSeasonMediaDeps {
   execute: AnilistQueryExecutor;
   logInfo?: (message: string) => void;
+  includeDescription?: boolean;
+  library?: LibraryMatch;
 }
 
 const MEDIA_FIELDS = `
@@ -102,6 +109,12 @@ const MEDIA_FIELDS = `
   title { romaji english native }
 `;
 
+function mediaQuery(query: string, deps: ResolveAnilistSeasonMediaDeps): string {
+  return deps.includeDescription
+    ? query.replace(MEDIA_FIELDS, MEDIA_FIELDS + '  description(asHtml: false)\n')
+    : query;
+}
+
 export const ANILIST_SEASON_SEARCH_QUERY = `
 query ($search: String!) {
   Page(perPage: 10) {
@@ -111,6 +124,17 @@ query ($search: String!) {
   }
 }
 `;
+
+export async function anilistById(id: number, execute: AnilistQueryExecutor) {
+  const response = await execute<{ Media?: AnilistSeasonMedia | null }>(
+    `query ($id: Int!) { Media(id: $id, type: ANIME) { ${MEDIA_FIELDS} description(asHtml: false) } }`,
+    { id },
+  ).catch((error: unknown) => {
+    if (error instanceof AnilistNotFoundError) return null;
+    throw error;
+  });
+  return response?.Media?.id === id ? response.Media : null;
+}
 
 export const ANILIST_SEASON_RELATIONS_QUERY = `
 query ($id: Int!) {
@@ -451,7 +475,7 @@ function createSequelLookup(deps: ResolveAnilistSeasonMediaDeps): SequelLookup {
   const cache = new Map<number, Promise<AnilistSeasonMedia[]>>();
   const load = async (id: number): Promise<AnilistSeasonMedia[]> => {
     const response = await deps.execute<AnilistSeasonRelationsResponse>(
-      ANILIST_SEASON_RELATIONS_QUERY,
+      mediaQuery(ANILIST_SEASON_RELATIONS_QUERY, deps),
       { id },
     );
     const sequels: AnilistSeasonMedia[] = [];
@@ -655,7 +679,8 @@ export async function resolveAnilistSeasonMedia(
   input: ResolveAnilistSeasonMediaInput,
   deps: ResolveAnilistSeasonMediaDeps,
 ): Promise<AnilistSeasonResolution | null> {
-  const safeTitle = sanitizeMediaTitle(input.title);
+  const lookup = deps.library ? lookupTitle(cleanReleaseTitle(input.title)) : null;
+  const safeTitle = sanitizeMediaTitle(lookup?.title ?? input.title);
   if (!safeTitle) return null;
   const searchTitle = stripSeasonSuffix(safeTitle).trim() || safeTitle;
   if (!searchTitle) return null;
@@ -669,13 +694,29 @@ export async function resolveAnilistSeasonMedia(
       ? input.episode
       : null;
 
-  const response = await deps.execute<AnilistSeasonSearchResponse>(ANILIST_SEASON_SEARCH_QUERY, {
-    search: searchTitle,
-  });
-  const media = (response.Page?.media ?? []).filter(
-    (entry): entry is AnilistSeasonMedia => Boolean(entry) && typeof entry.id === 'number',
-  );
-  if (media.length === 0) return null;
+  let media: AnilistSeasonMedia[] = [];
+  let anchor: AnilistSeasonMedia | null;
+  if (input.anchorId) {
+    anchor = await anilistById(input.anchorId, deps.execute);
+  } else {
+    const response = await deps.execute<AnilistSeasonSearchResponse>(
+      mediaQuery(ANILIST_SEASON_SEARCH_QUERY, deps),
+      { search: searchTitle },
+    );
+    media = (response.Page?.media ?? []).filter(
+      (entry): entry is AnilistSeasonMedia => Boolean(entry) && typeof entry.id === 'number',
+    );
+    anchor = deps.library
+      ? libraryAnchor(
+          searchTitle,
+          lookup?.year
+            ? media.filter((entry) => !airYear(entry) || airYear(entry) === lookup.year)
+            : media,
+          deps.library,
+        )
+      : pickAnchorMedia(searchTitle, media);
+  }
+  if (!anchor) return null;
 
   // Certifies the media actually returned, never the anchor on its behalf: a hop can land
   // on the wrong entry while the anchor title still matches perfectly, and that certainty
@@ -721,12 +762,11 @@ export async function resolveAnilistSeasonMedia(
     // may air it ("S1E15" of 11 + 12). Only when none does, and the title match is not a
     // season itself (a same-titled movie or special), is the episode count used to pick
     // a longer entry; it must not swap season 1 for a later, longer season.
-    const titleAnchor = pickAnchorMedia(searchTitle, media);
-    if (!titleAnchor) return null;
+    const titleAnchor = anchor;
     if (episode === null) return finish(titleAnchor, 'anchor');
     const split = await findEpisodeEntry(titleAnchor, 1, episode, sequelsOf);
     if (split) return finish(titleAnchor, 'anchor', split);
-    if (isSeasonEntry(titleAnchor)) return finish(titleAnchor, 'anchor');
+    if (deps.library || isSeasonEntry(titleAnchor)) return finish(titleAnchor, 'anchor');
     const fitted = pickAnchorMedia(searchTitle, media, { episode });
     const laterSeason = fitted !== null && [...namedSeasons(fitted)].some((value) => value > 1);
     return finish(fitted && !laterSeason ? fitted : titleAnchor, 'anchor');
@@ -734,8 +774,6 @@ export async function resolveAnilistSeasonMedia(
 
   // Later seasons must not filter by episode, because the anchor is season 1 and may be
   // shorter than the requested episode.
-  const anchor = pickAnchorMedia(searchTitle, media);
-  if (!anchor) return null;
 
   // Transport failures propagate from here: the air-order fallback is for a chain that
   // answered and had no edge to follow, and running it after a failed hop would turn a

@@ -1,4 +1,4 @@
-import { Database } from '../immersion-tracker/sqlite';
+import { Database, type DatabaseSync } from '../immersion-tracker/sqlite';
 import type { SyncDbOpenOptions } from './wal-retry';
 
 export interface SyncDbRunResult {
@@ -30,25 +30,23 @@ export function selectOne(db: SyncDb, sql: string, params: unknown[] = []): SqlR
   return (db.query(sql).get(...params) ?? undefined) as SqlRow | undefined;
 }
 
-interface LibsqlDatabase {
-  prepare(sql: string): SyncDbStatement;
-  exec(sql: string): unknown;
-  close(): unknown;
-}
-
 /**
  * libsql (better-sqlite3 API) SQLite connection for the stats-sync engine.
  * prepare() is not cached by libsql, so query() keeps a per-connection
  * statement cache because the merge prepares a handful of statements and runs them
  * once per copied row, so re-preparing would dominate merge time.
  */
-export function openLibsqlSyncDb(dbPath: string, options: SyncDbOpenOptions): SyncDb {
+export function openLibsqlSyncDb(
+  dbPath: string,
+  options: SyncDbOpenOptions,
+): SyncDb & { database: DatabaseSync } {
   const db = new Database(dbPath, {
     readonly: options.readonly === true,
     fileMustExist: options.create !== true,
-  }) as unknown as LibsqlDatabase;
+  }) as unknown as DatabaseSync;
   const statements = new Map<string, SyncDbStatement>();
   return {
+    database: db,
     query(sql: string): SyncDbStatement {
       let statement = statements.get(sql);
       if (!statement) {

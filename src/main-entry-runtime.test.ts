@@ -170,7 +170,7 @@ test('applyEarlyLinuxCommandLineSwitches appends password store before main star
   ]);
 });
 
-test('background bootstrap keeps the GPU in-process so no child outlives its AppImage mount', () => {
+test('only the Linux background bootstrap disables graphics and avoids a separate GPU process', () => {
   const collect = () => {
     const switches: Array<[string, string | undefined]> = [];
     return {
@@ -190,7 +190,11 @@ test('background bootstrap keeps the GPU in-process so no child outlives its App
     {},
     'linux',
   );
-  assert.deepEqual(bootstrap.switches, [['in-process-gpu', undefined]]);
+  assert.deepEqual(bootstrap.switches, [
+    ['in-process-gpu', undefined],
+    ['disable-gpu', undefined],
+    ['use-gl', 'disabled'],
+  ]);
 
   const detachedChild = collect();
   applyBackgroundBootstrapCommandLineSwitches(

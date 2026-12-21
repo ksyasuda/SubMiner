@@ -22,7 +22,9 @@ type JellyfinSession = {
 const MAX_RECENT_JELLYFIN_SERVERS = 5;
 
 export function normalizeJellyfinServerUrl(value: string): string {
-  return value.trim().replace(/\/+$/, '');
+  const trimmed = value.trim();
+  const normalized = URL.canParse(trimmed) ? new URL(trimmed).href : trimmed;
+  return normalized.replace(/\/+$/, '');
 }
 
 export function normalizeJellyfinRecentServers(values: unknown[]): string[] {
@@ -47,7 +49,7 @@ export function persistJellyfinAuthSession(deps: {
   session: JellyfinSession;
   clientInfo: JellyfinClientInfo;
   existingRecentServers?: unknown[];
-  saveStoredSession: (session: { accessToken: string; userId: string }) => void;
+  saveStoredSession: (session: { serverUrl: string; accessToken: string; userId: string }) => void;
   patchRawConfig: (patch: {
     jellyfin: Partial<{
       enabled: boolean;
@@ -58,6 +60,7 @@ export function persistJellyfinAuthSession(deps: {
   }) => void;
 }): void {
   deps.saveStoredSession({
+    serverUrl: deps.session.serverUrl,
     accessToken: deps.session.accessToken,
     userId: deps.session.userId,
   });
@@ -88,7 +91,7 @@ export function createHandleJellyfinAuthCommands(deps: {
     password: string,
     clientInfo: JellyfinClientInfo,
   ) => Promise<JellyfinSession>;
-  saveStoredSession: (session: { accessToken: string; userId: string }) => void;
+  saveStoredSession: (session: { serverUrl: string; accessToken: string; userId: string }) => void;
   clearStoredSession: () => void;
   logInfo: (message: string) => void;
 }) {

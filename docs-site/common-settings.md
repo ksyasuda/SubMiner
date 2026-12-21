@@ -40,7 +40,7 @@ In **Settings → Behavior → Playback Behavior**, turn off **Auto Pause Video 
 }
 ```
 
-For [keyboard-only mining](/shortcuts#keyboard-only-mining), you can also enable `subtitleStyle.autoPauseVideoOnKeyboardMode` in the same section.
+To [pause playback in keyboard-only mode](/usage#overlay-basics), enable `subtitleStyle.autoPauseVideoOnKeyboardMode` in the same section.
 
 ## Check timing before saving
 

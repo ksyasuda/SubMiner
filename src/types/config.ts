@@ -371,6 +371,7 @@ export interface ResolvedConfig {
     accessToken: string;
     characterDictionary: {
       maxLoaded: number;
+      maxCached: number;
       profileScope: AnilistCharacterDictionaryProfileScope;
       collapsibleSections: Required<AnilistCharacterDictionaryCollapsibleSectionsConfig>;
     };
@@ -386,6 +387,8 @@ export interface ResolvedConfig {
     defaultLibraryId: string;
     remoteControlEnabled: boolean;
     remoteControlAutoConnect: boolean;
+    autoCastToThisComputer: boolean;
+    homeLibraryIds: string[];
     autoAnnounce: boolean;
     pullPictures: boolean;
     iconCacheDir: string;

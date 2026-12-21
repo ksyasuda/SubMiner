@@ -135,6 +135,7 @@ export const INTEGRATIONS_DEFAULT_CONFIG: Pick<
     accessToken: '',
     characterDictionary: {
       maxLoaded: 3,
+      maxCached: 10,
       profileScope: 'all',
       collapsibleSections: {
         description: false,
@@ -154,6 +155,8 @@ export const INTEGRATIONS_DEFAULT_CONFIG: Pick<
     defaultLibraryId: '',
     remoteControlEnabled: true,
     remoteControlAutoConnect: true,
+    autoCastToThisComputer: true,
+    homeLibraryIds: ['*'],
     autoAnnounce: false,
     pullPictures: false,
     iconCacheDir: '/tmp/subminer-jellyfin-icons',

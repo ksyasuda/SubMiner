@@ -12,7 +12,7 @@ on:
       - main
     tags:
       - 'v*'
-    paths:
+    paths: &docs-paths
       - 'docs-site/**'
       - 'scripts/docs-versioning.ts'
       - 'scripts/docs-stable.ts'
@@ -23,14 +23,37 @@ on:
       - '.github/workflows/docs-pages.yml'
       - 'package.json'
       - 'bun.lock'
+  pull_request:
+    branches: [main]
+    paths: *docs-paths
 
 concurrency:
-  group: docs-pages-production
-  cancel-in-progress: false
+  group: docs-pages-${{ github.event.pull_request.number || 'production' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  check:
+    name: Check versioned docs
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.5
+      - name: Install docs dependencies
+        working-directory: docs-site
+        run: bun install --frozen-lockfile
+      - run: bun run docs:test
+      - run: bun run docs:build:versioned
+
   deploy:
-    if: ${{ github.ref_type != 'tag' || !contains(github.ref_name, '-') }}
+    if: github.event_name != 'pull_request' && (github.ref_type != 'tag' || !contains(github.ref_name, '-'))
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

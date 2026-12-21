@@ -48,7 +48,7 @@ export interface Playback {
   jellyfin?: JellyfinMetadata;
   durationMs?: number;
   rename?: boolean;
-  watched?: boolean;
+  watchedAtMs?: number;
 }
 
 export interface FinishedPlayback extends Playback {
@@ -131,6 +131,7 @@ function validatePendingPlayback(session: FinishedPlayback): void {
     throw new Error('Invalid Jellyfin metadata');
   if (
     typeof session.title !== 'string' ||
+    (session.watchedAtMs !== undefined && !Number.isSafeInteger(session.watchedAtMs)) ||
     (durationMs !== undefined && (!Number.isFinite(durationMs) || durationMs < 0))
   ) {
     throw new Error('Invalid pending video');
@@ -237,6 +238,10 @@ function recoverPendingPlayback(
           !Array.isArray(session.writes)
         )
           throw new Error('Invalid pending session');
+        // Pre-30 recovery files only recorded a boolean. Use the end of
+        // that session as the latest possible completion time.
+        if ('watched' in session && session.watched === true)
+          session.watchedAtMs ??= session.endedAt;
         validatePendingPlayback(session);
         immediateTransaction(db, () => {
           if (
@@ -335,7 +340,7 @@ function writePlayback(
       videoId,
     );
   }
-  if (playback.watched) markVideoWatched(db, videoId, true);
+  if (playback.watchedAtMs !== undefined) markVideoWatched(db, videoId, true, playback.watchedAtMs);
   for (const write of writes) {
     if (
       'sessionId' in write &&
@@ -425,7 +430,7 @@ export class PlaybackWriter {
         if (result) Object.assign(playback.state, result);
         playback.jellyfin = undefined;
         playback.rename = false;
-        playback.watched = false;
+        playback.watchedAtMs = undefined;
         playback.durationMs = undefined;
       }
       return committed;

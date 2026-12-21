@@ -214,7 +214,7 @@ export class JellyfinRemoteSessionService {
 
   public async advertiseNow(): Promise<boolean> {
     await this.postCapabilities();
-    return this.isRegisteredOnServer();
+    return this.running && this.isRegisteredOnServer();
   }
 
   private connectSocket(): void {
@@ -323,7 +323,7 @@ export class JellyfinRemoteSessionService {
 
   private createSocketUrl(): string {
     const baseUrl = new URL(`${this.serverUrl}/`);
-    const socketUrl = new URL('/socket', baseUrl);
+    const socketUrl = new URL('socket', baseUrl);
     socketUrl.protocol = baseUrl.protocol === 'https:' ? 'wss:' : 'ws:';
     socketUrl.searchParams.set('ApiKey', this.accessToken);
     socketUrl.searchParams.set('deviceId', this.deviceId);
@@ -346,7 +346,7 @@ export class JellyfinRemoteSessionService {
   private async postCapabilities(): Promise<void> {
     const payload = this.capabilities;
     const fullEndpointOk = await this.http.postJson('/Sessions/Capabilities/Full', payload);
-    if (fullEndpointOk) return;
+    if (fullEndpointOk || !this.running) return;
     await this.http.postJson('/Sessions/Capabilities', payload);
   }
 

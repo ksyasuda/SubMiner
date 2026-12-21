@@ -180,7 +180,11 @@ test('createHandleJellyfinSetupSubmissionHandler applies successful login', asyn
     'reload',
   ]);
   assert.equal(authPassword, 'b');
-  assert.deepEqual(savedSession, { accessToken: 'token', userId: 'uid' });
+  assert.deepEqual(savedSession, {
+    serverUrl: 'http://localhost',
+    accessToken: 'token',
+    userId: 'uid',
+  });
   assert.deepEqual(patchPayload, {
     serverUrl: 'http://localhost',
     username: 'user',

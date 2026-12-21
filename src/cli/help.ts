@@ -10,7 +10,7 @@ ${B}SubMiner${R} — Japanese sentence mining with mpv + Yomitan
 ${B}Usage:${R} subminer ${D}[command] [options]${R}
 
 ${B}Session${R}
-  --background                   Start in tray/background mode
+  --background                   Start in the tray and open Home on standalone launch
   --start                        Connect to mpv and launch overlay
   --launch-mpv ${D}[targets...]${R}       Launch mpv with SubMiner defaults and exit
   --stop                         Stop the running instance

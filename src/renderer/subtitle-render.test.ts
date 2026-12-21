@@ -130,7 +130,7 @@ function withRenderer(
   stateOverrides: Partial<RendererState>,
   fn: (env: { renderer: ReturnType<typeof createSubtitleRenderer>; dom: FakeDom }) => void,
 ): void {
-  const previousDocument = (globalThis as { document?: unknown }).document;
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
   Object.defineProperty(globalThis, 'document', {
     configurable: true,
     value: {
@@ -150,10 +150,8 @@ function withRenderer(
     const ctx = { state: { ...createRendererState(), ...stateOverrides }, dom };
     fn({ renderer: createSubtitleRenderer(ctx as never), dom });
   } finally {
-    Object.defineProperty(globalThis, 'document', {
-      configurable: true,
-      value: previousDocument,
-    });
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
+    else Reflect.deleteProperty(globalThis, 'document');
   }
 }
 

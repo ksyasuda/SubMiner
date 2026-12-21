@@ -171,7 +171,7 @@ export function openAnkiSetup(
     guides,
     text(
       'p',
-      'Download the example deck for your note type. In Anki, choose File → Import, then return here and click Refresh.',
+      'To add a new note type, download its example deck. In Anki, choose File → Import, then return here and click Refresh.',
     ),
   );
   body.append(connection, instructions, options, summary, mappings, advanced);
@@ -295,7 +295,7 @@ export function openAnkiSetup(
       connection.append(
         text(
           'p',
-          'For your first deck, import Lapis. Choose Kiku if you want to group duplicate cards.',
+          'Choose your existing note type. If you’re starting from scratch, we recommend Lapis. Kiku can group duplicate cards.',
         ),
       );
     }

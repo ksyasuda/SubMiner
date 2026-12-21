@@ -49,7 +49,7 @@ test('cold CLI upgrades a custom database and retries pending compaction before 
         assert.equal(needsStatsMigration(file), true);
         const progress: string[] = [];
         migratePlaybackStats((message) => progress.push(message));
-        assert.match(progress.join(' '), /schema 29.*Compacting.*complete/);
+        assert.match(progress.join(' '), /schema 30.*Compacting.*complete/);
         const reopened = new Database(file);
         assert.ok(
           reopened

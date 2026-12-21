@@ -573,12 +573,18 @@ export function updateAnimeAnilistInfoInTransaction(
   }
 }
 
-export function markVideoWatched(db: DatabaseSync, videoId: number, watched: boolean): void {
-  db.prepare('UPDATE imm_videos SET watched = ?, LAST_UPDATE_DATE = ? WHERE video_id = ?').run(
-    watched ? 1 : 0,
-    toDbTimestamp(nowMs()),
-    videoId,
-  );
+export function markVideoWatched(
+  db: DatabaseSync,
+  videoId: number,
+  watched: boolean,
+  completionMs?: number,
+): void {
+  // A delayed completion must not overwrite a newer decision or a clear at the same time.
+  const at = completionMs ?? nowMs();
+  db.prepare(
+    `UPDATE imm_videos SET watched = ?, watched_updated_at_ms = ?, LAST_UPDATE_DATE = ?
+     WHERE video_id = ? AND (? IS NULL OR watched_updated_at_ms IS NULL OR watched_updated_at_ms < ?)`,
+  ).run(watched ? 1 : 0, at, toDbTimestamp(nowMs()), videoId, completionMs ?? null, at);
 }
 
 export function getVideoDurationMs(db: DatabaseSync, videoId: number): number {

@@ -1635,6 +1635,47 @@ test('delete unlock flushes a duration change without any queued events', async 
   }
 });
 
+test('a delayed completion keeps its time and cannot override a newer clear from another writer', async () => {
+  const dbPath = makeDbPath();
+  const Tracker = await loadTrackerCtor();
+  const tracker = new Tracker({ dbPath });
+  const peer = new Database(dbPath);
+  const previous = globalThis.__subminerTestNowMs;
+  try {
+    const at = trackerNowMs();
+    globalThis.__subminerTestNowMs = at;
+    tracker.handleMediaChange('/tmp/episode.mkv', 'Episode');
+    tracker.recordMediaDuration(100);
+    tracker.recordPlaybackPosition(84);
+    peer.exec('BEGIN IMMEDIATE');
+    tracker.recordPlaybackPosition(85);
+    tracker.handleMediaChange(null, null);
+    globalThis.__subminerTestNowMs = at + 5000;
+    tracker.handleMediaChange('/tmp/episode.mkv', 'Episode');
+    peer.exec('COMMIT');
+    tracker.recordMediaDuration(102);
+    assert.ok(
+      peer.prepare('SELECT 1 FROM imm_videos WHERE watched=1 AND watched_updated_at_ms=?').get(at),
+    );
+    peer.exec('BEGIN IMMEDIATE');
+    await tracker.markActiveVideoWatched();
+    peer.prepare('UPDATE imm_videos SET watched=0, watched_updated_at_ms=?').run(at + 6000);
+    peer.exec('COMMIT');
+    globalThis.__subminerTestNowMs = at + 7000;
+    tracker.destroy();
+    assert.ok(
+      peer
+        .prepare('SELECT 1 FROM imm_videos WHERE watched=0 AND watched_updated_at_ms=?')
+        .get(at + 6000),
+    );
+  } finally {
+    globalThis.__subminerTestNowMs = previous;
+    peer.close();
+    tracker.destroy();
+    cleanupDbPath(dbPath);
+  }
+});
+
 test('an explicit unwatched edit supersedes a playback mark buffered behind a writer', async () => {
   const dbPath = makeDbPath();
   const Tracker = await loadTrackerCtor();
@@ -3656,6 +3697,10 @@ test('applies configurable queue, flush, and retention policy', async () => {
       dailyRollupRetentionMs: number;
       monthlyRollupRetentionMs: number;
       vacuumIntervalMs: number;
+      startSession: (videoId: number) => void;
+      finalizeActiveSession: () => void;
+      runMaintenance: () => void;
+      db: DatabaseSync;
     };
 
     assert.equal(privateApi.batchSize, 10);
@@ -4021,7 +4066,7 @@ test('reassignAnimeAnilist deduplicates cover blobs and getCoverArt remains comp
   const dbPath = makeDbPath();
   let tracker: ImmersionTrackerService | null = null;
   const originalFetch = globalThis.fetch;
-  const sharedCoverBlob = Buffer.from([1, 2, 3, 4, 5, 6, 7, 8]);
+  const sharedCoverBlob = Buffer.from([255, 216, 255, 1, 2, 3, 4, 5, 6, 7, 8]);
 
   try {
     globalThis.fetch = async () =>
@@ -4084,7 +4129,7 @@ test('reassignAnimeAnilist deduplicates cover blobs and getCoverArt remains comp
       titleRomaji: 'Little Witch Academia',
       titleEnglish: 'Little Witch Academia',
       episodesTotal: 25,
-      coverUrl: 'https://example.com/lwa.jpg',
+      coverUrl: 'https://s4.anilist.co/lwa.jpg',
     });
 
     const blobRows = privateApi.db
@@ -4130,8 +4175,8 @@ test('reassignAnimeAnilist replaces stale cover blobs when the AniList cover cha
   const dbPath = makeDbPath();
   let tracker: ImmersionTrackerService | null = null;
   const originalFetch = globalThis.fetch;
-  const initialCoverBlob = Buffer.from([1, 2, 3, 4]);
-  const replacementCoverBlob = Buffer.from([9, 8, 7, 6]);
+  const initialCoverBlob = Buffer.from([255, 216, 255, 1, 2, 3, 4]);
+  const replacementCoverBlob = Buffer.from([255, 216, 255, 9, 8, 7, 6]);
   let fetchCallCount = 0;
 
   try {
@@ -4196,13 +4241,13 @@ test('reassignAnimeAnilist replaces stale cover blobs when the AniList cover cha
     await tracker.reassignAnimeAnilist(1, {
       anilistId: 33489,
       titleRomaji: 'Little Witch Academia',
-      coverUrl: 'https://example.com/lwa-old.jpg',
+      coverUrl: 'https://s4.anilist.co/lwa-old.jpg',
     });
 
     await tracker.reassignAnimeAnilist(1, {
       anilistId: 100526,
       titleRomaji: 'Otome Game Sekai wa Mob ni Kibishii Sekai desu',
-      coverUrl: 'https://example.com/mobseka-new.jpg',
+      coverUrl: 'https://s4.anilist.co/mobseka-new.jpg',
     });
 
     const mediaRows = privateApi.db
@@ -4231,7 +4276,7 @@ test('reassignAnimeAnilist replaces stale cover blobs when the AniList cover cha
     assert.equal(fetchCallCount, 2);
     assert.equal(mediaRows.length, 2);
     assert.equal(mediaRows[0]?.anilistId, 100526);
-    assert.equal(mediaRows[0]?.coverUrl, 'https://example.com/mobseka-new.jpg');
+    assert.equal(mediaRows[0]?.coverUrl, 'https://s4.anilist.co/mobseka-new.jpg');
     assert.equal(mediaRows[0]?.coverBlobHash, mediaRows[1]?.coverBlobHash);
     assert.equal(blobRows.length, 1);
     assert.deepEqual(
@@ -4621,6 +4666,7 @@ printf '%s\n' '${ytDlpOutput}'
             channel_thumbnail_url AS channelThumbnailUrl,
             uploader_id AS uploaderId,
             uploader_url AS uploaderUrl,
+            metadata_json AS rawProbe,
             description AS description
           FROM imm_youtube_videos
         `,
@@ -4636,6 +4682,7 @@ printf '%s\n' '${ytDlpOutput}'
       channelThumbnailUrl: string;
       uploaderId: string;
       uploaderUrl: string;
+      rawProbe: string | null;
       description: string;
     } | null;
     const videoRow = privateApi.db
@@ -4667,6 +4714,7 @@ printf '%s\n' '${ytDlpOutput}'
 
     assert.ok(row);
     assert.ok(videoRow);
+    assert.equal(row.rawProbe, null);
     assert.equal(row.youtubeVideoId, 'abc123');
     assert.equal(row.videoUrl, 'https://www.youtube.com/watch?v=abc123');
     assert.equal(row.videoTitle, 'Video Name');
@@ -5584,13 +5632,13 @@ for (const provider of ['anilist', 'tmdb'] as const) {
         description: 'New description',
         episodesTotal: 10,
       };
-      globalThis.fetch = async () => new Response(new Uint8Array([1, 2, 3]));
+      globalThis.fetch = async () => new Response(new Uint8Array([255, 216, 255, 1]));
       if (provider === 'anilist') {
-        await tracker.reassignAnimeTmdb(1, { ...tmdb, posterUrl: 'https://images.test/old' });
+        await tracker.reassignAnimeTmdb(1, { ...tmdb, posterUrl: 'https://image.tmdb.org/old' });
       } else {
         await tracker.reassignAnimeAnilist(1, {
           anilistId: 42,
-          coverUrl: 'https://images.test/old',
+          coverUrl: 'https://s4.anilist.co/old',
         });
       }
       assert.equal(await tracker.hasAnime(1), true);
@@ -5609,16 +5657,24 @@ for (const provider of ['anilist', 'tmdb'] as const) {
         provider === 'anilist'
           ? tracker!.reassignAnimeAnilist(1, { anilistId: 99, coverUrl: url })
           : tracker!.reassignAnimeTmdb(1, { ...tmdb, posterUrl: url });
-      for (const failure of ['http', 'network']) {
+      const url =
+        provider === 'anilist' ? 'https://s4.anilist.co/new' : 'https://image.tmdb.org/new';
+      for (const failure of ['http', 'network', 'invalid', 'oversized']) {
         globalThis.fetch = async () => {
+          if (failure === 'invalid')
+            return new Response('not an image', { headers: { 'Content-Type': 'image/png' } });
+          if (failure === 'oversized')
+            return new Response(new Uint8Array([255, 216, 255]), {
+              headers: { 'Content-Length': '15000000' },
+            });
           if (failure === 'network') throw new Error('offline');
           return new Response(null, { status: 503 });
         };
-        await assert.rejects(reassign('https://images.test/new'));
+        await assert.rejects(reassign(url));
         assert.equal(snapshot(readMetadata()), snapshot(before));
         assert.equal(snapshot(await tracker.getAnimeCoverArt(1)), snapshot(oldArt));
       }
-      globalThis.fetch = async () => new Response(new Uint8Array([9, 8, 7]));
+      globalThis.fetch = async () => new Response(new Uint8Array([255, 216, 255, 9]));
       if (provider === 'anilist') {
         // Retained sessions without lifetime summaries exercise the bootstrap
         // inside the reassignment transaction.
@@ -5626,7 +5682,7 @@ for (const provider of ['anilist', 'tmdb'] as const) {
           status, active_watched_ms, CREATED_DATE, LAST_UPDATE_DATE)
           VALUES ('retained-session', 1, '1000', '2000', 2, 1000, 1000, 2000)`);
       }
-      await reassign('https://images.test/new');
+      await reassign(url);
       const detail = readMetadata();
       assert.equal(detail.media_kind, provider === 'anilist' ? 'anime' : 'live_action');
       assert.equal(detail.anilist_id, provider === 'anilist' ? 99 : null);
@@ -5636,7 +5692,7 @@ for (const provider of ['anilist', 'tmdb'] as const) {
       }
       assert.deepEqual(
         new Uint8Array((await tracker.getAnimeCoverArt(1))!.coverBlob!),
-        new Uint8Array([9, 8, 7]),
+        new Uint8Array([255, 216, 255, 9]),
       );
       await reassign(null);
       assert.equal(await tracker.getAnimeCoverArt(1), null);
@@ -5867,7 +5923,7 @@ test('a lock arriving during a cover download delays the write without breaking 
     );
     upsertCoverArt(db, 1, {
       anilistId: 1,
-      coverUrl: 'https://images.test/cover.jpg',
+      coverUrl: 'https://s4.anilist.co/cover.jpg',
       coverBlob: null,
       titleRomaji: null,
       titleEnglish: null,
@@ -5879,7 +5935,7 @@ test('a lock arriving during a cover download delays the write without breaking 
     globalThis.fetch = (async () => {
       db.exec('BEGIN IMMEDIATE');
       setTimeout(() => db.exec('ROLLBACK'), 100);
-      return new Response(new Uint8Array([1, 2, 3]));
+      return new Response(new Uint8Array([255, 216, 255]));
     }) as typeof fetch;
     assert.equal(await tracker.ensureCoverArt(1), true);
     await tracker.setVideoWatched(1, true);
@@ -6243,8 +6299,10 @@ test('recovery isolates invalid entries, restores library links and includes pen
   let tracker = new Tracker({ dbPath });
   const db = new Database(dbPath);
   try {
+    db.exec("INSERT INTO home_folders(path) VALUES('/private/home-index')");
     db.exec('BEGIN IMMEDIATE');
     tracker.handleMediaChange('/tmp/Little Witch Academia S02E05.mkv', 'Episode 5');
+    await tracker.markActiveVideoWatched();
     tracker.recordSubtitleLine('猫', 0, 1, [
       makeMergedToken({
         surface: '猫',
@@ -6265,6 +6323,14 @@ test('recovery isolates invalid entries, restores library links and includes pen
     const copy = new Database(snapshot);
     try {
       assert.ok(copy.prepare('SELECT 1 FROM imm_sessions WHERE status=2 AND cards_mined=4').get());
+      assert.ok(!copy.prepare("SELECT 1 FROM sqlite_master WHERE name='home_folders'").get());
+      assert.ok(db.prepare("SELECT 1 FROM home_folders WHERE path='/private/home-index'").get());
+      const [pending] = JSON.parse(fs.readFileSync(file, 'utf8'));
+      assert.ok(
+        copy
+          .prepare('SELECT 1 FROM imm_videos WHERE watched=1 AND watched_updated_at_ms=?')
+          .get(pending.watchedAtMs),
+      );
       assert.ok(fs.existsSync(file));
       assert.equal(db.prepare('SELECT 1 FROM imm_sessions').get(), undefined);
     } finally {

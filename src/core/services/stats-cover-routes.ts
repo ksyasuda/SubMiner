@@ -1,3 +1,4 @@
+import { detectImageContentType } from './cover-thumbnail';
 import { createHash } from 'node:crypto';
 import type { Hono } from 'hono';
 import type { ImmersionTrackerService } from './immersion-tracker-service.js';
@@ -22,35 +23,6 @@ function coverImagePayload(
   };
 }
 
-function detectImageContentType(bytes: Uint8Array): string {
-  if (
-    bytes.length >= 8 &&
-    bytes[0] === 0x89 &&
-    bytes[1] === 0x50 &&
-    bytes[2] === 0x4e &&
-    bytes[3] === 0x47
-  ) {
-    return 'image/png';
-  }
-  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
-    return 'image/jpeg';
-  }
-  if (
-    bytes.length >= 12 &&
-    bytes[0] === 0x52 &&
-    bytes[1] === 0x49 &&
-    bytes[2] === 0x46 &&
-    bytes[3] === 0x46 &&
-    bytes[8] === 0x57 &&
-    bytes[9] === 0x45 &&
-    bytes[10] === 0x42 &&
-    bytes[11] === 0x50
-  ) {
-    return 'image/webp';
-  }
-  return 'application/octet-stream';
-}
-
 function ifNoneMatchHits(header: string | undefined, etag: string): boolean {
   if (!header) return false;
   if (header.trim() === '*') return true;
@@ -68,6 +40,7 @@ function coverResponse(bytes: Uint8Array<ArrayBuffer>, ifNoneMatch: string | und
   const headers: Record<string, string> = {
     'Content-Type': detectImageContentType(bytes),
     'Cache-Control': 'no-cache',
+    'X-Content-Type-Options': 'nosniff',
     ETag: etag,
   };
   if (ifNoneMatchHits(ifNoneMatch, etag)) {
@@ -76,7 +49,8 @@ function coverResponse(bytes: Uint8Array<ArrayBuffer>, ifNoneMatch: string | und
   return new Response(bytes, { headers });
 }
 
-function createLimitedTaskRunner(maxConcurrentTasks: number): (task: () => Promise<void>) => void {
+function createLimitedTaskRunner(maxConcurrentTasks: number) {
+  const pending = new Set<string>();
   const queue: Array<() => Promise<void>> = [];
   let activeTasks = 0;
 
@@ -94,8 +68,10 @@ function createLimitedTaskRunner(maxConcurrentTasks: number): (task: () => Promi
     }
   };
 
-  return (task: () => Promise<void>): void => {
-    queue.push(task);
+  return (key: string, task: () => Promise<void>): void => {
+    if (pending.has(key)) return;
+    pending.add(key);
+    queue.push(() => task().finally(() => pending.delete(key)));
     drain();
   };
 }
@@ -116,8 +92,8 @@ export function registerStatsCoverRoutes(app: Hono, tracker: ImmersionTrackerSer
     await Promise.all(
       animeIds.map(async (animeId) => {
         const art = await tracker.getAnimeCoverArt(animeId);
-        if (!art?.coverBlob) {
-          enqueueAnimeCoverBackfill(async () => {
+        if (!art?.coverBlob || art.coverUrl?.startsWith('local:')) {
+          enqueueAnimeCoverBackfill('anime:' + animeId, async () => {
             await tracker.ensureAnimeCoverArt(animeId);
           });
         }
@@ -126,7 +102,12 @@ export function registerStatsCoverRoutes(app: Hono, tracker: ImmersionTrackerSer
     );
     await Promise.all(
       videoIds.map(async (videoId) => {
-        media[videoId] = coverImagePayload(await tracker.getCoverArt(videoId));
+        const art = await tracker.getCoverArt(videoId);
+        if (art?.coverUrl?.startsWith('local:'))
+          enqueueAnimeCoverBackfill('video:' + videoId, async () => {
+            await tracker.ensureCoverArt(videoId);
+          });
+        media[videoId] = coverImagePayload(art);
       }),
     );
 
@@ -137,7 +118,11 @@ export function registerStatsCoverRoutes(app: Hono, tracker: ImmersionTrackerSer
     const animeId = parsePositiveId(c.req.param('animeId'));
     if (animeId === null) return c.body(null, 400);
     let art = await tracker.getAnimeCoverArt(animeId);
-    if (!art?.coverBlob) {
+    if (art?.coverBlob && art.coverUrl?.startsWith('local:')) {
+      enqueueAnimeCoverBackfill('anime:' + animeId, async () => {
+        await tracker.ensureAnimeCoverArt(animeId);
+      });
+    } else if (!art?.coverBlob) {
       await tracker.ensureAnimeCoverArt(animeId);
       art = await tracker.getAnimeCoverArt(animeId);
     }
@@ -149,7 +134,11 @@ export function registerStatsCoverRoutes(app: Hono, tracker: ImmersionTrackerSer
     const videoId = parsePositiveId(c.req.param('videoId'));
     if (videoId === null) return c.body(null, 400);
     let art = await tracker.getCoverArt(videoId);
-    if (!art?.coverBlob) {
+    if (art?.coverBlob && art.coverUrl?.startsWith('local:')) {
+      enqueueAnimeCoverBackfill('video:' + videoId, async () => {
+        await tracker.ensureCoverArt(videoId);
+      });
+    } else if (!art?.coverBlob) {
       await tracker.ensureCoverArt(videoId);
       art = await tracker.getCoverArt(videoId);
     }

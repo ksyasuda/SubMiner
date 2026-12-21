@@ -2,6 +2,7 @@ import type { SessionActionDispatchRequest } from '../types/runtime';
 
 export interface CliArgs {
   background: boolean;
+  noHome?: boolean;
   managedPlayback: boolean;
   start: boolean;
   launchMpv: boolean;
@@ -266,6 +267,7 @@ export function parseArgs(argv: string[]): CliArgs {
     if (!arg || !arg.startsWith('--')) continue;
 
     if (arg === '--background') args.background = true;
+    else if (arg === '--no-home') args.noHome = true;
     else if (arg === '--managed-playback') args.managedPlayback = true;
     else if (arg === '--start') args.start = true;
     else if (arg.startsWith('--youtube-play=')) {

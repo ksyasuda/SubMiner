@@ -46,6 +46,7 @@ type JellyfinRemoteServiceOptions = {
 
 export function createStartJellyfinRemoteSessionHandler(deps: {
   getJellyfinConfig: () => JellyfinRemoteConfig;
+  isDiscoveryPaused: () => boolean;
   getCurrentSession: () => JellyfinRemoteService | null;
   setCurrentSession: (session: JellyfinRemoteService | null) => void;
   createRemoteSessionService: (options: JellyfinRemoteServiceOptions) => JellyfinRemoteService;
@@ -65,7 +66,11 @@ export function createStartJellyfinRemoteSessionHandler(deps: {
     const jellyfinConfig = deps.getJellyfinConfig();
     if (jellyfinConfig.enabled === false) return;
     if (jellyfinConfig.remoteControlEnabled === false) return;
-    if (jellyfinConfig.remoteControlAutoConnect === false && options?.explicit !== true) return;
+    if (
+      !options?.explicit &&
+      (!jellyfinConfig.remoteControlAutoConnect || deps.isDiscoveryPaused())
+    )
+      return;
     if (!jellyfinConfig.serverUrl || !jellyfinConfig.accessToken || !jellyfinConfig.userId) return;
 
     const clientInfo = deps.getClientInfo();

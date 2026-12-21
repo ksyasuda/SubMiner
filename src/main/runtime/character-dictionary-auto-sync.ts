@@ -11,6 +11,7 @@ import {
   formatCharacterDictionaryProgressDetail,
   joinGeneratingDetail,
 } from './character-dictionary-auto-sync-messages';
+import { maintainSnapshotCache } from '../character-dictionary-runtime/cache';
 import { readDictionaryZipRevision } from '../character-dictionary-runtime/zip';
 import type { AnilistCharacterDictionaryProfileScope } from '../../types';
 import type {
@@ -58,6 +59,7 @@ export type CharacterDictionaryManagerMutationResult =
 export interface CharacterDictionaryAutoSyncConfig {
   enabled: boolean;
   maxLoaded: number;
+  maxCached: number;
   profileScope: AnilistCharacterDictionaryProfileScope;
 }
 
@@ -640,6 +642,13 @@ export function createCharacterDictionaryAutoSyncRuntimeService(
         mergedDictionaryTitle: merged?.dictionaryTitle ?? dictionaryTitle,
       });
 
+      await maintainSnapshotCache(
+        dictionariesDir,
+        snapshot.mediaId,
+        nextActiveMediaIdValues,
+        config.maxCached,
+        deps.logWarn,
+      );
       await deps.waitForYomitanMutationReady?.();
 
       const dictionaryInfo = await withOperationTimeout(

@@ -2,8 +2,10 @@ import type { MediaKind, TmdbMediaType } from '../../../shared/media-kind';
 
 // 26: live-action entries (TMDB link) and YouTube channels share the media_kind column.
 // 27: AniList relation cache and imm_anime.group_override for franchise grouping.
-// 29: automatic known-word checks are counters only. Retire legacy events off-thread.
-export const SCHEMA_VERSION = 29;
+// 28: shared Home and Stats catalog, season links, episode titles, poster references and synced dismissals.
+// 29: sync the time of the last watched or unwatched decision for Home playback.
+// 30: automatic known-word checks are counters only. Retire legacy events off-thread.
+export const SCHEMA_VERSION = 30;
 export const DEFAULT_QUEUE_CAP = 1_000;
 export const DEFAULT_BATCH_SIZE = 25;
 export const DEFAULT_FLUSH_INTERVAL_MS = 500;
@@ -35,6 +37,7 @@ export const EVENT_YOMITAN_LOOKUP = 9;
 
 export interface ImmersionTrackerOptions {
   dbPath: string;
+  legacyHomePath?: string;
   policy?: ImmersionTrackerPolicy;
   resolveLegacyVocabularyPos?: (
     row: LegacyVocabularyPosRow,
@@ -519,7 +522,6 @@ export interface YoutubeVideoMetadata {
   uploaderId: string | null;
   uploaderUrl: string | null;
   description: string | null;
-  metadataJson: string | null;
 }
 
 export interface AnimeLibraryRow {
@@ -569,6 +571,7 @@ export interface AnimeAnilistEntryRow {
 }
 
 export interface AnimeEpisodeRow {
+  episodeTitle?: string | null;
   animeId: number;
   videoId: number;
   canonicalTitle: string;

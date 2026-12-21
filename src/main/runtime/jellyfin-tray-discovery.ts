@@ -56,21 +56,42 @@ export function clearJellyfinAuthSessionAndRefreshTray<TSession extends Jellyfin
   }
 }
 
-export async function toggleJellyfinDiscoveryFromTray<TSession extends JellyfinTrayRemoteSession>(
-  deps: Pick<
-    JellyfinTrayDiscoveryDeps<TSession>,
-    | 'getRemoteSession'
-    | 'stopRemoteSession'
-    | 'startRemoteSession'
-    | 'refreshTrayMenu'
-    | 'logger'
-    | 'showMpvOsd'
-  >,
-  options: { desiredActive?: boolean } = {},
+type ToggleDeps = Pick<
+  JellyfinTrayDiscoveryDeps<JellyfinTrayRemoteSession>,
+  | 'getRemoteSession'
+  | 'stopRemoteSession'
+  | 'startRemoteSession'
+  | 'refreshTrayMenu'
+  | 'logger'
+  | 'showMpvOsd'
+>;
+
+export function createJellyfinTrayDiscovery(getDeps: () => ToggleDeps) {
+  let paused = false;
+  let generation = 0;
+  return {
+    isPaused: () => paused,
+    toggle(desiredActive: boolean) {
+      paused = !desiredActive;
+      const request = ++generation;
+      return toggleJellyfinDiscoveryFromTray(getDeps(), {
+        desiredActive,
+        isCurrent: () => request === generation,
+      });
+    },
+  };
+}
+
+export async function toggleJellyfinDiscoveryFromTray(
+  deps: ToggleDeps,
+  {
+    desiredActive,
+    isCurrent = () => true,
+  }: { desiredActive?: boolean; isCurrent?: () => boolean } = {},
 ): Promise<void> {
   try {
     const activeSession = deps.getRemoteSession();
-    if (options.desiredActive === false) {
+    if (desiredActive === false) {
       if (activeSession) {
         deps.stopRemoteSession();
         deps.logger.info('Jellyfin discovery stopped.');
@@ -80,15 +101,10 @@ export async function toggleJellyfinDiscoveryFromTray<TSession extends JellyfinT
     }
 
     if (activeSession) {
-      let visible = false;
-      try {
-        visible = await activeSession.advertiseNow();
-      } catch {
-        deps.logger.warn('Jellyfin discovery visibility check failed; restarting.');
-      }
-
+      const visible = await activeSession.advertiseNow().catch(() => false);
+      if (!isCurrent() || deps.getRemoteSession() !== activeSession) return;
       if (visible) {
-        if (options.desiredActive === true) {
+        if (desiredActive === true) {
           deps.logger.info('Jellyfin discovery already active.');
         } else {
           deps.stopRemoteSession();
@@ -103,6 +119,7 @@ export async function toggleJellyfinDiscoveryFromTray<TSession extends JellyfinT
     }
 
     await deps.startRemoteSession({ explicit: true });
+    if (!isCurrent()) return;
     const remoteSession = deps.getRemoteSession();
     if (!remoteSession) {
       deps.logger.warn('Jellyfin discovery could not start. Configure Jellyfin first.');
@@ -111,6 +128,7 @@ export async function toggleJellyfinDiscoveryFromTray<TSession extends JellyfinT
     }
 
     const visible = await remoteSession.advertiseNow();
+    if (!isCurrent() || deps.getRemoteSession() !== remoteSession) return;
     if (visible) {
       deps.logger.info('Jellyfin discovery started; cast target is visible in server sessions.');
       deps.showMpvOsd('Jellyfin discovery started');
@@ -119,6 +137,7 @@ export async function toggleJellyfinDiscoveryFromTray<TSession extends JellyfinT
       deps.showMpvOsd('Jellyfin discovery started; waiting for visibility');
     }
   } catch (error) {
+    if (!isCurrent()) return;
     deps.logger.error('Failed to toggle Jellyfin discovery.', error);
     deps.showMpvOsd('Jellyfin discovery failed');
   } finally {

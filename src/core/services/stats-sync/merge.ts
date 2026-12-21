@@ -11,10 +11,32 @@ import {
 } from './merge-catalog';
 import { mergeSessions } from './merge-sessions';
 import { copyRemoteOnlyRollups, refreshRollupsForNewSessions } from './merge-rollups';
-import { assertMergeableSchema, createEmptyMergeSummary, type SyncMergeSummary } from './shared';
-import { openLibsqlSyncDb, type SyncDb } from './libsql-driver';
+import {
+  assertMergeableSchema,
+  createEmptyMergeSummary,
+  tableExists,
+  type SyncMergeSummary,
+} from './shared';
+import { openLibsqlSyncDb, selectAll, type SyncDb } from './libsql-driver';
+import { publishStats, reconcileLibrary } from '../immersion-tracker/library-catalog';
+import { WATCHING_DISMISSALS_SCHEMA } from '../immersion-tracker/library-schema';
 
 export type { SyncMergeSummary } from './shared';
+
+function mergeWatchingDismissals(local: SyncDb, remote: SyncDb) {
+  if (!tableExists(remote, 'imm_watching_dismissals')) return;
+  local.exec(WATCHING_DISMISSALS_SCHEMA);
+  // A tie favors Undo. Session identity breaks remaining ties in both directions.
+  const merge = local.query(`INSERT INTO imm_watching_dismissals
+    (show_key,session_uuid,started_at_ms,dismissed,updated_at_ms) VALUES(?,?,?,?,?)
+    ON CONFLICT(show_key) DO UPDATE SET session_uuid=excluded.session_uuid,
+      started_at_ms=excluded.started_at_ms,dismissed=excluded.dismissed,updated_at_ms=excluded.updated_at_ms
+    WHERE (excluded.updated_at_ms,-excluded.dismissed,excluded.started_at_ms,excluded.session_uuid)
+        > (updated_at_ms,-dismissed,started_at_ms,session_uuid)`);
+  for (const row of selectAll(remote, 'SELECT * FROM imm_watching_dismissals')) {
+    merge.run(row.show_key, row.session_uuid, row.started_at_ms, row.dismissed, row.updated_at_ms);
+  }
+}
 
 /**
  * Merge a snapshot of another machine's immersion database into the local
@@ -42,7 +64,7 @@ export function mergeSnapshotIntoDb(localDbPath: string, snapshotPath: string): 
 
 function mergeSnapshot(localDbPath: string, snapshotPath: string): SyncMergeSummary {
   const remote = openLibsqlSyncDb(snapshotPath, { readonly: true });
-  let local: SyncDb;
+  let local: ReturnType<typeof openLibsqlSyncDb>;
   try {
     local = openLibsqlSyncDb(localDbPath, { create: false });
   } catch (error) {
@@ -63,7 +85,34 @@ function mergeSnapshot(localDbPath: string, snapshotPath: string): SyncMergeSumm
       const animeIdMap = mergeAnime(local, remote, summary);
       const { videoIdMap, addedVideoIds } = mergeVideos(local, remote, animeIdMap, summary);
       mergeMediaMetadata(local, remote, videoIdMap, addedVideoIds);
+      // A sync snapshot may itself be the destination and has no private catalog.
+      if (tableExists(local, 'library_bindings')) {
+        // Bind newly imported shows before updating existing incomplete matches.
+        reconcileLibrary(local.database);
+        const updates = selectAll(
+          local,
+          `WITH bound AS (
+          SELECT a.anime_id, a.description, a.episodes_total, COALESCE(a.anilist_id, a.tmdb_id) provider,
+            CASE WHEN b.season=1 THEN t.data ELSE s.data END details
+          FROM library_bindings b JOIN imm_anime a USING(anime_id)
+          LEFT JOIN library_titles t USING(key)
+          LEFT JOIN library_seasons s ON b.key=s.key AND b.season=s.season
+          WHERE b.manual=0 AND a.media_kind!='youtube'
+        ) SELECT anime_id FROM bound WHERE description IS NOT NULL
+          OR (provider IS NOT NULL AND json_extract(details,'$.providerId') IS NULL)
+          OR (episodes_total IS NOT NULL AND json_extract(details,'$.episodesTotal') IS NULL)
+          OR (json_extract(details,'$.poster') IS NULL AND EXISTS (
+            SELECT 1 FROM imm_videos v JOIN imm_media_art m USING(video_id)
+            WHERE v.anime_id=bound.anime_id AND m.cover_url LIKE 'https://%'))`,
+        );
+        const merged = new Set(animeIdMap.values());
+        for (const row of updates) {
+          const id = Number(row.anime_id);
+          if (merged.has(id)) publishStats(local.database, id);
+        }
+      }
       mergeExcludedWords(local, remote, summary);
+      mergeWatchingDismissals(local, remote);
 
       copyRemoteOnlyRollups(local, remote, videoIdMap, summary);
       const lexicon = new LexiconResolver(local, remote, summary);

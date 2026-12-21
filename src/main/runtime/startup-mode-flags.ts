@@ -1,5 +1,6 @@
 import type { CliArgs } from '../../cli/args';
 import {
+  hasExplicitCommand,
   isHeadlessInitialCommand,
   isStandaloneTexthookerCommand,
   shouldRunDictionarySettingsOnlyStartup,
@@ -45,4 +46,15 @@ export function shouldRefreshAnilistOnConfigReload(
 
 export function shouldStartAutomaticUpdateChecks(initialArgs: CliArgs | null | undefined): boolean {
   return !(initialArgs && (isHeadlessInitialCommand(initialArgs) || initialArgs.settings));
+}
+
+// Playback and setup helpers also use --background to own a tray process.
+export function shouldOpenDesktopHome(args: CliArgs): boolean {
+  return (
+    args.background &&
+    !args.noHome &&
+    !args.managedPlayback &&
+    !args.socketPath &&
+    !hasExplicitCommand({ ...args, start: false, background: false })
+  );
 }

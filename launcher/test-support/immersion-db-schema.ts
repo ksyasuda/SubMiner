@@ -47,6 +47,8 @@ export const IMMERSION_DB_FIXTURE_DDL = `
     parse_metadata_json TEXT,
     anime_assignment_locked INTEGER NOT NULL DEFAULT 0 CHECK(anime_assignment_locked IN (0, 1)),
     watched INTEGER NOT NULL DEFAULT 0,
+    watched_updated_at_ms INTEGER,
+    legacy_first_watched_ms INTEGER,
     duration_ms INTEGER NOT NULL CHECK(duration_ms>=0),
     file_size_bytes INTEGER CHECK(file_size_bytes>=0),
     codec_id INTEGER, container_id INTEGER,

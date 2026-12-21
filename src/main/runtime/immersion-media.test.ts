@@ -75,35 +75,48 @@ test('seedFromCurrentMedia resolves media path from mpv properties', async () =>
   assert.deepEqual(calls, [{ path: '/tmp/from-property.mkv', title: 'Property Title' }]);
 });
 
-test('playlist changes cancel a transient clear, and disconnect ignores a cached path', async () => {
+test('a clear separates same-file replays and disconnect ignores a cached path', () => {
   const paths: Array<string | null> = [];
   const tracker = { handleMediaChange: (path: string | null) => paths.push(path) };
+  let current: string | null = '/first.mkv';
   const client = { connected: true, currentVideoPath: '/first.mkv' };
   const runtime = createImmersionMediaRuntime({
     getResolvedConfig: () => ({}),
     defaultImmersionDbPath: '/tmp/default.db',
     getTracker: () => tracker,
     getMpvClient: () => client,
-    getCurrentMediaPath: () => null,
+    getCurrentMediaPath: () => current,
     getCurrentMediaTitle: () => null,
-    clearDelayMs: 0,
     logDebug: () => {},
     logInfo: () => {},
   });
   runtime.syncFromCurrentMediaState();
-  client.currentVideoPath = '';
+  current = null;
   runtime.syncFromCurrentMediaState();
-  client.currentVideoPath = '/second.mkv';
-  runtime.syncFromCurrentMediaState();
-  await new Promise((resolve) => setTimeout(resolve, 10));
-  assert.deepEqual(paths, ['/first.mkv', '/second.mkv']);
-  client.currentVideoPath = '';
-  runtime.syncFromCurrentMediaState();
-  await new Promise((resolve) => setTimeout(resolve, 10));
-  assert.equal(paths.at(-1), null);
-  client.currentVideoPath = '/third.mkv';
+  current = '/first.mkv';
   runtime.syncFromCurrentMediaState();
   client.connected = false;
   runtime.syncFromCurrentMediaState();
-  assert.deepEqual(paths, ['/first.mkv', '/second.mkv', null, '/third.mkv', null]);
+  assert.deepEqual(paths, ['/first.mkv', null, '/first.mkv', null]);
+});
+
+test('a late startup media read cannot reopen a session after playback stops', async () => {
+  const paths: Array<string | null> = [];
+  let path: string | null = '/tmp/episode.mkv';
+  const runtime = createImmersionMediaRuntime({
+    getResolvedConfig: () => ({}),
+    defaultImmersionDbPath: '/tmp/default.db',
+    getTracker: () => ({ handleMediaChange: (value) => paths.push(value) }),
+    getMpvClient: () => ({ connected: true }),
+    getCurrentMediaPath: () => path,
+    getCurrentMediaTitle: () => null,
+    logDebug: () => {},
+    logInfo: () => {},
+  });
+
+  const seed = runtime.seedFromCurrentMedia();
+  path = null;
+  runtime.syncFromCurrentMediaState();
+  await seed;
+  assert.deepEqual(paths, [null]);
 });

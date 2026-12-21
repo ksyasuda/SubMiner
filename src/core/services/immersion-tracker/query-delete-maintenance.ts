@@ -1,4 +1,5 @@
 import { hasLiveOwner } from './session-owner';
+import { catalogChanged, pruneLibrary } from './library-schema';
 import type { DatabaseSync } from './sqlite';
 import { applyLifetimeRemovals, planLifetimeRemovals } from './lifetime';
 import { getRollupGroupsForSessions, refreshRollupsForGroupsInTransaction } from './maintenance';
@@ -250,8 +251,13 @@ export function deleteMaintenanceBatch(
         db.prepare(`DELETE FROM imm_lifetime_anime WHERE anime_id IN (${placeholders})`).run(
           ...chunk,
         );
+        db.prepare(`DELETE FROM library_bindings WHERE anime_id IN (${placeholders})`).run(
+          ...chunk,
+        );
         db.prepare(`DELETE FROM imm_anime WHERE anime_id IN (${placeholders})`).run(...chunk);
       });
+      pruneLibrary(db);
+      catalogChanged(db);
     }
 
     applyLexicalRemovals(db, lexicalRemovals);

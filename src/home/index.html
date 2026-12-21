@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'"
+    />
+    <title>SubMiner</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <button id="homeBrand" aria-label="SubMiner home">
+        <img src="icon.png" alt="" /><span>SubMiner</span>
+      </button>
+      <nav>
+        <button id="homeTab" aria-current="page">Home</button
+        ><button id="libraryTab">Library</button>
+        <button id="jellyfinTab" hidden>Jellyfin</button>
+        <button id="youtubeTab">YouTube</button>
+        <button id="statsTab">Stats</button>
+        <button id="settingsTab">Settings</button>
+      </nav>
+      <div id="sources">
+        <button data-action="open">Open video</button>
+        <button data-action="paste">Paste URL</button>
+      </div>
+    </header>
+    <main>
+      <section id="home">
+        <div id="hero"></div>
+        <div id="start" hidden>
+          <h1>Choose something to watch</h1>
+          <div>
+            <section>
+              <h2>Play one video</h2>
+              <p>Open a file, paste a link or browse YouTube.</p>
+              <button class="primary" data-action="open">Open video</button>
+              <button data-action="paste">Paste URL</button>
+            </section>
+            <section>
+              <h2 id="startTitle">Build a library</h2>
+              <p id="startText"></p>
+              <button class="primary" id="startAdd">Add folders</button>
+              <button class="primary" id="browse" hidden>Browse library</button>
+              <button id="jellyfin" data-action="jellyfin" hidden>Set up Jellyfin</button>
+            </section>
+          </div>
+        </div>
+        <section id="watching" aria-labelledby="watchingTitle" hidden>
+          <div class="row">
+            <h2 id="watchingTitle">Currently Watching</h2>
+            <button id="previous" aria-label="Previous shows">‹</button>
+            <button id="next" aria-label="More shows">›</button>
+          </div>
+          <div id="watchList"></div>
+        </section>
+        <section id="discover" aria-labelledby="discoverTitle" hidden>
+          <div class="row">
+            <h2 id="discoverTitle">Start something new</h2>
+            <button id="shuffle" hidden>Shuffle</button>
+          </div>
+          <div class="posters" id="picks"></div>
+        </section>
+      </section>
+      <section id="web" hidden>
+        <p id="webStatus" role="status"></p>
+        <button id="retry" hidden>Retry connection</button>
+      </section>
+      <section id="library" hidden>
+        <div class="row">
+          <h1>Library</h1>
+          <button id="foldersButton">Folders</button
+          ><button class="primary" id="add" data-action="add">＋ Add folders</button>
+        </div>
+        <div class="row tools">
+          <input
+            type="search"
+            id="search"
+            aria-label="Search library"
+            placeholder="Search titles"
+          />
+          <select id="kind" aria-label="Filter library">
+            <option value="">All titles</option>
+            <option value="anime">Anime</option>
+            <option value="live_action">Live action</option>
+            <option value="unknown">Unmatched</option>
+          </select>
+          <div id="posterSize" role="group" aria-label="Poster size">
+            <button value="small" title="Small posters" aria-label="Small posters"></button>
+            <button value="medium" title="Medium posters" aria-label="Medium posters"></button>
+            <button value="large" title="Large posters" aria-label="Large posters"></button>
+          </div>
+          <button id="scan" data-action="scan">Rescan</button>
+        </div>
+        <div id="preferences" hidden>
+          <label
+            ><input type="checkbox" id="online" /> Look up artwork, descriptions and episode
+            titles</label
+          >
+          <p>
+            Home reads local posters and NFO files first. Allow AniList and TMDB searches by show
+            title to fill in missing details.
+          </p>
+          <div class="list" id="folders"></div>
+          <p>Removing a folder leaves your files and watch history intact.</p>
+          <small>This product uses the TMDB API but is not endorsed or certified by TMDB.</small>
+        </div>
+        <div id="warnings" role="status"></div>
+        <div class="posters" id="grid"></div>
+        <div id="empty">
+          <h2>Add your video folders</h2>
+          <p>SubMiner finds episodes in subfolders and keeps this library up to date.</p>
+        </div>
+      </section>
+      <section id="details" aria-labelledby="showTitle" hidden>
+        <div class="row" id="matchTools">
+          <button id="detailsBack">← Back</button>
+          <button id="chooseMatch">Link metadata</button>
+          <button id="resetMatch" hidden>Use automatic match</button>
+        </div>
+        <div id="info">
+          <div id="artwork"></div>
+          <div>
+            <h1 id="showTitle"></h1>
+            <div id="showMeta"></div>
+            <button id="playShow" class="primary" hidden></button>
+            <p id="synopsis"></p>
+            <button id="more" aria-controls="synopsis" aria-expanded="false" hidden>
+              Read more
+            </button>
+          </div>
+        </div>
+        <div class="row" id="episodeTools">
+          <h2 id="episodeTitle">Episodes</h2>
+          <button id="linkEpisodes" hidden>Link episode titles</button>
+          <select id="season" hidden aria-label="Season"></select>
+        </div>
+        <div class="list" id="episodes"></div>
+      </section>
+    </main>
+    <footer><span id="status" role="status"></span><progress hidden></progress></footer>
+    <dialog id="picker">
+      <form method="dialog"><button aria-label="Close metadata search">✕</button></form>
+      <h2 id="pickerTitle">Link metadata</h2>
+      <p id="matchSource"></p>
+      <div id="episodeOptions" class="row" hidden>
+        <label
+          >TMDB season
+          <input
+            id="tmdbSeason"
+            type="number"
+            min="0"
+            max="9999"
+            value="1"
+            required
+            form="matchForm"
+        /></label>
+        <label
+          >Local episode 1 starts at
+          <input
+            id="firstEpisode"
+            type="number"
+            min="1"
+            max="9999"
+            value="1"
+            required
+            form="matchForm"
+        /></label>
+        <button id="resetEpisodes" hidden>Use automatic match</button>
+      </div>
+      <form class="row" id="matchForm">
+        <select id="provider" aria-label="Metadata source">
+          <option value="anilist">AniList</option>
+          <option value="tmdb">TMDB</option>
+        </select>
+        <input
+          required
+          type="search"
+          maxlength="256"
+          id="matchQuery"
+          aria-label="Search by title or ID"
+        />
+        <button class="primary" id="findMatch">Search</button>
+      </form>
+      <p role="status" id="matchStatus"></p>
+      <div class="list" id="matches"></div>
+    </dialog>
+    <dialog id="link">
+      <form method="dialog"><button aria-label="Close">✕</button></form>
+      <h2>Play a URL</h2>
+      <form id="address" class="row">
+        <input type="url" required id="url" placeholder="https://" aria-label="Video URL" /><button
+          class="primary"
+        >
+          Play
+        </button>
+      </form>
+    </dialog>
+    <div id="feedback" role="alert" hidden></div>
+  </body>
+</html>

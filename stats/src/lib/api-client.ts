@@ -49,8 +49,9 @@ async function fetchResponse(path: string, init?: RequestInit): Promise<Response
 async function fetchJson<Key extends keyof StatsJsonResponseMap>(
   _key: Key,
   path: string,
+  signal?: AbortSignal,
 ): Promise<StatsJsonResponseMap[Key]> {
-  const res = await fetchResponse(path);
+  const res = await fetchResponse(path, signal ? { signal } : undefined);
   return res.json() as Promise<StatsJsonResponseMap[Key]>;
 }
 
@@ -164,9 +165,10 @@ export const apiClient = {
   getMediaLibrary: () => fetchJson('mediaLibrary', '/api/stats/media'),
   getMediaDetail: (videoId: number) => fetchJson('mediaDetail', `/api/stats/media/${videoId}`),
   getAnimeLibrary: () => fetchJson('animeLibrary', '/api/stats/anime'),
-  getAnimeLibraryGroups: () => fetchJson('animeLibraryGroups', '/api/stats/anime/groups'),
-  getAnimeMergeRecommendations: () =>
-    fetchJson('animeMergeRecommendations', '/api/stats/anime/merge-recommendations'),
+  getAnimeLibraryGroups: (signal?: AbortSignal) =>
+    fetchJson('animeLibraryGroups', '/api/stats/anime/groups', signal),
+  getAnimeMergeRecommendations: (signal?: AbortSignal) =>
+    fetchJson('animeMergeRecommendations', '/api/stats/anime/merge-recommendations', signal),
   getAnimeDetail: (animeId: number) => fetchJson('animeDetail', `/api/stats/anime/${animeId}`),
   getAnimeWords: (animeId: number, limit = 50) =>
     fetchJson('animeWords', `/api/stats/anime/${animeId}/words?limit=${limit}`),
@@ -291,8 +293,8 @@ export const apiClient = {
     fetchJson('animeKnownWordsSummary', `/api/stats/anime/${animeId}/known-words-summary`),
   getMediaKnownWordsSummary: (videoId: number) =>
     fetchJson('mediaKnownWordsSummary', `/api/stats/media/${videoId}/known-words-summary`),
-  searchAnilist: (query: string) =>
-    fetchJson('anilistSearch', `/api/stats/anilist/search?q=${encodeURIComponent(query)}`),
+  searchAnilist: (query: string, signal?: AbortSignal) =>
+    fetchJson('anilistSearch', `/api/stats/anilist/search?q=${encodeURIComponent(query)}`, signal),
   reassignAnimeAnilist: async (animeId: number, info: StatsAnilistAssignment): Promise<void> => {
     await fetchResponse(`/api/stats/anime/${animeId}/anilist`, {
       method: 'PATCH',
@@ -300,8 +302,8 @@ export const apiClient = {
       body: JSON.stringify(info),
     });
   },
-  searchTmdb: (query: string) =>
-    fetchJson('tmdbSearch', `/api/stats/tmdb/search?q=${encodeURIComponent(query)}`),
+  searchTmdb: (query: string, signal?: AbortSignal) =>
+    fetchJson('tmdbSearch', `/api/stats/tmdb/search?q=${encodeURIComponent(query)}`, signal),
   reassignAnimeTmdb: async (animeId: number, info: StatsTmdbAssignment): Promise<void> => {
     await fetchResponse(`/api/stats/anime/${animeId}/tmdb`, {
       method: 'PATCH',

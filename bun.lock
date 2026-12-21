@@ -6,6 +6,7 @@
       "name": "subminer",
       "dependencies": {
         "@xhayper/discord-rpc": "^1.3.4",
+        "@xmldom/xmldom": "0.8.15",
         "axios": "^1.20.0",
         "commander": "^14.0.3",
         "electron-updater": "^6.8.9",

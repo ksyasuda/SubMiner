@@ -1043,6 +1043,7 @@
     "accessToken": "", // Optional explicit AniList access token override; leave empty to use locally stored token from setup.
     "characterDictionary": {
       "maxLoaded": 3, // Maximum number of most-recently-used anime snapshots included in the merged Yomitan character dictionary.
+      "maxCached": 10, // Maximum number of character snapshots kept on disk, including loaded shows. At least maxLoaded.
       "profileScope": "all", // Yomitan profile scope for character dictionary settings updates. Values: all | active
       "collapsibleSections": {
         "description": false, // Open the Description section by default in character dictionary glossary entries. Values: true | false
@@ -1098,7 +1099,11 @@
     "username": "", // Default Jellyfin username used during CLI login.
     "defaultLibraryId": "", // Optional default Jellyfin library ID for item listing.
     "remoteControlEnabled": true, // Enable Jellyfin remote cast control mode. Values: true | false
-    "remoteControlAutoConnect": true, // Auto-connect to the configured remote control target. Values: true | false
+    "remoteControlAutoConnect": true, // Allow Jellyfin discovery to start automatically after sign-in or at launch. Values: true | false
+    "autoCastToThisComputer": true, // When signed in, start discovery at launch and select this computer for playback in Home’s Jellyfin tab. Values: true | false
+    "homeLibraryIds": [
+      "*"
+    ], // Choose which Jellyfin libraries supply progress, next episodes and suggestions on Home. Leave all unchecked for local titles only.
     "autoAnnounce": false, // When enabled, automatically trigger remote announce/visibility check on websocket connect. Values: true | false
     "pullPictures": false, // Enable Jellyfin poster/icon fetching for launcher menus. Values: true | false
     "iconCacheDir": "/tmp/subminer-jellyfin-icons", // Directory used by launcher for cached Jellyfin poster icons.

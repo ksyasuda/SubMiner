@@ -1648,8 +1648,13 @@ export function launchAppStartDetached(appPath: string, logLevel: LogLevel): voi
   launchAppCommandDetached(appPath, startArgs, logLevel, 'start');
 }
 
-export function launchAppBackgroundDetached(appPath: string, logLevel: LogLevel): void {
+export function launchAppBackgroundDetached(
+  appPath: string,
+  logLevel: LogLevel,
+  openHome = true,
+): void {
   const startArgs = ['--start', '--background'];
+  if (!openHome) startArgs.push('--no-home');
   if (shouldForwardLogLevel(logLevel)) startArgs.push('--log-level', logLevel);
   launchAppCommandDetached(appPath, startArgs, logLevel, 'app', {
     [BACKGROUND_CHILD_ENV]: '1',

@@ -288,8 +288,8 @@ function getTrendSessionRows(
 }
 
 /**
- * Finished videos and the last day each was watched. `imm_videos.watched` has no
- * timestamp, so a video counts once, on the day of its last recorded activity.
+ * Count each finished video once on the day of its last recorded activity,
+ * even if the user marked it watched on a different day.
  */
 function getFinishedVideoDays(db: DatabaseSync): Array<{ videoId: number; epochDay: number }> {
   return db

@@ -5,6 +5,38 @@ import * as path from 'node:path';
 import { createResolveContext } from './context';
 import { applyIntegrationConfig } from './integrations';
 
+test('configured Jellyfin defaults to automatic casting and respects an opt-out', () => {
+  for (const value of [undefined, false, true]) {
+    const { context } = createResolveContext({
+      jellyfin: {
+        enabled: true,
+        serverUrl: 'https://media.example',
+        autoCastToThisComputer: value,
+      },
+    });
+    applyIntegrationConfig(context);
+    assert.equal(context.resolved.jellyfin.autoCastToThisComputer, value ?? true);
+  }
+});
+
+test('Jellyfin Home distinguishes all libraries, an explicit selection and no libraries', () => {
+  const cases: [string[] | undefined, string[], boolean][] = [
+    [undefined, ['*'], false],
+    [['anime', 'films', 'anime'], ['anime', 'films'], false],
+    [[], [], false],
+    [['*', 'films'], ['*'], true],
+  ];
+  for (const [homeLibraryIds, expected, shouldWarn] of cases) {
+    const { context, warnings } = createResolveContext({ jellyfin: { homeLibraryIds } });
+    applyIntegrationConfig(context);
+    assert.deepEqual(context.resolved.jellyfin.homeLibraryIds, expected);
+    assert.equal(
+      warnings.some((w) => w.path === 'jellyfin.homeLibraryIds'),
+      shouldWarn,
+    );
+  }
+});
+
 test('jellyfin directPlayContainers are normalized', () => {
   const { context } = createResolveContext({
     jellyfin: {
@@ -93,6 +125,24 @@ test('discordPresence invalid values warn and keep defaults', () => {
   assert.ok(warnedPaths.includes('discordPresence.debounceMs'));
 });
 
+test('character snapshot capacity defaults to ten and always fits the loaded shows', () => {
+  for (const [maxCached, expected] of [
+    [undefined, 10],
+    [2, 3],
+    [15, 15],
+  ] as const) {
+    const { context, warnings } = createResolveContext({
+      anilist: { characterDictionary: { maxCached } },
+    });
+    applyIntegrationConfig(context);
+    assert.equal(context.resolved.anilist.characterDictionary.maxCached, expected);
+    assert.equal(
+      warnings.some((warning) => warning.path === 'anilist.characterDictionary.maxCached'),
+      maxCached === 2,
+    );
+  }
+});
+
 test('anilist character dictionary fields are parsed, clamped, and enum-validated', () => {
   const { context, warnings } = createResolveContext({
     anilist: {
@@ -111,6 +161,7 @@ test('anilist character dictionary fields are parsed, clamped, and enum-validate
   applyIntegrationConfig(context);
 
   assert.equal(context.resolved.anilist.characterDictionary.maxLoaded, 20);
+  assert.equal(context.resolved.anilist.characterDictionary.maxCached, 20);
   assert.equal(context.resolved.anilist.characterDictionary.profileScope, 'all');
   assert.equal(context.resolved.anilist.characterDictionary.collapsibleSections.description, true);
   assert.equal(

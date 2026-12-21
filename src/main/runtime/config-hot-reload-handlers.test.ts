@@ -16,6 +16,7 @@ test('createConfigHotReloadAppliedHandler runs all hot-reload effects', () => {
   const sessionBindingWarnings: string[][] = [];
 
   const applyHotReload = createConfigHotReloadAppliedHandler({
+    refreshJellyfin: () => calls.push('refresh:jellyfin'),
     setKeybindings: () => calls.push('set:keybindings'),
     setSessionBindings: (_sessionBindings, warnings) => {
       calls.push('set:session-bindings');
@@ -33,6 +34,7 @@ test('createConfigHotReloadAppliedHandler runs all hot-reload effects', () => {
   applyHotReload(
     {
       hotReloadFields: [
+        'jellyfin.serverUrl',
         'shortcuts',
         'secondarySub.defaultMode',
         'ankiConnect.ai',
@@ -43,6 +45,7 @@ test('createConfigHotReloadAppliedHandler runs all hot-reload effects', () => {
     config,
   );
 
+  assert.ok(calls.includes('refresh:jellyfin'));
   assert.ok(calls.includes('set:keybindings'));
   assert.ok(calls.includes('set:session-bindings'));
   assert.ok(calls.includes('refresh:shortcuts'));

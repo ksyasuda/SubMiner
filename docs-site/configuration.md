@@ -10,7 +10,7 @@ outline: [2, 3]
 import { withBase } from 'vitepress';
 </script>
 
-Most SubMiner settings are available in the [Settings window](#settings) and saved in `config.jsonc`. Start with [common settings](/common-settings) for short examples. [Dictionary settings](/dictionaries) and [sync devices](/sync#sync-window) are managed separately.
+Most SubMiner settings are available in [Settings](#settings) and saved in `config.jsonc`. Start with [common settings](/common-settings) for short examples. [Dictionary settings](/dictionaries) and [sync devices](/sync#sync-window) are managed separately.
 
 ## Config file {#configuration-file}
 
@@ -39,9 +39,9 @@ If the target file exists, SubMiner asks before backing it up and overwriting it
 
 A syntax error in the file stops startup with a message that names the file. A valid file with a bad value logs a warning and uses the default for that key. On macOS, these warnings also open a dialog.
 
-## Settings window {#settings}
+## Settings {#settings}
 
-Open it from the tray menu, with `subminer settings`, or with the app's `--settings` flag. Options are grouped by task (Appearance, Behavior, Mining & Anki, Input, Integrations, Tracking & App, Advanced) rather than by config block, but each field saves to its normal `config.jsonc` path.
+Choose **Settings** in [Home](/usage#desktop-home) to open it in a tab. To open a separate window, use the tray menu, `subminer settings`, or the app's `--settings` flag. Options are grouped by task (Appearance, Behavior, Mining & Anki, Input, Integrations, Tracking & App, Advanced) and each field saves to its normal `config.jsonc` path.
 
 - Saving keeps your comments, trailing commas, and unrelated keys. Resetting a field removes its key so the default applies.
 - Each field is tagged **Live** or **Restart**. After saving, a banner lists any sections that need a restart.
@@ -57,6 +57,8 @@ These apply live:
 - `subtitleStyle`, `subtitleSidebar`, `subtitleSelection`, `subtitleFilter`, `keybindings`, `shortcuts`
 - `logging.level`, `logging.rotation`, `logging.files`
 - `secondarySub.defaultMode`, `youtube.primarySubLanguages`, `youtube.subtitleSource`
+- `jellyfin.enabled` and `jellyfin.serverUrl` refresh the Jellyfin tab in Home.
+- `jellyfin.homeLibraryIds` refreshes Jellyfin titles on Home without interrupting the Jellyfin tab.
 - `mpv.aniskipEnabled`, `mpv.aniskipButtonKey`, `stats.toggleKey`, `stats.markWatchedKey`
 - `ankiConnect.deck`, `ankiConnect.fields.*`, `ankiConnect.behavior.autoUpdateNewCards`
 - `ankiConnect.media.normalizeAudio`, `media.mirrorMpvVolume`, `media.reviewTiming`
@@ -135,7 +137,7 @@ Warmups load components in the background at startup. Turn one off to load it on
 | `startupWarmups.mecab`                 | `true`  | Load the MeCab tokenizer                                                      |
 | `startupWarmups.yomitanExtension`      | `true`  | Load the Yomitan extension                                                    |
 | `startupWarmups.subtitleDictionaries`  | `true`  | Load the JLPT and frequency dictionaries                                      |
-| `startupWarmups.jellyfinRemoteSession` | `false` | Connect the Jellyfin remote session (also needs Jellyfin remote auto-connect) |
+| `startupWarmups.jellyfinRemoteSession` | `false` | Start discovery even when automatic casting in Home is off                    |
 
 ### WebSocket server
 
@@ -497,7 +499,7 @@ Subtitle search that needs no account or key. It does need `xz` on your `PATH`. 
 
 ### TMDB
 
-Posters, synopses, and show grouping for live-action titles in the stats [Library](/immersion-tracking). Release builds include a TMDB key, so you only need your own to use your own quota or when running from source. Get one free under **Settings > API** on [themoviedb.org](https://www.themoviedb.org/settings/api). Either the API key or the read access token works.
+Posters, synopses and grouping for live-action titles in the Stats [Library](/immersion-tracking), plus missing episode names for anime and live action in [Home](/usage#build-a-local-library). Release builds include a TMDB key, so you only need your own to use your own quota or when running from source. Get one free under **Settings > API** on [themoviedb.org](https://www.themoviedb.org/settings/api). Either the API key or the read access token works.
 
 | Key                  | Default | What it does                                               |
 | -------------------- | ------- | ---------------------------------------------------------- |
@@ -542,6 +544,7 @@ Updates your AniList watch progress after an episode, and controls the character
 | `anilist.enabled`                                                      | `false` | Enable progress updates                                       |
 | `anilist.accessToken`                                                  | `""`    | Token override. Empty uses the token saved during login       |
 | `anilist.characterDictionary.maxLoaded`                                | `3`     | How many recent shows stay in the merged character dictionary |
+| `anilist.characterDictionary.maxCached`                                | `10`    | Shows cached on disk, including loaded shows (≥ `maxLoaded`)  |
 | `anilist.characterDictionary.collapsibleSections.description`          | `false` | Open the Description section by default                       |
 | `anilist.characterDictionary.collapsibleSections.characterInformation` | `false` | Open the Character Information section by default             |
 | `anilist.characterDictionary.collapsibleSections.voicedBy`             | `false` | Open the Voiced by section by default                         |
@@ -566,7 +569,9 @@ Log in to a Jellyfin server, browse libraries, and play or cast to SubMiner. Log
 | `jellyfin.serverUrl`                   | `""`                             | Server URL, for example `http://localhost:8096`                                                                          |
 | `jellyfin.username`                    | `""`                             | Default username for `subminer jellyfin -l`                                                                              |
 | `jellyfin.remoteControlEnabled`        | `true`                           | Let Jellyfin apps cast to SubMiner                                                                                       |
-| `jellyfin.remoteControlAutoConnect`    | `true`                           | Connect the cast session on startup (also needs `startupWarmups.jellyfinRemoteSession`)                                  |
+| `jellyfin.remoteControlAutoConnect`    | `true`                           | Allow automatic discovery at startup and after sign-in                                                                  |
+| `jellyfin.autoCastToThisComputer`      | `true`                           | When signed in, start discovery at launch and select this computer in Home’s Jellyfin tab                                |
+| `jellyfin.homeLibraryIds`              | `["*"]`                          | Show all Jellyfin libraries on Home, list selected library IDs, or use `[]` for local titles only                           |
 | `jellyfin.autoAnnounce`                | `false`                          | Announce SubMiner as a cast target on connect                                                                            |
 | `jellyfin.pullPictures`                | `false`                          | Fetch posters for launcher pickers                                                                                       |
 | `jellyfin.iconCacheDir`                | `"/tmp/subminer-jellyfin-icons"` | Poster cache folder                                                                                                      |

@@ -65,6 +65,7 @@ export interface AnilistCharacterDictionaryCollapsibleSectionsConfig {
 
 export interface AnilistCharacterDictionaryConfig {
   maxLoaded?: number;
+  maxCached?: number;
   profileScope?: AnilistCharacterDictionaryProfileScope;
   collapsibleSections?: AnilistCharacterDictionaryCollapsibleSectionsConfig;
 }
@@ -87,6 +88,8 @@ export interface JellyfinConfig {
   defaultLibraryId?: string;
   remoteControlEnabled?: boolean;
   remoteControlAutoConnect?: boolean;
+  autoCastToThisComputer?: boolean;
+  homeLibraryIds?: string[];
   autoAnnounce?: boolean;
   pullPictures?: boolean;
   iconCacheDir?: string;

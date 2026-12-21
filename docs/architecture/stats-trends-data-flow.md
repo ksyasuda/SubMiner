@@ -29,7 +29,7 @@ to [storage](./stats-storage-and-sync.md) so `TrendsTab` can render from one req
   - `watchTimeByDayHour`, attributed to the hour each session started
 - rollup word counts and session metrics share one session query per request (`getTrendSessionRows`), so the per-session display-word count runs once instead of once per rollup query
 - `imm_videos.watched`-backed:
-  - finished episodes count each watched video once, on the last day it has a rollup, since the flag has no timestamp
+  - finished episodes count each watched video once, on the last day it has a rollup, even if marked watched on another day
 - vocabulary-backed:
   - `getNewWordFirstSeenRows` folds `imm_words` rows into dictionary words first, because the table is unique on (headword, word, reading) and stores each conjugation separately
   - the aggregate scans every word, so it is cached per connection until `total_changes()` or `PRAGMA data_version` moves

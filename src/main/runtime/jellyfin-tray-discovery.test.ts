@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   clearJellyfinAuthSessionAndRefreshTray,
+  createJellyfinTrayDiscovery,
   isJellyfinConfiguredForTray,
   toggleJellyfinDiscoveryFromTray,
 } from './jellyfin-tray-discovery';
@@ -170,9 +171,10 @@ test('starts explicit discovery and reports pending visibility from tray', async
 
 test('stops active discovery from tray', async () => {
   const calls: string[] = [];
+  const session = { advertiseNow: async () => true };
 
   await toggleJellyfinDiscoveryFromTray({
-    getRemoteSession: () => ({ advertiseNow: async () => true }),
+    getRemoteSession: () => session,
     stopRemoteSession: () => calls.push('stop'),
     startRemoteSession: async () => {
       calls.push('start');
@@ -264,6 +266,37 @@ test('uses unchecked tray state to stop discovery without visibility probing', a
     'osd:Jellyfin discovery stopped',
     'refresh',
   ]);
+});
+
+test('a superseded visibility check cannot restart discovery or undo a later pause', async () => {
+  const calls: string[] = [];
+  let probes = 0;
+  const session = { advertiseNow: async () => ++probes === 2 };
+  let active = true;
+  const discovery = createJellyfinTrayDiscovery(() => ({
+    getRemoteSession: () => (active ? session : null),
+    stopRemoteSession: () => {
+      active = false;
+      calls.push('stop');
+    },
+    startRemoteSession: async () => {
+      active = true;
+      calls.push('start');
+    },
+    refreshTrayMenu: () => {},
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+    showMpvOsd: (message) => calls.push(message),
+  }));
+
+  // The second probe succeeds on the same session before the first can restart it.
+  await Promise.all([discovery.toggle(true), discovery.toggle(true)]);
+  assert.deepEqual(calls, []);
+  await Promise.all([discovery.toggle(true), discovery.toggle(false)]);
+  assert.equal(discovery.isPaused(), true);
+  assert.deepEqual(calls, ['stop', 'Jellyfin discovery stopped']);
+  await discovery.toggle(true);
+  assert.equal(discovery.isPaused(), false);
+  assert.equal(active, true);
 });
 
 test('restarts active discovery when current session is not visible', async () => {

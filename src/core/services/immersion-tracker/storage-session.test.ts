@@ -82,6 +82,36 @@ test('applyPragmas installs the busy timeout before WAL negotiation', () => {
   ]);
 });
 
+test('schema version is read under a writer lock shared by competing startups', () => {
+  const dbPath = makeDbPath();
+  const db = new Database(dbPath);
+  const other = new Database(dbPath);
+  try {
+    applyPragmas(db);
+    applyPragmas(other);
+    other.exec('PRAGMA busy_timeout = 0');
+    let contended = false;
+    ensureSchema({
+      prepare(sql) {
+        if (sql.includes('FROM imm_schema_version')) {
+          assert.throws(() => ensureSchema(other), /locked|busy/i);
+          contended = true;
+        }
+        return db.prepare(sql);
+      },
+      exec: (sql) => db.exec(sql),
+      close: () => db.close(),
+    });
+    assert.ok(contended);
+    ensureSchema(other);
+    assert.ok(other.prepare('SELECT 1 FROM pragma_foreign_keys WHERE foreign_keys=1').get());
+  } finally {
+    other.close();
+    db.close();
+    cleanupDbPath(dbPath);
+  }
+});
+
 test('ensureSchema adds manual assignment locks when upgrading the previous schema', () => {
   const dbPath = makeDbPath();
   const db = new Database(dbPath);
@@ -1298,7 +1328,6 @@ test('youtube videos can be regrouped under a shared channel anime identity', ()
       uploaderId: '@channelname',
       uploaderUrl: 'https://www.youtube.com/@channelname',
       description: null,
-      metadataJson: '{"id":"video-1"}',
     });
     linkYoutubeVideoToAnimeRecord(db, secondVideoId, {
       youtubeVideoId: 'video-2',
@@ -1313,7 +1342,6 @@ test('youtube videos can be regrouped under a shared channel anime identity', ()
       uploaderId: '@channelname',
       uploaderUrl: 'https://www.youtube.com/@channelname',
       description: null,
-      metadataJson: '{"id":"video-2"}',
     });
 
     const animeRows = db.prepare('SELECT anime_id, canonical_title FROM imm_anime').all() as Array<{
@@ -1381,7 +1409,6 @@ test('youtube channel relinking preserves a locked manual assignment', () => {
       uploaderId: null,
       uploaderUrl: null,
       description: null,
-      metadataJson: null,
     });
 
     assert.equal(linkedAnimeId, manualAnimeId);

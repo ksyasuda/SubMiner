@@ -21,14 +21,20 @@ test('idle cleanup resumes after interruption, preserves counters and persists t
     applyPragmas(db);
     ensureSchema(db);
     db.exec(`
-      INSERT INTO imm_videos(video_id,video_key,canonical_title,source_type,duration_ms)
-        VALUES(1,'local:/test','test',1,0);
+      UPDATE imm_schema_version SET schema_version=29;
+      DROP TABLE imm_archived_daily;
+      DROP TABLE imm_archived_sessions;
+      DROP TABLE imm_archived_monthly;
+      INSERT INTO home_folders(path) VALUES('/library');
+      INSERT INTO imm_videos(video_id,video_key,canonical_title,source_type,duration_ms,watched,watched_updated_at_ms)
+        VALUES(1,'local:/test','test',1,0,1,1700);
       INSERT INTO imm_sessions(session_id,session_uuid,video_id,started_at_ms,status,lookup_count,lookup_hits)
         VALUES(1,'session',1,1000,1,12000,3000);
       INSERT INTO imm_session_events(session_id,ts_ms,event_type) VALUES(1,1010,9),(1,1020,4);
       WITH RECURSIVE samples(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM samples WHERE i<12000)
         INSERT INTO imm_session_events(session_id,ts_ms,event_type) SELECT 1,i,3 FROM samples;
     `);
+    ensureSchema(db);
     const { signal } = new AbortController();
     const owner = holdPlaybackOwner(file);
     try {
@@ -68,6 +74,10 @@ test('idle cleanup resumes after interruption, preserves counters and persists t
     assert.equal(await runCompactionWorker(file, 0, signal), true);
     db = new Database(file);
     assert.equal(cleanupPending(db), false);
+    assert.ok(db.prepare("SELECT 1 FROM home_folders WHERE path='/library'").get());
+    assert.ok(
+      db.prepare('SELECT 1 FROM imm_videos WHERE watched=1 AND watched_updated_at_ms=1700').get(),
+    );
     assert.equal(count(), 0);
     assert.ok(
       db.prepare('SELECT 1 FROM imm_sessions WHERE lookup_count=12000 AND lookup_hits=3000').get(),

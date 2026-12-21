@@ -29,6 +29,11 @@ together. The [trends guide](./stats-trends-data-flow.md) explains chart aggrega
 - [Tracker startup](../../src/core/services/immersion-tracker-service.ts) opens storage,
   prepares statements and reconciles interrupted sessions. [Storage](../../src/core/services/immersion-tracker/storage.ts)
   owns `ensureSchema`, `imm_schema_version`, indexes, upgrade steps and queued writes.
+  Schema setup takes a SQLite writer lock before reading the version. Keep upgrades,
+  repairs and the version marker in that transaction. Table rebuilds rely on the
+  outer scope to disable foreign key cascades and restore the connection setting.
+  Startup checks for interrupted event copies even on current databases. If both
+  histories use the same session and event ID, recovery stops with both tables intact.
   Check both a fresh database and an upgrade with existing records. Revisit snapshot
   compatibility when changing columns used by sync.
 - [Retention](../../src/core/services/immersion-tracker/maintenance.ts) prunes raw events,
@@ -44,7 +49,7 @@ together. The [trends guide](./stats-trends-data-flow.md) explains chart aggrega
 
 ## Stats compaction
 
-Schema 29 keeps automatic known-word totals in session and telemetry rows. Sync skips
+Schema 30 keeps automatic known-word totals in session and telemetry rows. Sync skips
 type 3 events, including snapshots from peers still cleaning up. The indexed rows and
 a pending flag in `imm_rollup_state` let [compaction](../../src/core/services/immersion-tracker/compaction.ts)
 resume after any batch or before the final vacuum. The same table stores successful
@@ -54,8 +59,8 @@ The [launcher probe](../../launcher/stats-migration.ts) invokes the headless app
 through `--sync-cli migrate-stats` for cold playback. Failure warns and allows playback.
 Explicit cancellation stops the launch. Desktop and daemon trackers start an
 [idle child process](../../src/core/services/immersion-tracker/idle-compaction.ts)
-after five minutes without a session. Disconnect ends playback immediately. Brief
-path clears during playlist changes have a 500 ms grace period. Raw retention waits
+after five minutes without a session. Disconnects and path clears end the session
+immediately, including when mpv reloads the same file. Raw retention waits
 until legacy lookup rows are gone so it cannot bypass batched deletion on startup.
 
 Playback, dashboard edits, local sync and shutdown can terminate the child during a
@@ -65,7 +70,7 @@ lifetime summaries commit together with the affected daily and monthly totals.
 
 [Retention](../../src/core/services/immersion-tracker/rollup-archive.ts) moves
 expired counters into `imm_archived_daily` and then `imm_archived_monthly` as
-daily history expires. Each counter contributes once. Schema 29 infers older
+daily history expires. Each counter contributes once. Schema 30 infers older
 history from saved totals and retained sessions. Early schema 29 databases
 with only a daily archive keep their counters while setup adds missing
 columns and fills gaps once. Repairing historical totals queues a rebuild
@@ -152,6 +157,23 @@ check suppresses further checks for a day only when compaction was unnecessary.
 
 ## Library identity
 
+Home and Stats share a [catalog](../../src/core/services/immersion-tracker/library-catalog.ts)
+in the tracker database. [Migration](../../src/core/services/immersion-tracker/library-migration.ts)
+imports the legacy Home cache in the tracker upgrade transaction. If the cache
+is in a separate file, migration holds its writer lock until the tracker commits
+and only then retires the old tables. Home keeps its folder and file index in
+`home_*`. On Windows, schema initialization creates a case-insensitive
+path index even when Stats opens the database first. The `library_*` tables hold series and season matches, local episode
+titles, poster references and bindings to Stats entries. Home checks `library_revision`
+inside the write transaction before publishing scan results or background lookups.
+Home reuses parsed files after concurrent Stats edits and discards stale lookups
+when the corresponding match or season link has changed. Stats polls
+`/api/stats/library-version` while the library is visible. Republishing identical
+Stats metadata and poster hashes leaves the revision unchanged.
+Provider cover downloads, including retries from synced records, require HTTPS on
+an AniList subdomain or `image.tmdb.org`. Images must be JPEG, PNG or WebP, at most
+10 MiB, and cannot redirect.
+
 `imm_videos`, `imm_media_art` and `imm_youtube_videos` hold media metadata.
 Keep identity aliases and merge recommendations in the storage domain.
 [Franchise grouping](../../src/core/services/immersion-tracker/query-library-groups.ts)
@@ -166,6 +188,21 @@ staleness window. Failed fetches preserve cached relations.
 value joins the franchise containing that AniList ID.
 
 ## Synchronization
+
+[Snapshot creation](../../src/core/services/stats-sync/shared.ts) stages a copy beside
+the destination, fills missing watched descriptions and removes Home and catalog
+tables before publishing it by rename. Both peers must use the same schema.
+Schema 29 records the latest completion or explicit clear in `imm_videos.watched_updated_at_ms`.
+The latest decision wins during sync, with clears winning ties. A partial session
+that starts after a completion is a rewatch, even if retention removed the original
+session. Older records have no decision time. They keep the watched flag from
+either machine and use retained sessions and the earliest lifetime start as clues.
+Sync preserves that start in `imm_videos.legacy_first_watched_ms` even when all
+source sessions expired, without creating a lifetime summary on the receiving device.
+Home ignores playback positions below one second unless a watched decision covers
+the session. This keeps an accidental reopen from replacing a rewatch checkpoint.
+`imm_watching_dismissals` syncs the latest hide or undo decision per series.
+The session UUID ties each decision to playback across different local paths.
 
 [CLI bindings](../../src/main/sync-cli.ts) and the [sync assembly](../../src/main/assemblies/sync.ts)
 connect the UI and scheduler to [the sync flow](../../src/core/services/stats-sync/sync-flow.ts).
