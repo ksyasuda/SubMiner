@@ -99,21 +99,22 @@ export async function webLogin(target: Target, abort: AbortSignal, request = fet
   async function credentials(serverId: string, id: string, token: string, deviceId: string) {
     if (!id || !serverId || !token || (userId && userId !== id))
       throw new Error('Unexpected Jellyfin session');
+    const authorization = createAuthorizationHeader(webClient, token);
+    const lookup = (signal: AbortSignal) => findCastPlayer(target, authorization, signal, request);
+    const castPlayerId = await lookup(abort);
     return {
-      deviceId,
-      castPlayerId: await findCastPlayer(
-        target,
-        createAuthorizationHeader(webClient, token),
-        abort,
-        request,
-      ),
-      server: {
-        Id: serverId,
-        UserId: id,
-        AccessToken: token,
-        ManualAddress: base,
-        LastConnectionMode: 2,
-        DateLastAccessed: Date.now(),
+      retryCast: target.castSession && userId && !castPlayerId ? lookup : undefined,
+      login: {
+        deviceId,
+        castPlayerId,
+        server: {
+          Id: serverId,
+          UserId: id,
+          AccessToken: token,
+          ManualAddress: base,
+          LastConnectionMode: 2,
+          DateLastAccessed: Date.now(),
+        },
       },
     };
   }
@@ -127,12 +128,7 @@ export async function webLogin(target: Target, abort: AbortSignal, request = fet
     const user = (await me.json()) as { ServerId: string; Id: string };
     // Jellyfin Web excludes its own device ID from the cast menu, even
     // when it shares the app's token instead of using Quick Connect.
-    return credentials(
-      user.ServerId,
-      user.Id,
-      accessToken,
-      target.castSession ? webClient.deviceId : client.deviceId,
-    );
+    return credentials(user.ServerId, user.Id, accessToken, webClient.deviceId);
   }
   if (!init.ok) throw new Error('Could not start Jellyfin Quick Connect');
   const challenge = (await init.json()) as { Code: string; Secret: string };
@@ -159,4 +155,5 @@ export async function webLogin(target: Target, abort: AbortSignal, request = fet
   return credentials(login.ServerId, login.User.Id, login.AccessToken, webClient.deviceId);
 }
 
-export type WebLogin = Awaited<ReturnType<typeof webLogin>>;
+export type WebSession = NonNullable<Awaited<ReturnType<typeof webLogin>>>;
+export type WebLogin = WebSession['login'] | null;

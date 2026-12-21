@@ -1074,19 +1074,9 @@ export function createPlaybackAssembly(deps: PlaybackAssemblyDeps) {
           }
           return startupWarmups.subtitleDictionaries;
         },
-        shouldWarmupJellyfinRemoteSession: () => {
-          const { jellyfin, startupWarmups } = configService.getConfig();
-          return Boolean(
-            jellyfin.serverUrl &&
-            (jellyfin.autoCastToThisComputer ||
-              (!startupWarmups.lowPowerMode && startupWarmups.jellyfinRemoteSession)),
-          );
-        },
         shouldAutoConnectJellyfinRemote: () => {
           const jellyfin = configService.getConfig().jellyfin;
-          return (
-            jellyfin.enabled && jellyfin.remoteControlEnabled && jellyfin.remoteControlAutoConnect
-          );
+          return jellyfin.enabled && Boolean(jellyfin.serverUrl) && jellyfin.castingMode !== 'off';
         },
         startJellyfinRemoteSession: () => jellyfin.startJellyfinRemoteSession(),
         logDebug: (message) => logger.debug(message),

@@ -182,7 +182,6 @@ export function applyCoreDomainConfig(context: ResolveContext): void {
       'mecab',
       'yomitanExtension',
       'subtitleDictionaries',
-      'jellyfinRemoteSession',
     ] as const;
 
     for (const key of startupWarmupBooleanKeys) {

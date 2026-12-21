@@ -142,7 +142,6 @@ function createDefaultMpvFixture() {
         shouldWarmupMecab: () => false,
         shouldWarmupYomitanExtension: () => false,
         shouldWarmupSubtitleDictionaries: () => false,
-        shouldWarmupJellyfinRemoteSession: () => false,
         shouldAutoConnectJellyfinRemote: () => false,
         startJellyfinRemoteSession: async () => {},
       },

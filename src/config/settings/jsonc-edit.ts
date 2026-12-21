@@ -281,6 +281,20 @@ export function applyConfigSettingsPatchToContent(
 
   try {
     for (const operation of options.operations) {
+      // Reset must restore the default even if an older file opted out of casting.
+      if (operation.path === 'jellyfin.castingMode') {
+        const current = parseRawConfig(content);
+        for (const path of [
+          'jellyfin.remoteControlEnabled',
+          'jellyfin.remoteControlAutoConnect',
+          'jellyfin.autoCastToThisComputer',
+          'startupWarmups.jellyfinRemoteSession',
+        ]) {
+          if (getConfigValueAtPath(current, path) !== undefined) {
+            content = applySingleOperation(content, { op: 'reset', path });
+          }
+        }
+      }
       content = applySingleOperation(content, operation);
     }
 

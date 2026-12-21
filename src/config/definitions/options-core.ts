@@ -671,12 +671,6 @@ export function buildCoreConfigOptionRegistry(
       description: 'Warm up subtitle dictionaries at startup.',
     },
     {
-      path: 'startupWarmups.jellyfinRemoteSession',
-      kind: 'boolean',
-      defaultValue: defaultConfig.startupWarmups.jellyfinRemoteSession,
-      description: 'Warm up Jellyfin remote session at startup.',
-    },
-    {
       path: 'updates.enabled',
       kind: 'boolean',
       defaultValue: defaultConfig.updates.enabled,

@@ -1,6 +1,7 @@
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { MPV_LAUNCH_MODE_VALUES, parseMpvLaunchMode } from '../../shared/mpv-launch-mode';
+import { JELLYFIN_CASTING_MODES, type JellyfinCastingMode } from '../../types/integrations';
 import { ResolveContext } from './context';
 import { asBoolean, asNumber, asString, isObject } from './shared';
 
@@ -13,6 +14,35 @@ function normalizeExternalProfilePath(value: string): string {
     return path.join(os.homedir(), trimmed.slice(2));
   }
   return trimmed;
+}
+
+function resolveCastingMode({ src, resolved, warn }: ResolveContext): JellyfinCastingMode {
+  const jellyfin = isObject(src.jellyfin) ? src.jellyfin : {};
+  const mode = JELLYFIN_CASTING_MODES.find((value) => value === jellyfin.castingMode);
+  if (mode) return mode;
+
+  // Preserve the effective startup behavior of older configurations, including
+  // low-power mode suppressing the optional discovery-only warmup.
+  const warmups = isObject(src.startupWarmups) ? src.startupWarmups : {};
+  const discovery = warmups.jellyfinRemoteSession;
+  if (discovery !== undefined && typeof discovery !== 'boolean') {
+    warn('startupWarmups.jellyfinRemoteSession', discovery, false, 'Expected boolean.');
+  }
+  let fallback = resolved.jellyfin.castingMode;
+  if (jellyfin.remoteControlEnabled === false || jellyfin.remoteControlAutoConnect === false) {
+    fallback = 'off';
+  } else if (jellyfin.autoCastToThisComputer === false) {
+    fallback = discovery === true && warmups.lowPowerMode !== true ? 'discovery' : 'off';
+  }
+  if (jellyfin.castingMode !== undefined) {
+    warn(
+      'jellyfin.castingMode',
+      jellyfin.castingMode,
+      fallback,
+      'Expected off, discovery or auto.',
+    );
+  }
+  return fallback;
 }
 
 export function applyIntegrationConfig(context: ResolveContext): void {
@@ -328,6 +358,7 @@ export function applyIntegrationConfig(context: ResolveContext): void {
     warn('mpv', src.mpv, resolved.mpv, 'Expected object.');
   }
 
+  resolved.jellyfin.castingMode = resolveCastingMode(context);
   if (isObject(src.jellyfin)) {
     const enabled = asBoolean(src.jellyfin.enabled);
     if (enabled !== undefined) {
@@ -357,14 +388,7 @@ export function applyIntegrationConfig(context: ResolveContext): void {
       }
     }
 
-    const booleanKeys = [
-      'remoteControlEnabled',
-      'remoteControlAutoConnect',
-      'autoCastToThisComputer',
-      'autoAnnounce',
-      'directPlayPreferred',
-      'pullPictures',
-    ] as const;
+    const booleanKeys = ['autoAnnounce', 'directPlayPreferred', 'pullPictures'] as const;
     for (const key of booleanKeys) {
       const value = asBoolean(src.jellyfin[key]);
       if (value !== undefined) {

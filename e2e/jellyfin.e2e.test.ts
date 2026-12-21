@@ -68,7 +68,7 @@ test(
         jellyfin: {
           enabled: true,
           serverUrl: jellyfin.url,
-          remoteControlEnabled: false,
+          castingMode: 'off',
           episodePlaylist: { enabled: true, maxEpisodes: 3 },
         },
       },

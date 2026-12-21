@@ -10,5 +10,21 @@ if (process.isMainFrame) {
     if (login.castPlayerId) localStorage.setItem('autocastPlayerId', login.castPlayerId);
     localStorage.setItem('enableAutoLogin', 'true');
     localStorage.setItem('jellyfin_credentials', JSON.stringify({ Servers: [login.server] }));
+    // Jellyfin Web reads the default player on sign-in or reload. Leave an
+    // existing cast or local playback alone if discovery finished late.
+    ipcRenderer.once('home:jellyfin-cast', (_, playerId: string) => {
+      if (
+        localStorage.getItem('autocastPlayerId') ||
+        document.querySelector(
+          '.castButton-active, [aria-controls="app-remote-play-active-menu"]',
+        ) ||
+        Array.from(document.querySelectorAll<HTMLMediaElement>('video, audio')).some(
+          (media) => !media.paused,
+        )
+      )
+        return;
+      localStorage.setItem('autocastPlayerId', playerId);
+      location.reload();
+    });
   }
 }

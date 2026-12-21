@@ -1,9 +1,9 @@
 import { resolveJellyfinRemoteDeviceName } from './jellyfin-device-identity';
+import type { JellyfinCastingMode } from '../../types/integrations';
 
 type JellyfinRemoteConfig = {
   enabled: boolean;
-  remoteControlEnabled: boolean;
-  remoteControlAutoConnect: boolean;
+  castingMode: JellyfinCastingMode;
   serverUrl: string;
   accessToken?: string;
   userId?: string;
@@ -65,11 +65,7 @@ export function createStartJellyfinRemoteSessionHandler(deps: {
   return async (options?: { explicit?: boolean }): Promise<void> => {
     const jellyfinConfig = deps.getJellyfinConfig();
     if (jellyfinConfig.enabled === false) return;
-    if (jellyfinConfig.remoteControlEnabled === false) return;
-    if (
-      !options?.explicit &&
-      (!jellyfinConfig.remoteControlAutoConnect || deps.isDiscoveryPaused())
-    )
+    if (!options?.explicit && (jellyfinConfig.castingMode === 'off' || deps.isDiscoveryPaused()))
       return;
     if (!jellyfinConfig.serverUrl || !jellyfinConfig.accessToken || !jellyfinConfig.userId) return;
 

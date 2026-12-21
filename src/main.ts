@@ -939,10 +939,11 @@ const settings = createSettingsAssembly({
   showDesktopNotification: (title, options) => showDesktopNotification(title, options),
   hotReloadApplied: {
     refreshJellyfinHome: () => desktopHome.refreshJellyfin(),
-    refreshJellyfin: () => {
-      jellyfin.stopJellyfinRemoteSession();
+    refreshJellyfin: (serverChanged) => {
+      const discovery = configService.getConfig().jellyfin.castingMode !== 'off';
+      if (serverChanged || !discovery) jellyfin.stopJellyfinRemoteSession();
+      if (discovery && !appState.jellyfinRemoteSession) void jellyfin.startJellyfinRemoteSession();
       desktopHome.refreshJellyfin();
-      void jellyfin.startJellyfinRemoteSession();
     },
     setKeybindings: (keybindings) => {
       appState.keybindings = keybindings;

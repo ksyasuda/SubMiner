@@ -26,7 +26,7 @@ type ConfigHotReloadAppliedDeps = {
   setLogRotation?: (rotation: ResolvedConfig['logging']['rotation']) => void;
   setLogFileToggles?: (files: ResolvedConfig['logging']['files']) => void;
   applyAniSkipConfig?: () => void;
-  refreshJellyfin?: () => void;
+  refreshJellyfin?: (serverChanged: boolean) => void;
   refreshJellyfinHome?: () => void;
 };
 
@@ -163,8 +163,9 @@ function hasAnnotationRuntimeHotReload(diff: ConfigHotReloadDiff): boolean {
 
 export function createConfigHotReloadAppliedHandler(deps: ConfigHotReloadAppliedDeps) {
   return (diff: ConfigHotReloadDiff, config: ResolvedConfig): void => {
-    if (hasAnyHotReloadField(diff, ['jellyfin.enabled', 'jellyfin.serverUrl'])) {
-      deps.refreshJellyfin?.();
+    const serverChanged = hasAnyHotReloadField(diff, ['jellyfin.enabled', 'jellyfin.serverUrl']);
+    if (serverChanged || diff.hotReloadFields.includes('jellyfin.castingMode')) {
+      deps.refreshJellyfin?.(serverChanged);
     } else if (diff.hotReloadFields.includes('jellyfin.homeLibraryIds')) {
       deps.refreshJellyfinHome?.();
     }

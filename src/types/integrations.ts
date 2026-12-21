@@ -80,12 +80,17 @@ export interface YomitanConfig {
   externalProfilePath?: string;
 }
 
+export const JELLYFIN_CASTING_MODES = ['off', 'discovery', 'auto'] as const;
+export type JellyfinCastingMode = (typeof JELLYFIN_CASTING_MODES)[number];
+
 export interface JellyfinConfig {
   enabled?: boolean;
   serverUrl?: string;
   recentServers?: string[];
   username?: string;
   defaultLibraryId?: string;
+  castingMode?: JellyfinCastingMode;
+  // Older files use these flags when castingMode is absent.
   remoteControlEnabled?: boolean;
   remoteControlAutoConnect?: boolean;
   autoCastToThisComputer?: boolean;

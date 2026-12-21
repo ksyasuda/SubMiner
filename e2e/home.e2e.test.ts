@@ -87,10 +87,7 @@ test(
             body += chunk;
           });
           request.on('end', () => {
-            if (
-              JSON.parse(body).Secret !== 'private-challenge' ||
-              authorizations !== (redirectOffServer ? 1 : 2)
-            )
+            if (JSON.parse(body).Secret !== 'private-challenge' || authorizations === 0)
               response.statusCode = 403;
             response.end(
               JSON.stringify({
@@ -231,9 +228,9 @@ test(
       assert.equal(authorizations, 0);
       await home.evaluate('settingsTab.click()');
       const settings = await session.openPage('settings/index.html');
-      const changeServer = async (url: string) => {
+      const changeJellyfin = async (key: 'serverUrl' | 'castingMode', value: string) => {
         const saved = await settings.evaluate<boolean>(`window.configSettingsAPI.savePatch({
-          operations: [{op:'set', path:'jellyfin.serverUrl', value:${JSON.stringify(url)}}]
+          operations: [{op:'set', path:'jellyfin.${key}', value:${JSON.stringify(value)}}]
         }).then(result => result.ok)`);
         assert.equal(saved, true);
       };
@@ -303,15 +300,27 @@ test(
         description: 'header restored after fullscreen',
       });
 
+      await home.evaluate('settingsTab.click()');
+      await changeJellyfin('castingMode', 'off');
+      await waitUntil(() => sockets.clients.size === 0, { description: 'Off stops discovery' });
+      await changeJellyfin('castingMode', 'discovery');
+      await waitUntil(() => sockets.clients.size === 1, { description: 'Discovery only connects' });
+      await home.evaluate('jellyfinTab.click()');
+      const manual = await session.openPage(serverUrl + 'web/');
+      await manual.waitFor('Boolean(localStorage.jellyfin_credentials)', {
+        description: 'Discovery only signs into Jellyfin Web',
+      });
+      assert.equal(await manual.evaluate("localStorage.getItem('autocastPlayerId')"), null);
+
       // A settings change can reconnect a failed tab without clicking Retry.
-      await changeServer(serverUrl + 'broken/');
+      await changeJellyfin('serverUrl', serverUrl + 'broken/');
       await home.waitFor(
         "!retry.hidden && webStatus.textContent.includes('Could not open Jellyfin')",
         {
           description: 'failed Jellyfin server after changing Settings',
         },
       );
-      await changeServer(serverUrl + 'recovered/');
+      await changeJellyfin('serverUrl', serverUrl + 'recovered/');
       const recovered = await session.openPage(serverUrl + 'recovered/web/index.html');
       await recovered.waitFor("document.title === 'Recovered Jellyfin'", {
         description: 'the new Jellyfin server loaded without Retry',
@@ -463,7 +472,7 @@ test(
       );
       assert.equal(await home.evaluate(secondEpisodeButton + '.title'), second);
       assert.ok(await home.evaluate("!episodes.querySelector('.restart:not([hidden])')"));
-      assert.equal(authorizations, 2);
+      assert.equal(authorizations, 3);
       await home.waitFor(
         "!scan.disabled && !document.querySelector('footer progress:not([hidden])')",
         { description: 'episode lookup finished' },
@@ -777,10 +786,10 @@ test(
       assert.deepEqual(
         await settings.evaluate(`(() => {
           const field = name => document.querySelector('[data-config-path="jellyfin.' + name + '"] input');
-          const cast = field('autoCastToThisComputer');
+          const cast = document.querySelector('[data-config-path="jellyfin.castingMode"] select');
           const enabled = field('enabled');
           const server = field('serverUrl');
-          const state = () => [cast.disabled, cast.checked, Boolean(cast.closest('label').title)];
+          const state = () => [cast.disabled, cast.value, Boolean(cast.title)];
           const initial = state();
           server.focus();
           const changeServer = value => {
@@ -792,23 +801,27 @@ test(
           const credentials = changeServer('https://user:pass@media.example/');
           const configured = changeServer('http://localhost:8096/media/');
           const keptFocus = document.activeElement === server;
+          cast.value = 'discovery';
+          cast.dispatchEvent(new Event('change'));
           enabled.click();
           const disabled = state();
           enabled.click();
           const restored = state();
+          cast.value = 'auto';
+          cast.dispatchEvent(new Event('change'));
           server.value = '';
           server.dispatchEvent(new Event('input'));
           return { initial, invalid, credentials, configured, keptFocus, disabled, restored, cleared: state() };
         })()`),
         {
-          initial: [true, false, true],
-          invalid: [true, false, true],
-          credentials: [true, false, true],
-          configured: [false, true, false],
+          initial: [true, 'auto', true],
+          invalid: [true, 'auto', true],
+          credentials: [true, 'auto', true],
+          configured: [false, 'auto', false],
           keptFocus: true,
-          disabled: [true, false, true],
-          restored: [false, true, false],
-          cleared: [true, false, true],
+          disabled: [true, 'discovery', true],
+          restored: [false, 'discovery', false],
+          cleared: [true, 'auto', true],
         },
       );
       await settings.evaluate(`searchInput.value = 'Pause Video On Hover - Subtitles';

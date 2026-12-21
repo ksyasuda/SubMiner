@@ -576,8 +576,7 @@ test('parses jellyfin remote control fields and ignores legacy identity fields',
 
   assert.equal(config.jellyfin.enabled, true);
   assert.equal(config.jellyfin.serverUrl, 'http://127.0.0.1:8096');
-  assert.equal(config.jellyfin.remoteControlEnabled, true);
-  assert.equal(config.jellyfin.remoteControlAutoConnect, true);
+  assert.equal(config.jellyfin.castingMode, 'auto');
   assert.equal(config.jellyfin.autoAnnounce, true);
   assert.equal('clientName' in config.jellyfin, false);
   assert.equal('remoteControlDeviceName' in config.jellyfin, false);
@@ -599,7 +598,7 @@ test('parses jellyfin.enabled and remoteControlEnabled disabled combinations', (
   const disabledService = new ConfigService(disabledDir);
   const disabledConfig = disabledService.getConfig();
   assert.equal(disabledConfig.jellyfin.enabled, false);
-  assert.equal(disabledConfig.jellyfin.remoteControlEnabled, false);
+  assert.equal(disabledConfig.jellyfin.castingMode, 'off');
   assert.equal(
     disabledService
       .getWarnings()
@@ -625,7 +624,7 @@ test('parses jellyfin.enabled and remoteControlEnabled disabled combinations', (
   const mixedService = new ConfigService(mixedDir);
   const mixedConfig = mixedService.getConfig();
   assert.equal(mixedConfig.jellyfin.enabled, true);
-  assert.equal(mixedConfig.jellyfin.remoteControlEnabled, false);
+  assert.equal(mixedConfig.jellyfin.castingMode, 'off');
   assert.equal(
     mixedService
       .getWarnings()
@@ -646,8 +645,7 @@ test('parses startup warmup toggles and low-power mode', () => {
         "lowPowerMode": true,
         "mecab": false,
         "yomitanExtension": true,
-        "subtitleDictionaries": false,
-        "jellyfinRemoteSession": false
+        "subtitleDictionaries": false
       }
     }`,
     'utf-8',
@@ -659,7 +657,6 @@ test('parses startup warmup toggles and low-power mode', () => {
   assert.equal(config.startupWarmups.mecab, false);
   assert.equal(config.startupWarmups.yomitanExtension, true);
   assert.equal(config.startupWarmups.subtitleDictionaries, false);
-  assert.equal(config.startupWarmups.jellyfinRemoteSession, false);
 });
 
 test('invalid startup warmup values warn and keep defaults', () => {
@@ -691,10 +688,6 @@ test('invalid startup warmup values warn and keep defaults', () => {
   assert.equal(
     config.startupWarmups.subtitleDictionaries,
     DEFAULT_CONFIG.startupWarmups.subtitleDictionaries,
-  );
-  assert.equal(
-    config.startupWarmups.jellyfinRemoteSession,
-    DEFAULT_CONFIG.startupWarmups.jellyfinRemoteSession,
   );
   assert.ok(warnings.some((warning) => warning.path === 'startupWarmups.lowPowerMode'));
   assert.ok(warnings.some((warning) => warning.path === 'startupWarmups.mecab'));

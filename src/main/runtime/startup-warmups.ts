@@ -27,7 +27,6 @@ export function createStartBackgroundWarmupsHandler(deps: {
   shouldWarmupMecab: () => boolean;
   shouldWarmupYomitanExtension: () => boolean;
   shouldWarmupSubtitleDictionaries: () => boolean;
-  shouldWarmupJellyfinRemoteSession: () => boolean;
   shouldAutoConnectJellyfinRemote: () => boolean;
   startJellyfinRemoteSession: () => Promise<void>;
   onYomitanExtensionWarmupScheduled?: (promise: Promise<void>) => void;
@@ -41,7 +40,6 @@ export function createStartBackgroundWarmupsHandler(deps: {
     const warmupMecab = deps.shouldWarmupMecab();
     const warmupYomitanExtension = deps.shouldWarmupYomitanExtension();
     const warmupSubtitleDictionaries = deps.shouldWarmupSubtitleDictionaries();
-    const warmupJellyfinRemoteSession = deps.shouldWarmupJellyfinRemoteSession();
     const autoConnectJellyfinRemote = deps.shouldAutoConnectJellyfinRemote();
 
     deps.setStarted(true);
@@ -85,14 +83,12 @@ export function createStartBackgroundWarmupsHandler(deps: {
       deps.onTokenizationWarmupScheduled?.(tokenizationWarmupPromise);
       deps.launchTask('subtitle-tokenization', () => tokenizationWarmupPromise);
     }
-    if (warmupJellyfinRemoteSession && autoConnectJellyfinRemote) {
+    if (autoConnectJellyfinRemote) {
       deps.launchTask('jellyfin-remote-session', async () => {
         deps.logDebug?.('[startup-warmup] stage start: jellyfin-remote-session');
         await deps.startJellyfinRemoteSession();
         deps.logDebug?.('[startup-warmup] stage ready: jellyfin-remote-session');
       });
-    } else if (!warmupJellyfinRemoteSession) {
-      deps.logDebug?.('[startup-warmup] stage skipped: jellyfin-remote-session (disabled)');
     } else {
       deps.logDebug?.('[startup-warmup] stage skipped: jellyfin-remote-session (auto-connect off)');
     }
