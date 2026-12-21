@@ -37,7 +37,9 @@ export type AnimeMetadata = {
 
 export type FileRow = Episode & { key: string; title: string; stamp: string };
 
-export function openLibraryStore(dbPath: string, legacyPath?: string) {
+export function openLibraryStore(dbPath: string, legacyPath?: string, beforeWrite?: () => void) {
+  // Opening runs migrations under the same writer lock as catalog edits.
+  beforeWrite?.();
   mkdirSync(dirname(dbPath), { recursive: true });
   const db = new Database(dbPath);
   try {
@@ -61,6 +63,7 @@ export function openLibraryStore(dbPath: string, legacyPath?: string) {
   // A Stats process can commit a correction while Home scans or downloads.
   // Check the revision under the writer lock so stale results cannot replace it.
   function write(update: () => void, expected?: number) {
+    beforeWrite?.();
     db.exec('BEGIN IMMEDIATE');
     try {
       if (expected !== undefined && expected !== catalogVersion(db)) {
@@ -217,6 +220,7 @@ export function openLibraryStore(dbPath: string, legacyPath?: string) {
       return imported;
     },
     setDismissed(key: string, session: string, dismiss: boolean) {
+      beforeWrite?.();
       const now = Date.now();
       const result = dismiss
         ? db
@@ -314,24 +318,30 @@ export function openLibraryStore(dbPath: string, legacyPath?: string) {
     folders,
     online: !db.prepare('SELECT 1 FROM home_preferences WHERE online=0').get(),
     setOnline(value: boolean) {
+      beforeWrite?.();
       db.prepare('INSERT OR REPLACE INTO home_preferences(rowid,online) VALUES(1,?)').run(
         Number(value),
       );
     },
     addFolder(dir: string) {
+      beforeWrite?.();
       db.prepare('INSERT OR IGNORE INTO home_folders VALUES (?)').run(dir);
     },
     removeFolder(dir: string) {
-      db.prepare('DELETE FROM home_folders WHERE path=?').run(dir);
-      db.prepare('DELETE FROM home_devices WHERE path=?').run(dir);
+      write(() => {
+        db.prepare('DELETE FROM home_folders WHERE path=?').run(dir);
+        db.prepare('DELETE FROM home_devices WHERE path=?').run(dir);
+      });
     },
     mounted(dir: string, device: string, empty: boolean) {
       const prior = db.prepare('SELECT device FROM home_devices WHERE path=?').get(dir) as
         | { device: string }
         | undefined;
       if (prior && prior.device !== device && empty) return false;
-      if (prior?.device !== device)
+      if (prior?.device !== device) {
+        beforeWrite?.();
         db.prepare('INSERT OR REPLACE INTO home_devices VALUES(?,?)').run(dir, device);
+      }
       return true;
     },
     files() {
@@ -419,7 +429,7 @@ export function openLibraryStore(dbPath: string, legacyPath?: string) {
       return Boolean(db.prepare('SELECT 1 FROM library_posters WHERE url=?').get(url));
     },
     savePoster(url: string, image: Buffer) {
-      storePoster(db, url, image);
+      write(() => storePoster(db, url, image));
     },
     poster(url: string) {
       const image = readPoster(db, url);

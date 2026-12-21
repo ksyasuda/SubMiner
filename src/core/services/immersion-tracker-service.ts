@@ -742,6 +742,11 @@ export class ImmersionTrackerService {
     }
   }
 
+  deferCompactionForHome(): void {
+    this.compaction.pause();
+    if (!this.sessionState) this.compaction.schedule();
+  }
+
   pauseCompactionForSync(): () => void {
     return this.compaction.pauseForSync();
   }

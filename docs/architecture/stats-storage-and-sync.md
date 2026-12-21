@@ -63,8 +63,8 @@ after five minutes without a session. Disconnects and path clears end the sessio
 immediately, including when mpv reloads the same file. Raw retention waits
 until legacy lookup rows are gone so it cannot bypass batched deletion on startup.
 
-Playback, dashboard edits, local sync and shutdown can terminate the child during a
-vacuum. The [playback writer](../../src/core/services/immersion-tracker/playback-writer.ts)
+Playback, Home catalog writes, dashboard edits, local sync and shutdown can
+terminate the local child during a vacuum. The [playback writer](../../src/core/services/immersion-tracker/playback-writer.ts)
 buffers each session until its transaction succeeds. Final events, counters and
 lifetime summaries commit together with the affected daily and monthly totals.
 

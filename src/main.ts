@@ -778,6 +778,7 @@ const startupOsdSequencer = createStartupOsdSequencer({
 const desktopHome = createDesktopHome({
   ...createHomeLookup(anilistRateLimiter, stats.liveAction, stats.tmdbClient),
   catalogPath: stats.immersionMediaRuntime.getConfiguredDbPath,
+  beforeCatalogWrite: () => appState.immersionTracker?.deferCompactionForHome(),
   youtube: youtube.browserWindow,
   statsUrl: stats.getDashboardUrl,
   jellyfin: () => jellyfin.openJellyfinSetupWindow(),

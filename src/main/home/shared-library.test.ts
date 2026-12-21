@@ -14,6 +14,32 @@ import { registerStatsCoverRoutes } from '../../core/services/stats-cover-routes
 import { createDbSnapshot } from '../../core/services/stats-sync/shared';
 import type { Show } from '../../home/types';
 import { createLibrary } from './library';
+import { openLibraryStore } from './library-store';
+
+test('Home interrupts local maintenance before opening and writing the shared catalog', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'home-maintenance-'));
+  const file = path.join(dir, 'immersion.sqlite');
+  const writer = new Database(file);
+  let store: ReturnType<typeof openLibraryStore> | undefined;
+  try {
+    ensureSchema(writer);
+    const yieldWriter = () => {
+      if (writer.inTransaction) writer.exec('ROLLBACK');
+    };
+    writer.exec('BEGIN IMMEDIATE');
+    store = openLibraryStore(file, undefined, yieldWriter);
+    writer.exec('BEGIN IMMEDIATE');
+    store.addFolder(dir);
+    assert.ok(writer.prepare('SELECT 1 FROM home_folders WHERE path=?').get(dir));
+    writer.exec('BEGIN IMMEDIATE');
+    store.removeFolder(dir);
+    assert.ok(!writer.prepare('SELECT 1 FROM home_folders WHERE path=?').get(dir));
+  } finally {
+    writer.close();
+    store?.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 test('a local poster survives Stats matching and does not block an episode count', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'home-sidecar-'));
