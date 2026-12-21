@@ -58,6 +58,7 @@ These apply live:
 - `logging.level`, `logging.rotation`, `logging.files`
 - `secondarySub.defaultMode`, `youtube.primarySubLanguages`, `youtube.subtitleSource`
 - `jellyfin.enabled` and `jellyfin.serverUrl` refresh the Jellyfin tab in Home.
+- `jellyfin.castingMode` applies discovery and player selection changes immediately.
 - `jellyfin.homeLibraryIds` refreshes Jellyfin titles on Home without interrupting the Jellyfin tab.
 - `mpv.aniskipEnabled`, `mpv.aniskipButtonKey`, `stats.toggleKey`, `stats.markWatchedKey`
 - `ankiConnect.deck`, `ankiConnect.fields.*`, `ankiConnect.behavior.autoUpdateNewCards`
@@ -137,7 +138,6 @@ Warmups load components in the background at startup. Turn one off to load it on
 | `startupWarmups.mecab`                 | `true`  | Load the MeCab tokenizer                                                      |
 | `startupWarmups.yomitanExtension`      | `true`  | Load the Yomitan extension                                                    |
 | `startupWarmups.subtitleDictionaries`  | `true`  | Load the JLPT and frequency dictionaries                                      |
-| `startupWarmups.jellyfinRemoteSession` | `false` | Start discovery even when automatic casting in Home is off                    |
 
 ### WebSocket server
 
@@ -568,11 +568,9 @@ Log in to a Jellyfin server, browse libraries, and play or cast to SubMiner. Log
 | `jellyfin.enabled`                     | `false`                          | Enable Jellyfin                                                                                                          |
 | `jellyfin.serverUrl`                   | `""`                             | Server URL, for example `http://localhost:8096`                                                                          |
 | `jellyfin.username`                    | `""`                             | Default username for `subminer jellyfin -l`                                                                              |
-| `jellyfin.remoteControlEnabled`        | `true`                           | Let Jellyfin apps cast to SubMiner                                                                                       |
-| `jellyfin.remoteControlAutoConnect`    | `true`                           | Allow automatic discovery at startup and after sign-in                                                                  |
-| `jellyfin.autoCastToThisComputer`      | `true`                           | When signed in, start discovery at launch and select this computer in Home’s Jellyfin tab                                |
+| `jellyfin.castingMode`                 | `"auto"`                         | `off` skips discovery, `discovery` advertises this computer, and `auto` also selects it in Home’s Jellyfin tab               |
 | `jellyfin.homeLibraryIds`              | `["*"]`                          | Show all Jellyfin libraries on Home, list selected library IDs, or use `[]` for local titles only                           |
-| `jellyfin.autoAnnounce`                | `false`                          | Announce SubMiner as a cast target on connect                                                                            |
+| `jellyfin.autoAnnounce`                | `false`                          | Re-announce the cast target and check its visibility on connect (config file only)                                        |
 | `jellyfin.pullPictures`                | `false`                          | Fetch posters for launcher pickers                                                                                       |
 | `jellyfin.iconCacheDir`                | `"/tmp/subminer-jellyfin-icons"` | Poster cache folder                                                                                                      |
 | `jellyfin.directPlayPreferred`         | `true`                           | Try direct play before transcoding                                                                                       |

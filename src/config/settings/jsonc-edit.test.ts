@@ -5,6 +5,31 @@ import { DEFAULT_CONFIG } from '../definitions';
 import { applyConfigSettingsPatchToContent, buildConfigSettingsSnapshot } from './jsonc-edit';
 import { buildConfigSettingsRegistry } from './registry';
 
+test('casting mode edits supersede legacy startup flags and reset to automatic casting', () => {
+  const path = 'jellyfin.castingMode';
+  const apply = (content: string, value?: string) =>
+    applyConfigSettingsPatchToContent({
+      content,
+      operations: [value ? { op: 'set', path, value } : { op: 'reset', path }],
+      previousWarnings: [],
+    });
+  assert.equal(apply('{}', 'off').ok, true);
+  assert.equal(apply('{}', 'invalid').ok, false);
+  const saved = apply(
+    `{
+    "jellyfin": { "autoCastToThisComputer": false, "remoteControlAutoConnect": false },
+    "startupWarmups": { "jellyfinRemoteSession": true, "mecab": false }
+  }`,
+    'discovery',
+  );
+  assert.ok(saved.ok);
+  assert.deepEqual(saved.rawConfig.jellyfin, { castingMode: 'discovery' });
+  assert.deepEqual(saved.rawConfig.startupWarmups, { mecab: false });
+  const reset = apply(saved.content);
+  assert.ok(reset.ok);
+  assert.equal(reset.resolvedConfig.jellyfin.castingMode, 'auto');
+});
+
 test('applyConfigSettingsPatchToContent preserves JSONC comments while setting nested values', () => {
   const input = `{
   // keep this comment

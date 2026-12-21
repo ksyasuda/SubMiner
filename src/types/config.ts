@@ -12,6 +12,7 @@ import type {
   ImmersionTrackingRetentionPreset,
   TsukihimeConfig,
   TmdbConfig,
+  JellyfinCastingMode,
   JellyfinConfig,
   JimakuConfig,
   JimakuLanguagePreference,
@@ -335,7 +336,6 @@ export interface ResolvedConfig {
     mecab: boolean;
     yomitanExtension: boolean;
     subtitleDictionaries: boolean;
-    jellyfinRemoteSession: boolean;
   };
   subtitleStyle: Required<Omit<SubtitleStyleConfig, 'secondary' | 'frequencyDictionary'>> & {
     secondary: Required<NonNullable<SubtitleStyleConfig['secondary']>>;
@@ -385,9 +385,7 @@ export interface ResolvedConfig {
     recentServers: string[];
     username: string;
     defaultLibraryId: string;
-    remoteControlEnabled: boolean;
-    remoteControlAutoConnect: boolean;
-    autoCastToThisComputer: boolean;
+    castingMode: JellyfinCastingMode;
     homeLibraryIds: string[];
     autoAnnounce: boolean;
     pullPictures: boolean;

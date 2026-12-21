@@ -51,10 +51,10 @@ The sockets in this flow are described in [IPC + runtime contracts](../../docs-s
 
 ## Program lifecycle
 
-1. `src/main-entry.ts` resolves the profile before requesting the single-instance lock. Normal launches check Electron compatibility under that lock before loading the main process.
+1. `src/main-entry.ts` resolves the profile before requesting the single-instance lock. Normal launches check Electron compatibility under that lock before loading the main process. A running instance acknowledges a Home launch over the control socket before creating the native window.
 2. `src/main.ts` builds the assemblies. `runAndApplyStartupState()` handles CLI arguments and backend selection. Headless commands such as `--generate-config` exit without creating the overlay.
 3. `composeAppReadyRuntime()` resolves config and bindings, creates the mpv client, and starts timing and tracking services. `initializeOverlayRuntime()` creates the overlay and attaches the window tracker. `overlay-mpv-sub-visibility.ts` suppresses mpv subtitles while the overlay draws them.
-4. `startupWarmups` controls MeCab, the selected dictionary backend, subtitle dictionaries, and optional discovery-only Jellyfin startup. With `jellyfin.autoCastToThisComputer`, signed-in launches start discovery independently of the warmup flags. The tray can pause automatic discovery for the process lifetime. Discord, AniList, and the Anki proxy have separate settings.
+4. `startupWarmups` controls MeCab, the selected dictionary backend and subtitle dictionaries. `jellyfin.castingMode` controls discovery at startup and sign-in. Both `discovery` and `auto` start a remote session, and only `auto` selects it in Home. The tray overrides discovery for the current process. Discord, AniList, and the Anki proxy have separate settings.
 5. The playback assembly routes mpv property changes to the subtitle pipeline. `SubtitleProcessingController` normalizes, tokenizes, and merges text for the renderer. See [overlay priming](./subtitle-overlay-priming.md) when the overlay opens on an existing cue.
 6. On quit, unload plugins before their dependencies. Cleanup closes windows, shortcuts, watchers, sockets, and integration services and flushes immersion writes to SQLite.
 

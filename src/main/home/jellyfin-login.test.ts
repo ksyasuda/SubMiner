@@ -46,8 +46,11 @@ test('without Quick Connect only the verified account can resume the saved sessi
     return Response.json({ ServerId: 'test', Id: user });
   };
   const signal = new AbortController().signal;
-  const login = await webLogin(target, signal, request);
+  const result = await webLogin(target, signal, request);
+  assert.equal(result?.retryCast, undefined);
+  const login = result?.login;
   assert.equal(login?.castPlayerId, undefined);
+  assert.notEqual(login?.deviceId, client.deviceId);
   assert.equal(login?.server.AccessToken, config.accessToken);
   assert.equal(login?.server.ManualAddress, 'https://media.example/jellyfin');
   user = 'two';
@@ -74,19 +77,36 @@ test('shared-token login waits for the local controllable session and keeps Web 
       ...(attempts > 1 ? [{ ...local, Id: 'ready', SupportsRemoteControl: true }] : []),
     ]);
   };
-  const login = await webLogin(castTarget, new AbortController().signal, request);
+  const result = await webLogin(castTarget, new AbortController().signal, request);
+  assert.equal(result?.retryCast, undefined);
+  const login = result?.login;
   assert.equal(login?.castPlayerId, 'ready');
   assert.notEqual(login?.deviceId, client.deviceId);
   assert.ok(webAuth.includes(`DeviceId="${login?.deviceId}"`));
 });
 
-test('a failed session lookup leaves Jellyfin Web signed in without a default player', async () => {
+test('a missed cast can retry with the same Web session without signing in again', async () => {
   const castTarget = { ...target, castSession: { isConnected: () => true } };
-  const request: typeof fetch = async (url) => {
+  let signIns = 0;
+  const lookups: (string | null)[] = [];
+  const request: typeof fetch = async (url, init) => {
+    if (String(url).endsWith('/Initiate')) {
+      signIns++;
+      return new Response(null, { status: 403 });
+    }
     if (String(url).endsWith('/Users/Me')) return Response.json({ ServerId: 'test', Id: 'one' });
-    return new Response(null, { status: 403 });
+    lookups.push(new Headers(init?.headers).get('Authorization'));
+    if (lookups.length === 1) return new Response(null, { status: 503 });
+    return Response.json([
+      { DeviceId: client.deviceId, Client: client.clientName, UserId: 'one', Id: 'laptop' },
+    ]);
   };
-  const login = await webLogin(castTarget, new AbortController().signal, request);
-  assert.equal(login?.server.UserId, config.userId);
-  assert.equal(login?.castPlayerId, undefined);
+  const result = await webLogin(castTarget, new AbortController().signal, request);
+  assert.ok(result?.retryCast);
+  assert.equal(result.login.server.UserId, config.userId);
+  assert.equal(result.login.castPlayerId, undefined);
+  assert.equal(await result.retryCast(new AbortController().signal), 'laptop');
+  assert.equal(signIns, 1);
+  assert.equal(lookups[1], lookups[0]);
+  assert.ok(lookups[1]?.includes(`DeviceId="${result.login.deviceId}"`));
 });

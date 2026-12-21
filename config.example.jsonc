@@ -487,7 +487,7 @@
 
   // ==========================================
   // Startup Warmups
-  // Background warmup controls for MeCab, Yomitan, dictionaries, and Jellyfin session.
+  // Background warmup controls for MeCab, the dictionary backend and subtitle dictionaries.
   // Disable individual warmups to defer load until first real usage.
   // lowPowerMode defers all warmups except Yomitan extension.
   // ==========================================
@@ -495,9 +495,8 @@
     "lowPowerMode": false, // Defer startup warmups except Yomitan extension. Values: true | false
     "mecab": true, // Warm up MeCab tokenizer at startup. Values: true | false
     "yomitanExtension": true, // Warm up Yomitan extension at startup. Values: true | false
-    "subtitleDictionaries": true, // Warm up subtitle dictionaries at startup. Values: true | false
-    "jellyfinRemoteSession": false // Warm up Jellyfin remote session at startup. Values: true | false
-  }, // Background warmup controls for MeCab, Yomitan, dictionaries, and Jellyfin session.
+    "subtitleDictionaries": true // Warm up subtitle dictionaries at startup. Values: true | false
+  }, // Background warmup controls for MeCab, the dictionary backend and subtitle dictionaries.
 
   // ==========================================
   // Updates
@@ -1098,9 +1097,7 @@
     "recentServers": [], // Recently authenticated Jellyfin server URLs shown in setup.
     "username": "", // Default Jellyfin username used during CLI login.
     "defaultLibraryId": "", // Optional default Jellyfin library ID for item listing.
-    "remoteControlEnabled": true, // Enable Jellyfin remote cast control mode. Values: true | false
-    "remoteControlAutoConnect": true, // Allow Jellyfin discovery to start automatically after sign-in or at launch. Values: true | false
-    "autoCastToThisComputer": true, // When signed in, start discovery at launch and select this computer for playback in Home’s Jellyfin tab. Values: true | false
+    "castingMode": "auto", // Discovery lets other devices cast to this computer. Automatic casting also selects it in Home’s Jellyfin tab. Values: off | discovery | auto
     "homeLibraryIds": [
       "*"
     ], // Choose which Jellyfin libraries supply progress, next episodes and suggestions on Home. Leave all unchecked for local titles only.

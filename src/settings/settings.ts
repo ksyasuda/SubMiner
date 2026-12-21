@@ -204,15 +204,12 @@ function syncJellyfinControls(): void {
   const server = valueForPath('jellyfin.serverUrl');
   const configured = Boolean(valueForPath('jellyfin.enabled') && parseJellyfinServer(server));
   void syncJellyfinLibraries(server, configured);
-  const path = 'jellyfin.autoCastToThisComputer';
-  const label = dom.settingsContent.querySelector<HTMLLabelElement>(
-    `[data-config-path="${path}"] .switch-control`,
+  const mode = dom.settingsContent.querySelector<HTMLSelectElement>(
+    '[data-config-path="jellyfin.castingMode"] select',
   );
-  const input = label?.querySelector('input');
-  if (!label || !input) return;
-  input.disabled = !configured;
-  input.checked = !input.disabled && Boolean(valueForPath(path));
-  label.title = input.disabled ? 'Set up Jellyfin to enable automatic casting.' : '';
+  if (!mode) return;
+  mode.disabled = !configured;
+  mode.title = configured ? '' : 'Set up Jellyfin to choose a casting mode.';
 }
 
 function updateDraft(path: string, value: ConfigSettingsSnapshotValue): void {

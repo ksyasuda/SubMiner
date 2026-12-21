@@ -521,7 +521,7 @@ export function createJellyfinAssembly(deps: JellyfinAssemblyDeps) {
       return {
         config,
         client: getJellyfinClientInfo(config),
-        castSession: config.autoCastToThisComputer ? appState.jellyfinRemoteSession : null,
+        castSession: config.castingMode === 'auto' ? appState.jellyfinRemoteSession : null,
       };
     },
     isConfiguredForTray: () => isJellyfinConfiguredForTray(getJellyfinTrayDiscoveryDeps()),

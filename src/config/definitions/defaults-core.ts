@@ -148,7 +148,6 @@ export const CORE_DEFAULT_CONFIG: Pick<
     mecab: true,
     yomitanExtension: true,
     subtitleDictionaries: true,
-    jellyfinRemoteSession: false,
   },
   updates: {
     enabled: true,

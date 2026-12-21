@@ -5,14 +5,6 @@ import {
   createStartBackgroundWarmupsHandler,
 } from './startup-warmups';
 
-function shouldAutoConnectJellyfinRemote(config: {
-  enabled: boolean;
-  remoteControlEnabled: boolean;
-  remoteControlAutoConnect: boolean;
-}): boolean {
-  return config.enabled && config.remoteControlEnabled && config.remoteControlAutoConnect;
-}
-
 function createDeferred(): {
   promise: Promise<void>;
   resolve: () => void;
@@ -55,7 +47,6 @@ test('startBackgroundWarmups no-ops when already started', () => {
     shouldWarmupMecab: () => true,
     shouldWarmupYomitanExtension: () => true,
     shouldWarmupSubtitleDictionaries: () => true,
-    shouldWarmupJellyfinRemoteSession: () => true,
     shouldAutoConnectJellyfinRemote: () => false,
     startJellyfinRemoteSession: async () => {},
   });
@@ -82,13 +73,7 @@ test('startBackgroundWarmups respects per-integration warmup toggles', () => {
     shouldWarmupMecab: () => false,
     shouldWarmupYomitanExtension: () => true,
     shouldWarmupSubtitleDictionaries: () => false,
-    shouldWarmupJellyfinRemoteSession: () => false,
-    shouldAutoConnectJellyfinRemote: () =>
-      shouldAutoConnectJellyfinRemote({
-        enabled: true,
-        remoteControlEnabled: true,
-        remoteControlAutoConnect: true,
-      }),
+    shouldAutoConnectJellyfinRemote: () => false,
     startJellyfinRemoteSession: async () => {},
   });
 
@@ -97,7 +82,7 @@ test('startBackgroundWarmups respects per-integration warmup toggles', () => {
   assert.deepEqual(labels, ['subtitle-tokenization']);
 });
 
-test('startBackgroundWarmups schedules jellyfin warmup when all jellyfin flags are enabled', () => {
+test('startBackgroundWarmups schedules discovery when Jellyfin should connect', () => {
   const labels: string[] = [];
   let started = false;
   const startWarmups = createStartBackgroundWarmupsHandler({
@@ -115,13 +100,7 @@ test('startBackgroundWarmups schedules jellyfin warmup when all jellyfin flags a
     shouldWarmupMecab: () => true,
     shouldWarmupYomitanExtension: () => true,
     shouldWarmupSubtitleDictionaries: () => true,
-    shouldWarmupJellyfinRemoteSession: () => true,
-    shouldAutoConnectJellyfinRemote: () =>
-      shouldAutoConnectJellyfinRemote({
-        enabled: true,
-        remoteControlEnabled: true,
-        remoteControlAutoConnect: true,
-      }),
+    shouldAutoConnectJellyfinRemote: () => true,
     startJellyfinRemoteSession: async () => {},
   });
 
@@ -150,7 +129,6 @@ test('startBackgroundWarmups logs per-stage progress for enabled tokenization wa
     shouldWarmupMecab: () => true,
     shouldWarmupYomitanExtension: () => true,
     shouldWarmupSubtitleDictionaries: () => true,
-    shouldWarmupJellyfinRemoteSession: () => true,
     shouldAutoConnectJellyfinRemote: () => true,
     startJellyfinRemoteSession: async () => {},
     logDebug: (message) => {
@@ -207,7 +185,6 @@ test('startBackgroundWarmups starts mecab and dictionary warmups without waiting
     shouldWarmupMecab: () => true,
     shouldWarmupYomitanExtension: () => true,
     shouldWarmupSubtitleDictionaries: () => true,
-    shouldWarmupJellyfinRemoteSession: () => false,
     shouldAutoConnectJellyfinRemote: () => false,
     startJellyfinRemoteSession: async () => {},
   });

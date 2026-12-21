@@ -74,6 +74,7 @@ export const LEGACY_HIDDEN_CONFIG_PATHS = [
   'jellyfin.accessToken',
   'jellyfin.userId',
   'jellyfin.defaultLibraryId',
+  'jellyfin.autoAnnounce',
   'jellyfin.directPlayContainers',
   'controller.buttonIndices',
   'shortcuts.multiCopyTimeoutMs',
@@ -230,7 +231,7 @@ const SUBSECTION_ORDER = new Map<string, number>(
 
 const LABEL_OVERRIDES: Record<string, string> = {
   'jellyfin.homeLibraryIds': 'Libraries shown on Home',
-  'jellyfin.autoCastToThisComputer': 'Automatically cast to this computer',
+  'jellyfin.castingMode': 'Casting mode',
   'ankiConnect.knownWords.highlightEnabled': 'Enabled',
   'ankiConnect.nPlusOne.enabled': 'Enabled',
   'ankiConnect.isLapis.enabled': 'Enable Lapis Features',

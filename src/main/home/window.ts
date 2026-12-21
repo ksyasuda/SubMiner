@@ -3,6 +3,7 @@ import path from 'node:path';
 import { stat } from 'node:fs/promises';
 import type { HomeAction, HomeUpdate, WebTab } from '../../home/types';
 import { VIDEO_EXTENSIONS } from '../../shared/video-extensions';
+import { attachHomeDock } from '../../core/services/macos-dock';
 import { attachJellyfinTab } from './jellyfin';
 import { attachStatsTab } from './stats';
 import { createWebTab } from './web-tab';
@@ -52,6 +53,7 @@ export function createDesktopHome(
       y: workArea.y + Math.floor((workArea.height - height) / 2),
       minWidth: Math.min(700, width),
       minHeight: Math.min(540, height),
+      skipTaskbar: false,
       autoHideMenuBar: true,
       backgroundColor: '#24273a',
       webPreferences: {
@@ -62,6 +64,7 @@ export function createDesktopHome(
       },
     });
     window = view;
+    if (process.platform === 'darwin') attachHomeDock(app, view, open);
     const contents = view.webContents;
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));
     contents.on('will-navigate', (event) => event.preventDefault());

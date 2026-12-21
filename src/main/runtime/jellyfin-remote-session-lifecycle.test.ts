@@ -9,17 +9,18 @@ type StartDeps = Parameters<typeof createStartJellyfinRemoteSessionHandler>[0];
 type ServiceOptions = Parameters<StartDeps['createRemoteSessionService']>[0];
 type FakeService = ReturnType<StartDeps['createRemoteSessionService']>;
 
-function createConfig(overrides?: Partial<Record<string, unknown>>) {
+type RemoteConfig = ReturnType<StartDeps['getJellyfinConfig']>;
+
+function createConfig(overrides?: Partial<RemoteConfig>): RemoteConfig {
   return {
     enabled: true,
-    remoteControlEnabled: true,
-    remoteControlAutoConnect: true,
+    castingMode: 'auto',
     serverUrl: 'http://localhost',
     accessToken: 'token',
     userId: 'user-id',
     autoAnnounce: false,
     ...(overrides || {}),
-  } as never;
+  };
 }
 
 function makeService(overrides: Partial<FakeService> = {}): FakeService {
@@ -37,7 +38,7 @@ function makeService(overrides: Partial<FakeService> = {}): FakeService {
  */
 function makeHarness(
   options: {
-    config?: Partial<Record<string, unknown>>;
+    config?: Partial<RemoteConfig>;
     hostName?: string;
     existing?: FakeService | null;
     service?: Partial<FakeService>;
@@ -93,20 +94,15 @@ const flushPromises = () => new Promise((resolve) => setImmediate(resolve));
 
 const GATING_CASES: Array<{
   name: string;
-  config: Partial<Record<string, unknown>>;
+  config: Partial<RemoteConfig>;
   explicitCreates: boolean;
 }> = [
   { name: 'jellyfin integration is disabled', config: { enabled: false }, explicitCreates: false },
   { name: 'no server is configured', config: { serverUrl: '' }, explicitCreates: false },
   { name: 'no login is saved', config: { accessToken: '' }, explicitCreates: false },
   {
-    name: 'remote control is disabled',
-    config: { remoteControlEnabled: false },
-    explicitCreates: false,
-  },
-  {
-    name: 'auto-connect is off, unless explicit start is requested',
-    config: { remoteControlAutoConnect: false },
+    name: 'casting is off, unless discovery is explicitly requested',
+    config: { castingMode: 'off' },
     explicitCreates: true,
   },
 ];
@@ -131,8 +127,10 @@ test('pausing discovery in the tray blocks automatic restarts until explicitly r
   assert.equal(state.started, 1);
 });
 
-test('start handler creates, starts, and stores session', async () => {
-  const { startRemote, created, infos, state } = makeHarness();
+test('discovery only creates, starts, and stores a remote session', async () => {
+  const { startRemote, created, infos, state } = makeHarness({
+    config: { castingMode: 'discovery' },
+  });
 
   await startRemote();
 

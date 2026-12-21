@@ -72,7 +72,7 @@ const CORE_TEMPLATE_SECTIONS: ConfigTemplateSection[] = [
   {
     title: 'Startup Warmups',
     description: [
-      'Background warmup controls for MeCab, Yomitan, dictionaries, and Jellyfin session.',
+      'Background warmup controls for MeCab, the dictionary backend and subtitle dictionaries.',
       'Disable individual warmups to defer load until first real usage.',
       'lowPowerMode defers all warmups except Yomitan extension.',
     ],

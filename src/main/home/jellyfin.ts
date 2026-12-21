@@ -5,7 +5,7 @@ import { loadWebPage } from '../runtime/load-web-page';
 import { createWebTab } from './web-tab';
 import type { HomeUpdate } from '../../home/types';
 import { createJellyfinShelves } from './jellyfin-shelves';
-import { webTarget, webLogin, type JellyfinWebConfig } from './jellyfin-login';
+import { webTarget, webLogin, type JellyfinWebConfig, type WebSession } from './jellyfin-login';
 
 export function attachJellyfinTab(
   window: BrowserWindow,
@@ -15,6 +15,8 @@ export function attachJellyfinTab(
   let target: ReturnType<typeof webTarget> = null;
   let web: ReturnType<typeof createWebTab> | undefined;
   let pending: AbortController | undefined;
+  let retryCast: WebSession['retryCast'];
+  let castRequest: AbortController | undefined;
   let selected = false;
   let shelves: ReturnType<typeof createJellyfinShelves>;
   let loading: typeof shelves;
@@ -42,6 +44,8 @@ export function attachJellyfinTab(
     serverId = undefined;
     pending?.abort();
     pending = undefined;
+    castRequest?.abort();
+    retryCast = undefined;
     web?.dispose();
     web = undefined;
   }
@@ -49,8 +53,11 @@ export function attachJellyfinTab(
     const controller = new AbortController();
     pending = controller;
     try {
-      let login = await webLogin(current, controller.signal);
+      const result = await webLogin(current, controller.signal);
       if (controller.signal.aborted) return;
+      let login = result?.login ?? null;
+      const lookup = result?.retryCast;
+      retryCast = lookup;
       serverId = login?.server.Id;
       const partition = session.fromPartition(
         login ? 'jellyfin-web-' + randomUUID() : 'persist:jellyfin-manual-' + current.key,
@@ -83,6 +90,10 @@ export function attachJellyfinTab(
       if (route && serverId && !route.includes('&serverId='))
         route += '&serverId=' + encodeURIComponent(serverId);
       const initialRoute = route;
+      // Local playback blocked this attempt. Look up a fresh session on the next visit.
+      contents.ipc.on('home:jellyfin-cast-deferred', (event) => {
+        if (web === view && event.senderFrame === contents.mainFrame) retryCast = lookup;
+      });
       contents.ipc.on('home:jellyfin-login', (event) => {
         const frame = event.senderFrame;
         if (
@@ -149,7 +160,9 @@ export function attachJellyfinTab(
     }
   }
   function show(visible: boolean, detailsKey?: string) {
+    const returning = visible && !selected;
     selected = visible && Boolean(target);
+    if (!selected) castRequest?.abort();
     const entry = detailsKey && shelves?.details(detailsKey);
     if (entry && selected && target) {
       const query = new URLSearchParams({ id: entry.id });
@@ -165,9 +178,21 @@ export function attachJellyfinTab(
     }
     if (selected && target && !web && !pending) void create(target);
     if (!pending) web?.show(selected);
+    if (returning && web && !pending && retryCast) {
+      const view = web;
+      const controller = new AbortController();
+      castRequest = controller;
+      void retryCast(controller.signal).then((playerId) => {
+        if (!playerId || controller.signal.aborted || web !== view || view.contents.isDestroyed())
+          return;
+        retryCast = undefined;
+        view.contents.send('home:jellyfin-cast', playerId);
+      });
+    }
   }
   window.on('closed', () => {
     pending?.abort();
+    castRequest?.abort();
     shelves?.dispose();
   });
   window.on('focus', () => refresh());

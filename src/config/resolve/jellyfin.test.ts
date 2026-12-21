@@ -5,17 +5,23 @@ import * as path from 'node:path';
 import { createResolveContext } from './context';
 import { applyIntegrationConfig } from './integrations';
 
-test('configured Jellyfin defaults to automatic casting and respects an opt-out', () => {
-  for (const value of [undefined, false, true]) {
+test('Jellyfin casting mode preserves older startup choices until a mode is selected', () => {
+  for (const [jellyfin, startupWarmups, expected] of [
+    [{}, {}, 'auto'],
+    [{ remoteControlAutoConnect: false }, {}, 'off'],
+    [{ autoCastToThisComputer: false }, {}, 'off'],
+    [{ autoCastToThisComputer: false }, { jellyfinRemoteSession: true }, 'discovery'],
+    [{ autoCastToThisComputer: false }, { jellyfinRemoteSession: true, lowPowerMode: true }, 'off'],
+    [{ castingMode: 'discovery' }, { lowPowerMode: true }, 'discovery'],
+    [{ castingMode: 'off', autoCastToThisComputer: true }, {}, 'off'],
+    [{ castingMode: 'auto', remoteControlEnabled: false }, {}, 'auto'],
+  ] as const) {
     const { context } = createResolveContext({
-      jellyfin: {
-        enabled: true,
-        serverUrl: 'https://media.example',
-        autoCastToThisComputer: value,
-      },
+      jellyfin,
+      startupWarmups,
     });
     applyIntegrationConfig(context);
-    assert.equal(context.resolved.jellyfin.autoCastToThisComputer, value ?? true);
+    assert.equal(context.resolved.jellyfin.castingMode, expected);
   }
 });
 

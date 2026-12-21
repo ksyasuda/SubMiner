@@ -29,15 +29,21 @@ To browse the full library, run `subminer app` and choose **Jellyfin**. The tab 
 
 If you’re already signed in to SubMiner, the tab opens your account automatically. SubMiner handles Quick Connect in the background, so you don’t need to enter a code. By default, the tab selects this computer as its cast target. Press **Play** to watch in mpv with the mining overlay. You can switch players in the cast menu. Switching tabs keeps Jellyfin Web open.
 
-To choose a player manually, turn off **Settings > Integrations > Jellyfin > Automatically cast to this computer** and restart SubMiner. The switch is unavailable until you set up a server. If the local player takes too long to appear, the tab still opens and you can select it from the cast menu once it connects.
+If the local player takes too long to appear, switch to another tab and return to **Jellyfin**. Home tries again and reloads the page once it finds this computer. If audio or video is playing or paused in Jellyfin Web, Home leaves it alone. Return to the tab after playback ends to try again. Home keeps any player you selected from the cast menu.
 
 If Quick Connect is unavailable, the tab verifies and shares SubMiner’s existing session. In that case, signing out in the web app can also sign SubMiner out. If the server rejects the saved login, you can sign in directly in the tab. If the server is temporarily unreachable, choose **Retry connection** once it’s available. To renew an expired SubMiner session, use **Configure Jellyfin**.
 
 ## Casting from Jellyfin
 
-After you sign in, automatic casting starts **Jellyfin Discovery** at launch. You can cast from your phone or another computer even before you open Home. Untick **Jellyfin Discovery** in the tray to stop discovery until you turn it back on or restart SubMiner. Changing discovery reloads an open Jellyfin tab when automatic casting is on.
+After setting up a server, choose **Settings > Integrations > Jellyfin > Casting mode** and save. Changes take effect immediately.
 
-To advertise this computer at startup while choosing the player manually in Home, turn off automatic casting and enable `startupWarmups.jellyfinRemoteSession`. Both startup modes require `remoteControlEnabled` and `remoteControlAutoConnect`.
+- **Off** keeps discovery off at startup and sign-in. You can still play videos directly from Home.
+- **Discovery only** makes this computer available to Jellyfin clients at startup and sign-in. Choose a player manually in the Jellyfin tab.
+- **Discovery and automatic casting** (default) also selects this computer for playback in the Jellyfin tab.
+
+Use **Jellyfin Discovery** in the tray to pause or start discovery for this session. Restarting SubMiner restores your saved mode. A tray pause stays in effect until you resume discovery or restart. Changing discovery reloads the Jellyfin tab if automatic casting is enabled.
+
+To cast from another device while discovery is on, follow these steps.
 
 1. In the Jellyfin web or mobile app, start playing an episode.
 2. Open the cast menu and pick your computer.
@@ -77,10 +83,7 @@ All options are under **Settings > Integrations > Jellyfin**, or `jellyfin` in `
 | ----------------------------- | ---------------------------------------------------------------------- |
 | `enabled`                     | Turns the integration on. Set for you when you sign in.                |
 | `serverUrl`                   | Your Jellyfin server. Filled in when you sign in.                      |
-| `remoteControlEnabled`        | Lets SubMiner act as a cast target.                                    |
-| `remoteControlAutoConnect`    | Allows automatic discovery at launch and after sign-in.                |
-| `autoCastToThisComputer`      | Starts discovery at launch and selects this computer in Home.          |
-| `autoAnnounce`                | Re-announces the device on connect. Try it if SubMiner appears late.   |
+| `castingMode`                 | Choose `off`, `discovery` or `auto` for discovery and player selection. |
 | `transcodeVideoCodec`         | Video codec requested when Jellyfin transcodes.                        |
 | `episodePlaylist.enabled`     | Adds the surrounding episodes to mpv's playlist.                       |
 | `episodePlaylist.maxEpisodes` | Most episodes in that playlist, the playing one included.              |

@@ -1,4 +1,5 @@
 import { ResolvedConfig } from '../../types/config';
+import { JELLYFIN_CASTING_MODES } from '../../types/integrations';
 import { WORD_CARD_KINDS } from '../../anki-integration/card-kinds';
 import { MPV_LAUNCH_MODE_VALUES } from '../../shared/mpv-launch-mode';
 import {
@@ -663,23 +664,17 @@ export function buildIntegrationConfigOptionRegistry(
       description: 'Optional default Jellyfin library ID for item listing.',
     },
     {
-      path: 'jellyfin.remoteControlEnabled',
-      kind: 'boolean',
-      defaultValue: defaultConfig.jellyfin.remoteControlEnabled,
-      description: 'Enable Jellyfin remote cast control mode.',
-    },
-    {
-      path: 'jellyfin.remoteControlAutoConnect',
-      kind: 'boolean',
-      defaultValue: defaultConfig.jellyfin.remoteControlAutoConnect,
-      description: 'Allow Jellyfin discovery to start automatically after sign-in or at launch.',
-    },
-    {
-      path: 'jellyfin.autoCastToThisComputer',
-      kind: 'boolean',
-      defaultValue: defaultConfig.jellyfin.autoCastToThisComputer,
+      path: 'jellyfin.castingMode',
+      kind: 'enum',
+      enumValues: JELLYFIN_CASTING_MODES,
+      enumLabels: {
+        off: 'Off',
+        discovery: 'Discovery only',
+        auto: 'Discovery and automatic casting',
+      },
+      defaultValue: defaultConfig.jellyfin.castingMode,
       description:
-        'When signed in, start discovery at launch and select this computer for playback in Home’s Jellyfin tab.',
+        'Discovery lets other devices cast to this computer. Automatic casting also selects it in Home’s Jellyfin tab.',
     },
     {
       path: 'jellyfin.homeLibraryIds',

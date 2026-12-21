@@ -939,10 +939,11 @@ const settings = createSettingsAssembly({
   showDesktopNotification: (title, options) => showDesktopNotification(title, options),
   hotReloadApplied: {
     refreshJellyfinHome: () => desktopHome.refreshJellyfin(),
-    refreshJellyfin: () => {
-      jellyfin.stopJellyfinRemoteSession();
+    refreshJellyfin: (serverChanged) => {
+      const discovery = configService.getConfig().jellyfin.castingMode !== 'off';
+      if (serverChanged || !discovery) jellyfin.stopJellyfinRemoteSession();
+      if (discovery && !appState.jellyfinRemoteSession) void jellyfin.startJellyfinRemoteSession();
       desktopHome.refreshJellyfin();
-      void jellyfin.startJellyfinRemoteSession();
     },
     setKeybindings: (keybindings) => {
       appState.keybindings = keybindings;
@@ -1788,10 +1789,21 @@ const { handleCliCommand, handleInitialArgs } = composeCliStartupHandlers({
       startBackgroundWarmups: () => startBackgroundWarmups(),
       logInfo: (message: string) => logger.info(message),
     },
-    ensureTrayForCommand: (args) => {
+    ensureTrayForCommand: (args, source) => {
       if (shouldOpenDesktopHome(args)) {
         desktopLaunch = true;
-        openDesktopAfterSetup();
+        if (source === 'second-instance') {
+          // Let the control socket acknowledge the launch before native window creation.
+          setImmediate(() => {
+            try {
+              openDesktopAfterSetup();
+            } catch (error) {
+              logger.error('Failed to open Home from a running instance.', error);
+            }
+          });
+        } else {
+          openDesktopAfterSetup();
+        }
       }
       if (args.background || args.managedPlayback) {
         tray.ensureTray();

@@ -1681,27 +1681,36 @@ test('an explicit unwatched edit supersedes a playback mark buffered behind a wr
   const Tracker = await loadTrackerCtor();
   const tracker = new Tracker({ dbPath });
   const db = new Database(dbPath);
+  const previous = globalThis.__subminerTestNowMs;
   try {
+    const at = trackerNowMs();
+    globalThis.__subminerTestNowMs = at;
     tracker.handleMediaChange('/tmp/episode.mkv', 'Episode');
     tracker.recordMediaDuration(100);
     tracker.recordPlaybackPosition(84);
     db.exec('BEGIN IMMEDIATE');
     tracker.recordPlaybackPosition(85);
     db.exec('ROLLBACK');
+    globalThis.__subminerTestNowMs = at + 1;
     await tracker.setVideoWatched(1, false);
     tracker.recordMediaDuration(102);
     assert.ok(db.prepare('SELECT 1 FROM imm_videos WHERE video_id=1 AND duration_ms=102000').get());
     assert.ok(db.prepare('SELECT 1 FROM imm_videos WHERE video_id=1 AND watched=0').get());
+    // A clear wins timestamp ties, so the next playback mark must be strictly later.
+    globalThis.__subminerTestNowMs = at + 2;
     await tracker.markActiveVideoWatched();
     assert.ok(db.prepare('SELECT 1 FROM imm_videos WHERE video_id=1 AND watched=1').get());
     db.exec('BEGIN IMMEDIATE');
+    globalThis.__subminerTestNowMs = at + 3;
     await tracker.markActiveVideoWatched();
     tracker.handleMediaChange(null, null);
     db.exec('ROLLBACK');
+    globalThis.__subminerTestNowMs = at + 4;
     await tracker.setVideoWatched(1, false);
     tracker.destroy();
     assert.ok(db.prepare('SELECT 1 FROM imm_videos WHERE video_id=1 AND watched=0').get());
   } finally {
+    globalThis.__subminerTestNowMs = previous;
     tracker.destroy();
     db.close();
     cleanupDbPath(dbPath);
