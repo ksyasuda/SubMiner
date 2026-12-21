@@ -116,7 +116,8 @@ finalization even while the rebuild is pending.
 For each newly expired session, `imm_archived_sessions` keeps its UUID, video
 ID and local day for the lifetime of the video. Sync and recovery check these
 IDs before replay. The `folded` flag records which sessions moved into monthly
-totals. A late daily row can still fall before the monthly cutoff. Sync copies
+totals. Sync accepts a late day below an existing monthly cutoff only if both
+archives identify every session and their IDs are disjoint. Sync copies
 disjoint archived totals and their IDs before merging retained sessions. It
 marks imported IDs as `details_pending` until a peer supplies a full session.
 That import replaces the archived contribution, restores the session details

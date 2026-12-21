@@ -6175,10 +6175,23 @@ test('sync remembers expired sessions and keeps monthly history after daily rete
     } finally {
       peer.close();
     }
-    assert.equal(mergeSnapshotIntoDb(dbPath, peerPath).dailyRollupsCopied, 0);
-    assert.deepEqual(db.prepare('SELECT total_cards FROM imm_monthly_rollups').all(), [
-      { total_cards: 8 },
+    // January 5 is already folded locally. January 17 is a different
+    // session, even though it falls before the same monthly cutoff.
+    assert.equal(mergeSnapshotIntoDb(dbPath, peerPath).dailyRollupsCopied, 1);
+    assert.deepEqual(db.prepare('SELECT total_cards FROM imm_daily_rollups').all(), [
+      { total_cards: 2 },
     ]);
+    pruneRollupRetention(db, jan5 + 60 * day, {
+      dailyRollupRetentionMs: 30 * day,
+      monthlyRollupRetentionMs: 365 * day,
+    });
+    assert.equal(mergeSnapshotIntoDb(dbPath, peerPath).dailyRollupsCopied, 0);
+    runRollupMaintenance(db, true);
+    assert.deepEqual(db.prepare('SELECT total_cards FROM imm_daily_rollups').all(), []);
+    assert.deepEqual(
+      db.prepare('SELECT total_cards,total_sessions FROM imm_monthly_rollups').all(),
+      [{ total_cards: 10, total_sessions: 3 }],
+    );
   } finally {
     globalThis.__subminerTestNowMs = previous;
     db.close();
