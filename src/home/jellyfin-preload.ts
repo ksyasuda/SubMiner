@@ -19,7 +19,7 @@ if (process.isMainFrame) {
           '.castButton-active, [aria-controls="app-remote-play-active-menu"]',
         ) ||
         Array.from(document.querySelectorAll<HTMLMediaElement>('video, audio')).some(
-          (media) => !media.paused,
+          (media) => !media.paused || media.readyState >= HTMLMediaElement.HAVE_METADATA,
         )
       )
         return;
