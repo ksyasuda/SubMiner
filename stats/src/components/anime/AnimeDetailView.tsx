@@ -15,6 +15,7 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recha
 import type { DailyRollup, StatsAnimeGroupOverrideRequest } from '../../types/stats';
 
 interface AnimeDetailViewProps {
+  catalogVersion?: number;
   animeId: number;
   onBack: () => void;
   /** Defaults to "Back to Library"; a part opened from a franchise card returns there. */
@@ -167,6 +168,7 @@ function useAnimeKnownWords(animeId: number) {
 }
 
 export function AnimeDetailView({
+  catalogVersion,
   animeId,
   onBack,
   backLabel = 'Back to Library',
@@ -177,7 +179,7 @@ export function AnimeDetailView({
   onEpisodeMoved,
   onGroupChanged,
 }: AnimeDetailViewProps) {
-  const { data, loading, error, reload } = useAnimeDetail(animeId);
+  const { data, loading, error, reload } = useAnimeDetail(animeId, catalogVersion);
   const [showAnilistSelector, setShowAnilistSelector] = useState(false);
   const [showTmdbSelector, setShowTmdbSelector] = useState(false);
   const [coverRetryToken, setCoverRetryToken] = useState(0);
@@ -296,6 +298,7 @@ export function AnimeDetailView({
       <AnimeOverviewStats detail={detail} knownWordsSummary={knownWordsSummary} />
       <EpisodeList
         episodes={episodes}
+        movie={detail.tmdbType === 'movie'}
         mediaKind={detail.mediaKind}
         animeId={animeId}
         onEpisodeMoved={(removedPreviousAnime) => {

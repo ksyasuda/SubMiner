@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState, useEffect, useRef } from 'react';
+import { BASE_URL } from '../lib/api-client';
 import { getStatsClient } from './useStatsApi';
 import type { AnimeLibraryGroup, StatsAnimeMergeRecommendation } from '../types/stats';
 
@@ -16,6 +17,8 @@ export function useAnimeLibrary() {
   const [recommendations, setRecommendations] = useState<StatsAnimeMergeRecommendation[]>([]);
   const [dismissingRecommendationId, setDismissingRecommendationId] = useState<number | null>(null);
   const [recommendationActionError, setRecommendationActionError] = useState<string | null>(null);
+  // Establish the polling baseline before fetching the first library snapshot.
+  const [ready, setReady] = useState(!BASE_URL.startsWith('http'));
   const [reloadToken, setReloadToken] = useState(0);
   // Once the library has rendered, a failed background poll must not replace
   // it with the error screen (and unmount any open dialog with it).
@@ -31,31 +34,32 @@ export function useAnimeLibrary() {
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
+    if (!ready) return;
+    const controller = new AbortController();
     const client = getStatsClient();
     client
-      .getAnimeLibraryGroups()
+      .getAnimeLibraryGroups(controller.signal)
       .then((data) => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           hasLoadedRef.current = true;
           setGroups(data);
           setError(null);
         }
       })
       .catch((err: Error) => {
-        if (!cancelled && !hasLoadedRef.current) setError(err.message);
+        if (!controller.signal.aborted && !hasLoadedRef.current) setError(err.message);
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       });
 
     // Recommendation support is deliberately non-blocking. An older backend
     // should still be able to display its library even when this endpoint is
     // unavailable.
     client
-      .getAnimeMergeRecommendations()
+      .getAnimeMergeRecommendations(controller.signal)
       .then((data) => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setRecommendations(
             data.recommendations.filter(
               (item) => !removedRecommendationIdsRef.current.has(item.recommendationId),
@@ -69,16 +73,62 @@ export function useAnimeLibrary() {
         // not make a pending review silently disappear.
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [reloadToken]);
+  }, [ready, reloadToken]);
 
   useEffect(() => {
+    let previous: number | undefined;
+    let supported = BASE_URL.startsWith('http');
+    let timer: number | undefined;
+    let pending: AbortController | undefined;
+
+    async function check() {
+      if (!supported || document.hidden || pending) return;
+      const controller = new AbortController();
+      pending = controller;
+      try {
+        const response = await fetch(BASE_URL + '/api/stats/library-version', {
+          cache: 'no-store',
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(1500)]),
+        });
+        if (controller.signal.aborted) return;
+        if (response.status === 404) supported = false;
+        if (!response.ok) return;
+        const version: unknown = await response.json();
+        if (controller.signal.aborted || typeof version !== 'number') return;
+        if (previous !== undefined && version !== previous) reload();
+        previous = version;
+      } catch {
+        // The normal background refresh still works with older Stats servers.
+      } finally {
+        if (!controller.signal.aborted) {
+          pending = undefined;
+          setReady(true);
+          if (supported) timer = window.setTimeout(check, 1500);
+        }
+      }
+    }
+    function pause() {
+      window.clearTimeout(timer);
+      pending?.abort();
+      pending = undefined;
+    }
+    function visibilityChanged() {
+      if (document.hidden) pause();
+      else void check();
+    }
+    void check();
     const refreshOnFocus = () => reload();
-    const interval = window.setInterval(reload, BACKGROUND_REFRESH_MS);
+    const interval = window.setInterval(() => {
+      if (!document.hidden) reload();
+    }, BACKGROUND_REFRESH_MS);
+    document.addEventListener('visibilitychange', visibilityChanged);
     window.addEventListener('focus', refreshOnFocus);
     return () => {
+      pause();
       window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', visibilityChanged);
       window.removeEventListener('focus', refreshOnFocus);
     };
   }, [reload]);
@@ -109,6 +159,8 @@ export function useAnimeLibrary() {
 
   return {
     groups,
+    catalogVersion: reloadToken,
+    ready,
     anime,
     loading,
     error,

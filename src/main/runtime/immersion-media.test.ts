@@ -29,7 +29,7 @@ test('getConfiguredDbPath uses trimmed configured path with fallback', () => {
 });
 
 test('syncFromCurrentMediaState uses current media path directly', () => {
-  const calls: Array<{ path: string; title: string | null }> = [];
+  const calls: Array<{ path: string | null; title: string | null }> = [];
   const runtime = createImmersionMediaRuntime({
     getResolvedConfig: () => ({}),
     defaultImmersionDbPath: '/tmp/default.db',
@@ -48,7 +48,7 @@ test('syncFromCurrentMediaState uses current media path directly', () => {
 });
 
 test('seedFromCurrentMedia resolves media path from mpv properties', async () => {
-  const calls: Array<{ path: string; title: string | null }> = [];
+  const calls: Array<{ path: string | null; title: string | null }> = [];
   const runtime = createImmersionMediaRuntime({
     getResolvedConfig: () => ({}),
     defaultImmersionDbPath: '/tmp/default.db',
@@ -73,4 +73,25 @@ test('seedFromCurrentMedia resolves media path from mpv properties', async () =>
 
   await runtime.seedFromCurrentMedia();
   assert.deepEqual(calls, [{ path: '/tmp/from-property.mkv', title: 'Property Title' }]);
+});
+
+test('a late startup media read cannot reopen a session after playback stops', async () => {
+  const paths: Array<string | null> = [];
+  let path: string | null = '/tmp/episode.mkv';
+  const runtime = createImmersionMediaRuntime({
+    getResolvedConfig: () => ({}),
+    defaultImmersionDbPath: '/tmp/default.db',
+    getTracker: () => ({ handleMediaChange: (value) => paths.push(value) }),
+    getMpvClient: () => ({ connected: true }),
+    getCurrentMediaPath: () => path,
+    getCurrentMediaTitle: () => null,
+    logDebug: () => {},
+    logInfo: () => {},
+  });
+
+  const seed = runtime.seedFromCurrentMedia();
+  path = null;
+  runtime.syncFromCurrentMediaState();
+  await seed;
+  assert.deepEqual(paths, [null]);
 });

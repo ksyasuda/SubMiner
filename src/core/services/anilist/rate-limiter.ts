@@ -1,10 +1,12 @@
+import { setTimeout as delay } from 'node:timers/promises';
+
 const DEFAULT_MAX_PER_MINUTE = 20;
 const WINDOW_MS = 60_000;
 const SAFETY_REMAINING_THRESHOLD = 5;
 
 export interface AnilistRateLimiter {
-  acquire(): Promise<void>;
-  recordResponse(headers: Headers): void;
+  acquire(signal?: AbortSignal): Promise<void>;
+  recordResponse(headers: Headers, status?: number): void;
 }
 
 export function createAnilistRateLimiter(
@@ -21,29 +23,24 @@ export function createAnilistRateLimiter(
   }
 
   return {
-    async acquire(): Promise<void> {
-      const now = Date.now();
-
-      if (now < pauseUntilMs) {
-        const waitMs = pauseUntilMs - now;
-        await new Promise((resolve) => setTimeout(resolve, waitMs));
-      }
-
-      pruneOld(Date.now());
-
-      if (timestamps.length >= maxPerMinute) {
-        const oldest = timestamps[0]!;
-        const waitMs = oldest + WINDOW_MS - Date.now() + 100;
-        if (waitMs > 0) {
-          await new Promise((resolve) => setTimeout(resolve, waitMs));
+    async acquire(signal?: AbortSignal): Promise<void> {
+      // Other callers may have used a slot or extended a cooldown while we slept.
+      for (;;) {
+        signal?.throwIfAborted();
+        const now = Date.now();
+        pruneOld(now);
+        const nextSlot = timestamps.length >= maxPerMinute ? timestamps[0]! + WINDOW_MS + 100 : 0;
+        const waitMs = Math.max(nextSlot, pauseUntilMs) - now;
+        if (waitMs <= 0) {
+          timestamps.push(now);
+          return;
         }
-        pruneOld(Date.now());
+        if (signal) await delay(waitMs, undefined, { signal });
+        else await new Promise((resolve) => setTimeout(resolve, waitMs));
       }
-
-      timestamps.push(Date.now());
     },
 
-    recordResponse(headers: Headers): void {
+    recordResponse(headers: Headers, status?: number): void {
       const remaining = headers.get('x-ratelimit-remaining');
       if (remaining !== null) {
         const n = parseInt(remaining, 10);
@@ -61,12 +58,13 @@ export function createAnilistRateLimiter(
       }
 
       const retryAfter = headers.get('retry-after');
-      if (retryAfter) {
-        const seconds = parseInt(retryAfter, 10);
-        if (Number.isFinite(seconds) && seconds > 0) {
-          pauseUntilMs = Math.max(pauseUntilMs, Date.now() + seconds * 1000);
-        }
-      }
+      const now = Date.now();
+      const until =
+        retryAfter && !/^\d+$/.test(retryAfter)
+          ? Date.parse(retryAfter)
+          : now + Number(retryAfter) * 1000;
+      if (Number.isFinite(until) && until > now) pauseUntilMs = Math.max(pauseUntilMs, until);
+      else if (status === 429) pauseUntilMs = Math.max(pauseUntilMs, now + WINDOW_MS);
     },
   };
 }

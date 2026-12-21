@@ -140,6 +140,7 @@ export const IPC_CHANNELS = {
     mediaTimingReviewFrame: 'media-timing-review:frame',
     mediaTimingReviewStopPreview: 'media-timing-review:stop-preview',
     mediaTimingReviewResolve: 'media-timing-review:resolve',
+    getJellyfinLibraries: 'config-settings:jellyfin-libraries',
     ankiSetup: 'config-settings:anki-setup',
   },
   event: {

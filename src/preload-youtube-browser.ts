@@ -36,6 +36,7 @@ function findVideoLink(event: MouseEvent): HTMLAnchorElement | null {
 // Capture phase runs before YouTube's own click handlers, so the page never starts its player.
 // Plain click plays now; middle click or a modifier-click queues behind the current video.
 function interceptVideoClick(event: MouseEvent): void {
+  if (!event.isTrusted) return;
   const isPrimary = event.type === 'click' && event.button === 0;
   const isMiddle = event.type === 'auxclick' && event.button === MOUSE_BUTTON_MIDDLE;
   if (!isPrimary && !isMiddle) return;

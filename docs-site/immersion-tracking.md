@@ -14,7 +14,7 @@ SubMiner records what you watch and mine in a local SQLite database and shows it
 - Vocabulary and kanji you encounter, with how often and where.
 - Library entries per show and episode, with cover art from AniList (or TMDB for live action) and YouTube channel metadata.
 
-An episode counts as watched once you reach 85% of it.
+An episode counts as watched once you reach 85% of it. You can also press **W** to mark it watched. Home advances to the next unwatched episode even if you rewind before closing the video.
 
 ## Setup
 
@@ -23,17 +23,22 @@ To turn tracking off, set `enabled` to `false` and restart SubMiner.
 ```jsonc
 {
   "immersionTracking": {
-    "enabled": false
+    "enabled": false,
   },
 }
 ```
 
 An empty `immersionTracking.dbPath` stores `immersion.sqlite` in SubMiner's config directory (`~/.config/SubMiner/` on Linux). See [Backup and migration](/backup) before moving an existing database.
 
+Stats and [Home](/usage#desktop-home) share the catalog in this database. Opening Stats or Home automatically upgrades the database to schema 29, including existing Stats matches and any previous Home index, preferences, manual links and posters. Open Home once on each machine to import previously hidden shows. [Stats sync](/sync) includes Currently Watching removals and Undo. Update both machines before syncing. Indexing works with tracking disabled and creates no watch sessions. Stats sync excludes the Home folder index and unwatched titles. A full database backup includes both.
+
+Stats and Home use FFmpeg to shrink larger covers to WebP thumbnails up to 320 × 448 pixels when that saves space. Stats optimizes older covers in the background and keeps YouTube titles, descriptions and channel details without the raw yt-dlp responses. SQLite can reuse freed space before the database file shrinks during maintenance.
+
 To share stats and watch history between machines, use [`subminer sync <host>`](/sync). It merges both databases. Copying the file with a cloud sync tool makes one side overwrite the other.
 
 ## Open the dashboard
 
+- In [Desktop Home](/usage#desktop-home), choose **Stats**. With immersion tracking enabled, this starts the local server if needed and opens the dashboard in the same window.
 - In the overlay: focus it and press the `stats.toggleKey` key (Backquote by default).
 - In a browser: run `subminer stats`, then open `http://127.0.0.1:6969` (or your `stats.serverPort`). Set `stats.autoOpenBrowser` to open it automatically.
 - Background server: `subminer stats -b` starts a stats server that keeps running without the launcher attached. `subminer stats -s` stops it. You can still start SubMiner for playback while it runs.
@@ -45,6 +50,8 @@ To share stats and watch history between machines, use [`subminer sync <host>`](
 ### Overview
 
 Recent sessions, a streak calendar, watch-time history, and totals for completed episodes and shows.
+
+To delete your latest session, stop playback or close mpv first. Pausing keeps the session active. You can leave SubMiner running in the background.
 
 Deleting a session or session group refreshes the Overview totals, charts, calendar, and vocabulary summary automatically. If a refresh fails, Overview keeps the previous totals visible and offers **Retry**.
 
@@ -58,7 +65,9 @@ Seasons, movies, and OVAs of one anime share a card. SubMiner follows AniList's 
 
 If a part lands on the wrong card, open it and choose **Move to Another Anime…** (the target must be linked to AniList) or **Show On Its Own**. **Put Back Where AniList Has It** undoes either. This only changes how the library is listed; duplicate entries for the same season still need a merge.
 
-Live-action titles that AniList cannot match are looked up on [TMDB](/configuration#tmdb). If a title gets no match, open it and use **Link to TMDB** to pick one by hand.
+Stats and Home use AniList IDs from local show and movie NFO files when available. For automatic searches they remove release tags, check the format when known and compare English, romaji and native titles and aliases. A unique exact match wins. Longer titles can match with at least 90% similarity and an eight percentage point lead. Ambiguous results stay unlinked. Live-action fallback uses an exact title on [TMDB](/configuration#tmdb).
+
+Open the Stats entry and choose **Link to AniList** or **Link to TMDB** to search by title or ID (`#123` for AniList, `tv/123` or `movie/123` for TMDB). Use **Change AniList Entry** or **Change TMDB Title** to correct a saved link. The correction appears in Home too. A later season keeps its own link when the series match changes. For indexed files, Stats also displays the episode titles saved by [Home](/usage#build-a-local-library). Home can link these separately to a TMDB season while keeping the AniList match. The episode list separates recognized films and specials. Choose **Show credits** to include opening and ending clips.
 
 The same show can end up on several cards when release names disagree. To fix that:
 
@@ -148,6 +157,8 @@ Leave out `--lookback-days` to scan all history. Word and kanji counts are corre
 ## Retention
 
 The default `balanced` preset keeps everything. With `immersionTracking.retentionMode` set to `preset`, change `immersionTracking.retentionPreset` to `minimal` for 14 days of sessions or `deep-history` for 60. Explicit `immersionTracking.retention.*Days` values override the preset, including `0` (keep all). Remove explicit overrides to use the preset durations. [Back up your history](/backup) before shortening retention.
+
+When database compaction is enabled, SubMiner checks whether it is due one minute after tracking starts and during regular maintenance. If a playback session is active, the check retries once a minute until the session ends. For a new or upgraded database with no compaction history, the first idle check starts the interval. The interval carries over between launches.
 
 Lifetime totals and vocabulary counts are stored separately and stay exact when old sessions are pruned.
 

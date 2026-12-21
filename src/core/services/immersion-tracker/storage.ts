@@ -7,6 +7,7 @@ import type { DatabaseSync } from './sqlite';
 import { nowMs } from './time';
 import { ensureLexicalDailyRollupTables, markLexicalDailyRollupsReady } from './lexical-rollups';
 import { isVocabularyStatsRowVisible, type VocabularyVisibilityRow } from './vocabulary-visibility';
+import { migrateLibrary, withLegacyHome } from './library-migration';
 import { SCHEMA_VERSION } from './types';
 import type { QueuedWrite, VideoMetadata, YoutubeVideoMetadata } from './types';
 import { toDbTimestamp } from './query-shared';
@@ -1016,30 +1017,33 @@ function classifyYoutubeChannels(db: DatabaseSync): void {
   `);
 }
 
-export function ensureSchema(db: DatabaseSync): void {
+export function ensureSchema(db: DatabaseSync, legacyHomePath?: string): void {
   // SQLite ignores foreign_keys changes inside a transaction. Disable cascades
   // before taking the writer lock, then read the version only under that lock.
   const { foreign_keys } = db.prepare('PRAGMA foreign_keys').get() as { foreign_keys: number };
   db.exec('PRAGMA foreign_keys = OFF');
   try {
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      applySchema(db);
-      db.exec('COMMIT');
-    } catch (error) {
+    withLegacyHome(db, legacyHomePath, (source) => {
+      db.exec('BEGIN IMMEDIATE');
       try {
-        db.exec('ROLLBACK');
-      } catch {
-        // SQLite may already have rolled back the transaction.
+        const imported = applySchema(db, source);
+        db.exec('COMMIT');
+        return imported;
+      } catch (error) {
+        try {
+          db.exec('ROLLBACK');
+        } catch {
+          // SQLite may already have rolled back the transaction.
+        }
+        throw error;
       }
-      throw error;
-    }
+    });
   } finally {
     db.exec(`PRAGMA foreign_keys = ${foreign_keys}`);
   }
 }
 
-function applySchema(db: DatabaseSync): void {
+function applySchema(db: DatabaseSync, source: DatabaseSync | null): boolean {
   db.exec(`
     CREATE TABLE IF NOT EXISTS imm_schema_version (
       schema_version INTEGER PRIMARY KEY,
@@ -1067,6 +1071,8 @@ function applySchema(db: DatabaseSync): void {
     ON CONFLICT(state_key) DO NOTHING
   `);
   if (!recoveredEvents && currentVersion?.schema_version === SCHEMA_VERSION) {
+    // Early schema 29 builds stored timed decisions only.
+    addColumnIfMissing(db, 'imm_videos', 'legacy_first_watched_ms', 'INTEGER');
     classifyYoutubeChannels(db);
     ensureLexicalDailyRollupTables(db);
     ensureLifetimeSummaryTables(db);
@@ -1074,7 +1080,9 @@ function applySchema(db: DatabaseSync): void {
     ensureAnimeMergeTables(db);
     ensureAnimeGroupingSchema(db);
     ensureSubtitleLineEventIndex(db);
-    return;
+    // Restored sync snapshots omit the local catalog. Home can also be imported
+    // after a different process has already upgraded the tracker.
+    return migrateLibrary(db, source, false);
   }
 
   db.exec(`
@@ -1120,6 +1128,8 @@ function applySchema(db: DatabaseSync): void {
       parse_metadata_json TEXT,
       anime_assignment_locked INTEGER NOT NULL DEFAULT 0 CHECK(anime_assignment_locked IN (0, 1)),
       watched INTEGER NOT NULL DEFAULT 0,
+      watched_updated_at_ms INTEGER,
+      legacy_first_watched_ms INTEGER,
       duration_ms INTEGER NOT NULL CHECK(duration_ms>=0),
       file_size_bytes INTEGER CHECK(file_size_bytes>=0),
       codec_id INTEGER, container_id INTEGER,
@@ -1138,6 +1148,8 @@ function applySchema(db: DatabaseSync): void {
     'anime_assignment_locked',
     'INTEGER NOT NULL DEFAULT 0 CHECK(anime_assignment_locked IN (0, 1))',
   );
+  addColumnIfMissing(db, 'imm_videos', 'watched_updated_at_ms', 'INTEGER');
+  addColumnIfMissing(db, 'imm_videos', 'legacy_first_watched_ms', 'INTEGER');
   ensureAnimeMergeTables(db);
   // Schema 27: franchise grouping (AniList relation cache + per-entry override).
   ensureAnimeGroupingSchema(db);
@@ -1347,6 +1359,7 @@ function applySchema(db: DatabaseSync): void {
       FOREIGN KEY(video_id) REFERENCES imm_videos(video_id) ON DELETE CASCADE
     );
   `);
+
   db.exec(`
     CREATE TABLE IF NOT EXISTS imm_cover_art_blobs(
       blob_hash TEXT PRIMARY KEY,
@@ -1602,14 +1615,6 @@ function applySchema(db: DatabaseSync): void {
 
   if (currentVersion?.schema_version && currentVersion.schema_version < 13) {
     addColumnIfMissing(db, 'imm_media_art', 'cover_blob_hash', 'TEXT');
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS imm_cover_art_blobs(
-        blob_hash TEXT PRIMARY KEY,
-        cover_blob BLOB NOT NULL,
-        CREATED_DATE INTEGER,
-        LAST_UPDATE_DATE INTEGER
-      )
-    `);
     deduplicateExistingCoverArtRows(db);
   }
 
@@ -1794,17 +1799,17 @@ function applySchema(db: DatabaseSync): void {
   // Preserve them across unrelated schema upgrades because deleted historical
   // buckets cannot be rebuilt after their source rows have been pruned.
 
-  db.exec(`
-    INSERT INTO imm_schema_version(schema_version, applied_at_ms)
-    VALUES (${SCHEMA_VERSION}, ${toDbTimestamp(nowMs())})
-    ON CONFLICT DO NOTHING
-  `);
-
   // A new database has no history to materialize. Upgrades are populated by the
   // background worker so startup never scans the existing vocabulary table.
   if (!currentVersion) {
     markLexicalDailyRollupsReady(db);
   }
+
+  const imported = migrateLibrary(db, source, (currentVersion?.schema_version ?? 0) < 28);
+  db.prepare(
+    'INSERT OR IGNORE INTO imm_schema_version(schema_version,applied_at_ms) VALUES(?,?)',
+  ).run(SCHEMA_VERSION, toDbTimestamp(nowMs()));
+  return imported;
 }
 
 export function createTrackerPreparedStatements(db: DatabaseSync): TrackerPreparedStatements {
@@ -2267,7 +2272,7 @@ export function upsertYoutubeVideoMetadata(
     metadata.uploaderId ?? null,
     metadata.uploaderUrl ?? null,
     metadata.description ?? null,
-    metadata.metadataJson ?? null,
+    null,
     currentMs,
     currentMs,
     currentMs,

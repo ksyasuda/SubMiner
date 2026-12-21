@@ -85,7 +85,7 @@ export function createStatsAssembly(deps: StatsAssemblyDeps) {
   const { appState, logger } = deps;
   // Release builds stage a project TMDB key next to the compiled main process.
   const bundledTmdbApiKey = readBundledTmdbApiKey(deps.mainDirname);
-  let hasAttemptedImmersionTrackerStartup = false;
+  let trackerStartup: 'idle' | 'disabled' | 'attempted' = 'idle';
 
   async function resolveSentenceSearchHeadwords(term: string): Promise<string[]> {
     const fallback = term.trim() ? [term.trim()] : [];
@@ -157,20 +157,17 @@ export function createStatsAssembly(deps: StatsAssemblyDeps) {
     logInfo: (message) => logger.info(message),
   });
 
+  const tmdbClient = createTmdbClient({
+    resolveApiKey: createTmdbApiKeyResolver(
+      () => deps.getConfig().tmdb,
+      () => bundledTmdbApiKey,
+    ),
+  });
+  const liveAction = createLiveActionMetadataResolver(tmdbClient, createLogger('main:tmdb'));
   const coverArtFetcher = createCoverArtFetcher(
     deps.anilistRateLimiter,
     createLogger('main:stats-cover-art'),
-    {
-      liveAction: createLiveActionMetadataResolver(
-        createTmdbClient({
-          resolveApiKey: createTmdbApiKeyResolver(
-            () => deps.getConfig().tmdb,
-            () => bundledTmdbApiKey,
-          ),
-        }),
-        createLogger('main:tmdb'),
-      ),
-    },
+    { liveAction },
   );
 
   const anilistRelationFetcher = createAnilistRelationFetcher(deps.anilistRateLimiter);
@@ -224,6 +221,7 @@ export function createStatsAssembly(deps: StatsAssemblyDeps) {
     createTrackerService: (params) =>
       new ImmersionTrackerService({
         ...params,
+        legacyHomePath: path.join(deps.userDataPath, 'home.sqlite'),
         resolveLegacyVocabularyPos,
       }),
     setTracker: (tracker) => {
@@ -267,12 +265,12 @@ export function createStatsAssembly(deps: StatsAssemblyDeps) {
     immersionTrackerStartupDeps,
   );
 
-  /** Starts the tracker at most once per process; later calls are no-ops. */
+  // A disabled session can enable tracking later from Settings.
   function ensureImmersionTrackerStarted(): void {
-    if (hasAttemptedImmersionTrackerStartup || appState.immersionTracker) {
-      return;
-    }
-    hasAttemptedImmersionTrackerStartup = true;
+    if (appState.immersionTracker || trackerStartup === 'attempted') return;
+    const disabled = deps.getConfig().immersionTracking?.enabled === false;
+    if (disabled && trackerStartup === 'disabled') return;
+    trackerStartup = disabled ? 'disabled' : 'attempted';
     createImmersionTrackerStartup();
   }
 
@@ -330,8 +328,15 @@ export function createStatsAssembly(deps: StatsAssemblyDeps) {
     ipc,
     cli,
     immersionMediaRuntime,
+    liveAction,
+    tmdbClient,
     immersionTrackerStartupDeps,
     ensureImmersionTrackerStarted,
+    async getDashboardUrl() {
+      if (deps.getConfig().immersionTracking?.enabled === false) return null;
+      ensureImmersionTrackerStartedForStats();
+      return (await ensureStatsServerStarted()).url;
+    },
     stopStatsServer,
     ensureBackgroundStatsServer,
     runStatsCliCommand,

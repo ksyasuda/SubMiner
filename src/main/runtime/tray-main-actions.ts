@@ -40,6 +40,7 @@ export function shouldShowTexthookerTrayEntry(config: {
 export function createBuildTrayMenuTemplateHandler<TMenuItem>(deps: {
   buildTrayMenuTemplateRuntime: (handlers: {
     platform?: string;
+    openHome?: () => void;
     openSessionHelp: () => void;
     openChangelog: () => void;
     openTexthookerInBrowser: () => void;
@@ -65,6 +66,7 @@ export function createBuildTrayMenuTemplateHandler<TMenuItem>(deps: {
   }) => TMenuItem[];
   initializeOverlayRuntime: () => void;
   isOverlayRuntimeInitialized: () => boolean;
+  getOpenHome?: () => (() => void) | undefined;
   openSessionHelpModal: () => void;
   openChangelogModal: () => void;
   openTexthookerInBrowser: () => void;
@@ -91,6 +93,7 @@ export function createBuildTrayMenuTemplateHandler<TMenuItem>(deps: {
   return (): TMenuItem[] => {
     return deps.buildTrayMenuTemplateRuntime({
       platform: deps.platform,
+      openHome: deps.getOpenHome?.(),
       openSessionHelp: () => {
         if (!deps.isOverlayRuntimeInitialized()) {
           deps.initializeOverlayRuntime();

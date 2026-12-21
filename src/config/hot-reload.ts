@@ -21,6 +21,7 @@ const HOT_RELOAD_EXACT_OR_PREFIX_PATHS = [
   'logging.level',
   'logging.rotation',
   'logging.files',
+  'jellyfin.homeLibraryIds',
   'youtube.primarySubLanguages',
   'youtube.subtitleSource',
   'ankiConnect.deck',
@@ -73,6 +74,8 @@ export function getConfigHotReloadField(path: string): string | null {
       'subsync',
       'notifications',
       'subtitleGeneration',
+      'jellyfin.enabled',
+      'jellyfin.serverUrl',
       'jellyfin.episodePlaylist',
     ].some((root) => pathStartsWith(path, root))
   ) {

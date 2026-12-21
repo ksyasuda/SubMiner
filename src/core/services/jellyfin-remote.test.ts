@@ -1,9 +1,9 @@
+import { EventEmitter } from 'node:events';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { JellyfinRemoteSessionService } from './jellyfin-remote';
 
-class FakeWebSocket {
-  private listeners: Record<string, Array<(...args: unknown[]) => void>> = {};
+class FakeWebSocket extends EventEmitter {
   sent: string[] = [];
   terminated = false;
 
@@ -16,22 +16,8 @@ class FakeWebSocket {
     this.emit('close');
   }
 
-  on(event: string, listener: (...args: unknown[]) => void): this {
-    if (!this.listeners[event]) {
-      this.listeners[event] = [];
-    }
-    this.listeners[event].push(listener);
-    return this;
-  }
-
   close(): void {
     this.emit('close');
-  }
-
-  emit(event: string, ...args: unknown[]): void {
-    for (const listener of this.listeners[event] ?? []) {
-      listener(...args);
-    }
   }
 }
 
@@ -45,7 +31,7 @@ test('Jellyfin remote service has no traffic until started', async () => {
     deviceId: 'device-0',
     webSocketFactory: () => {
       socketCreateCount += 1;
-      return new FakeWebSocket() as unknown as any;
+      return new FakeWebSocket();
     },
     fetchImpl: (async (input, init) => {
       fetchCalls.push({ input: String(input), init: init ?? {} });
@@ -72,7 +58,7 @@ test('start posts capabilities on socket connect', async () => {
       assert.equal(url, 'ws://jellyfin.local:8096/socket?ApiKey=token-1&deviceId=device-1');
       const socket = new FakeWebSocket();
       sockets.push(socket);
-      return socket as unknown as any;
+      return socket;
     },
     fetchImpl: (async (input, init) => {
       fetchCalls.push({ input: String(input), init: init ?? {} });
@@ -101,7 +87,7 @@ test('socket headers include jellyfin authorization metadata', () => {
     deviceName: 'SubMiner',
     socketHeadersFactory: (_url, headers) => {
       seenHeaders.push(headers);
-      return new FakeWebSocket() as unknown as any;
+      return new FakeWebSocket();
     },
     fetchImpl: (async () => new Response(null, { status: 200 })) as typeof fetch,
   });
@@ -127,7 +113,7 @@ test('dispatches inbound Play, Playstate, and GeneralCommand messages', () => {
     webSocketFactory: () => {
       const socket = new FakeWebSocket();
       sockets.push(socket);
-      return socket as unknown as any;
+      return socket;
     },
     fetchImpl: (async () => new Response(null, { status: 200 })) as typeof fetch,
     onPlay: (payload) => playPayloads.push(payload),
@@ -170,7 +156,7 @@ test('schedules reconnect with bounded exponential backoff', () => {
     webSocketFactory: () => {
       const socket = new FakeWebSocket();
       sockets.push(socket);
-      return socket as unknown as any;
+      return socket;
     },
     fetchImpl: (async () => new Response(null, { status: 200 })) as typeof fetch,
     reconnectBaseDelayMs: 100,
@@ -211,7 +197,7 @@ test('Jellyfin remote stop prevents further reconnect/network activity', () => {
     webSocketFactory: () => {
       const socket = new FakeWebSocket();
       sockets.push(socket);
-      return socket as unknown as any;
+      return socket;
     },
     fetchImpl: (async (input, init) => {
       fetchCalls.push({ input: String(input), init: init ?? {} });
@@ -240,6 +226,25 @@ test('Jellyfin remote stop prevents further reconnect/network activity', () => {
   assert.equal(service.isConnected(), false);
 });
 
+test('stopping discovery during a failed capability request suppresses the fallback', async () => {
+  const calls: string[] = [];
+  const service = new JellyfinRemoteSessionService({
+    serverUrl: 'http://jellyfin.local',
+    accessToken: 'token',
+    deviceId: 'device',
+    webSocketFactory: () => new FakeWebSocket(),
+    fetchImpl: (async (input) => {
+      calls.push(String(input));
+      return new Response(null, { status: 404 });
+    }) as typeof fetch,
+  });
+  service.start();
+  const pending = service.advertiseNow();
+  service.stop();
+  assert.equal(await pending, false);
+  assert.deepEqual(calls, ['http://jellyfin.local/Sessions/Capabilities/Full']);
+});
+
 test('advertiseNow validates server registration using Sessions endpoint', async () => {
   const sockets: FakeWebSocket[] = [];
   const calls: string[] = [];
@@ -250,7 +255,7 @@ test('advertiseNow validates server registration using Sessions endpoint', async
     webSocketFactory: () => {
       const socket = new FakeWebSocket();
       sockets.push(socket);
-      return socket as unknown as any;
+      return socket;
     },
     fetchImpl: (async (input) => {
       const url = String(input);
@@ -280,7 +285,7 @@ test('answers ForceKeepAlive with KeepAlive messages on the advertised cadence',
     webSocketFactory: () => {
       const socket = new FakeWebSocket();
       sockets.push(socket);
-      return socket as unknown as any;
+      return socket;
     },
     fetchImpl: (async () => new Response(null, { status: 200 })) as typeof fetch,
     setTimer: ((handler: () => void, delay?: number) => {
@@ -316,7 +321,7 @@ test('reconnects when the server stops answering keep-alives', () => {
     webSocketFactory: () => {
       const socket = new FakeWebSocket();
       sockets.push(socket);
-      return socket as unknown as any;
+      return socket;
     },
     fetchImpl: (async () => new Response(null, { status: 200 })) as typeof fetch,
     getNow: () => now,
@@ -363,7 +368,7 @@ test('ignores messages from a superseded socket', () => {
     webSocketFactory: () => {
       const socket = new FakeWebSocket();
       sockets.push(socket);
-      return socket as unknown as any;
+      return socket;
     },
     fetchImpl: (async () => new Response(null, { status: 200 })) as typeof fetch,
     onPlay: (payload) => {

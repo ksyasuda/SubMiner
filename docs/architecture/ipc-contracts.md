@@ -21,6 +21,24 @@ The [socket reference](../../docs-site/ipc-contracts.md#runtime-sockets) lists p
 names. Follow [playback startup](./playback-lifecycle.md#playback-startup-flow)
 when a command works inside Electron but fails from the launcher.
 
+## Desktop Home
+
+The sandboxed [Home preload](../../src/home/preload.ts) invokes `home:action` and
+`home:poster` on the [window](../../src/main/home/window.ts) and receives
+`home:update` events. [Home types](../../src/home/types.ts) define the payloads.
+The [library](../../src/main/home/library.ts) sends `episodeProgress` by local path
+independently of the show's `watching` target. A reset replaces all markers.
+Subsequent updates carry changed paths only, with `null` clearing a marker.
+
+Embedded Settings uses the same preload as standalone Settings. The
+[Settings assembly](../../src/main/assemblies/settings.ts) accepts either live main frame.
+The [Jellyfin tab](../../src/main/home/jellyfin.ts) restricts navigation to its configured
+origin. Its isolated [preload](../../src/home/jellyfin-preload.ts) can request the
+one-time `home:jellyfin-login` response only from the expected main document.
+When automatic casting is active, the response includes the local controllable
+session ID for Jellyfin Web’s `autocastPlayerId`. The tab uses a separate device
+ID so Jellyfin Web can see the desktop player.
+
 ## Trace a renderer action
 
 1. Start at [channel names](../../src/shared/ipc/contracts.ts) and the narrow

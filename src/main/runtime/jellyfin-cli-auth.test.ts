@@ -83,7 +83,11 @@ test('jellyfin auth handler processes login', async () => {
   assert.equal(handled, true);
   assert.ok(calls.includes('save'));
   assert.ok(calls.includes('patch'));
-  assert.deepEqual(storedSession, { accessToken: 'token', userId: 'uid' });
+  assert.deepEqual(storedSession, {
+    serverUrl: 'http://localhost',
+    accessToken: 'token',
+    userId: 'uid',
+  });
   assert.deepEqual(patchPayload, {
     jellyfin: {
       enabled: true,
@@ -125,7 +129,11 @@ test('persistJellyfinAuthSession stores session config and recent servers', () =
     },
   });
 
-  assert.deepEqual(storedSession, { accessToken: 'token', userId: 'uid' });
+  assert.deepEqual(storedSession, {
+    serverUrl: 'http://localhost:8096',
+    accessToken: 'token',
+    userId: 'uid',
+  });
   assert.deepEqual(patchPayload, {
     jellyfin: {
       enabled: true,

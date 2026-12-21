@@ -49,9 +49,11 @@ Whisper uses the model and tools from [Japanese subtitle generation](/subtitle-g
 
 ## Browse YouTube in SubMiner
 
-Open a YouTube window with `subminer youtube` (or `subminer yt`), or from the tray (**Browse YouTube**). Sign in once and the login is kept across restarts. Videos you pick play in mpv with the same subtitle setup as above, and SubMiner starts mpv if it is not running.
+Select **YouTube** in [Desktop Home](/usage#desktop-home) to browse in the same window. For a separate window, run `subminer youtube` (or `subminer yt`) or choose **Browse YouTube** from the tray. Both share your sign-in across restarts. Videos you pick play in mpv with the same subtitle setup as above, and SubMiner starts mpv if it is not running.
 
-When SubMiner was started by `subminer youtube`, closing the window quits it. If a video is still playing, SubMiner quits when you close mpv instead.
+If YouTube redirects straight to a video before the first page loads, SubMiner sends it to mpv. Select **Browse YouTube** to return to browsing.
+
+When SubMiner was started by `subminer youtube`, closing the window quits it. If a video is still playing, SubMiner quits when you close mpv instead. If you also open Home with `subminer app`, SubMiner stays in the tray after both windows close.
 
 | Action                                                       | Result                              |
 | ------------------------------------------------------------ | ----------------------------------- |
@@ -62,7 +64,7 @@ When SubMiner was started by `subminer youtube`, closing the window quits it. If
 
 Queued videos get their subtitles loaded when mpv reaches them. Open the queue with the playlist browser (`Ctrl+Alt+P`) to reorder or skip entries.
 
-If Google refuses the sign-in, try again once. The window uses a standard Chrome user agent, but Google can still block embedded browsers.
+Complete Google sign-in and any CAPTCHA in the YouTube window. Third-party sign-in pages open in your default browser and may leave you signed out in SubMiner. If Google refuses the sign-in, try again once. The window uses a standard Chrome user agent, but Google can still block embedded browsers.
 
 ## Secondary subtitle languages
 

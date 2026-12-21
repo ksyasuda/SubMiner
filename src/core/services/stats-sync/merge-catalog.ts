@@ -1,3 +1,4 @@
+import { catalogDescription } from '../immersion-tracker/library-schema';
 import { selectAll, selectOne, type SqlRow, type SyncDb } from './libsql-driver';
 import { insertRow, tableExists, type SyncMergeSummary } from './shared';
 import { sameTitleNamespaceSql } from '../../../shared/media-kind';
@@ -36,6 +37,8 @@ const VIDEO_COPY_COLUMNS = [
   'parse_metadata_json',
   'anime_assignment_locked',
   'watched',
+  'watched_updated_at_ms',
+  'legacy_first_watched_ms',
   'duration_ms',
   'file_size_bytes',
   'codec_id',
@@ -77,7 +80,6 @@ const YOUTUBE_COPY_COLUMNS = [
   'uploader_id',
   'uploader_url',
   'description',
-  'metadata_json',
   'fetched_at_ms',
   'CREATED_DATE',
   'LAST_UPDATE_DATE',
@@ -130,15 +132,18 @@ export function mergeAnime(
   // A TMDB link only fills in when the local row is unlinked: a row already
   // pinned to AniList stays anime, and vice versa, so the two link kinds never
   // coexist on one entry. A channel match always becomes a channel.
+  // A local catalog description is authoritative even when the inline column is empty.
+  // A stripped sync snapshot can itself be the merge destination.
+  const localDescription = tableExists(local, 'library_bindings') ? catalogDescription : 'NULL';
   const fillMissing = local.query(
     `UPDATE imm_anime
      SET
-       anilist_id = CASE WHEN ? = 'youtube' THEN NULL ELSE anilist_id END,
+       anilist_id = CASE WHEN ? = 'youtube' THEN NULL WHEN tmdb_id IS NULL THEN COALESCE(anilist_id, ?) ELSE anilist_id END,
        title_romaji = COALESCE(title_romaji, ?),
        title_english = COALESCE(title_english, ?),
        title_native = COALESCE(title_native, ?),
        episodes_total = COALESCE(episodes_total, ?),
-       description = COALESCE(description, ?),
+       description = CASE WHEN ${localDescription} IS NULL THEN COALESCE(NULLIF(TRIM(description), ''), ?) END,
        tmdb_id = CASE WHEN anilist_id IS NULL THEN COALESCE(tmdb_id, ?) ELSE tmdb_id END,
        tmdb_type = CASE WHEN anilist_id IS NULL AND tmdb_id IS NULL THEN ? ELSE tmdb_type END,
        media_kind = CASE
@@ -193,6 +198,7 @@ export function mergeAnime(
       map.set(remoteId, localId);
       fillMissing.run(
         row.media_kind,
+        row.media_kind === 'anime' ? row.anilist_id : null,
         row.title_romaji,
         row.title_english,
         row.title_native,
@@ -247,13 +253,32 @@ export function mergeVideos(
 ): VideoMergeResult {
   const videoIdMap = new Map<number, number>();
   const addedVideoIds = new Set<number>();
-  const byKey = local.query('SELECT video_id, watched FROM imm_videos WHERE video_key = ?');
-  const setWatched = local.query('UPDATE imm_videos SET watched = 1 WHERE video_id = ?');
+  const byKey = local.query(
+    'SELECT video_id, watched, watched_updated_at_ms FROM imm_videos WHERE video_key = ?',
+  );
+  const setWatched = local.query(
+    'UPDATE imm_videos SET watched = ?, watched_updated_at_ms = ? WHERE video_id = ?',
+  );
+  const keepEarlierStart = local.query(`UPDATE imm_videos SET legacy_first_watched_ms = ?
+    WHERE video_id = ? AND watched_updated_at_ms IS NULL
+      AND (legacy_first_watched_ms IS NULL OR legacy_first_watched_ms > ?)`);
 
   for (const row of selectAll(
     remote,
-    `SELECT video_id, anime_id, ${VIDEO_COPY_COLUMNS.join(', ')} FROM imm_videos`,
+    `SELECT video_id, anime_id, ${VIDEO_COPY_COLUMNS.join(', ')}, first_start
+     FROM imm_videos LEFT JOIN (
+       SELECT video_id, CAST(first_watched_ms AS INTEGER) AS first_start
+       FROM imm_lifetime_media WHERE completed=1
+     ) USING(video_id)`,
   )) {
+    // A peer can receive a legacy watch before it has any sessions. Keep the
+    // evidence on the video without inventing a session or a completion time.
+    if (row.watched && row.watched_updated_at_ms === null && row.first_start !== null) {
+      row.legacy_first_watched_ms = Math.min(
+        Number(row.first_start),
+        Number(row.legacy_first_watched_ms ?? row.first_start),
+      );
+    }
     const remoteId = Number(row.video_id);
     const mappedAnimeId =
       row.anime_id === null ? null : (animeIdMap.get(Number(row.anime_id)) ?? null);
@@ -261,9 +286,19 @@ export function mergeVideos(
     if (existing) {
       const localId = Number(existing.video_id);
       videoIdMap.set(remoteId, localId);
-      if (Number(row.watched) > 0 && Number(existing.watched) <= 0) {
-        setWatched.run(localId);
+      // Preserve the watched union for untimed legacy records. Explicit decisions
+      // supersede them, with a clear winning a tie between two timed decisions.
+      const remoteTime = Number(row.watched_updated_at_ms ?? -1);
+      const localTime = Number(existing.watched_updated_at_ms ?? -1);
+      const winsTie =
+        remoteTime < 0
+          ? Number(row.watched) > Number(existing.watched)
+          : Number(row.watched) < Number(existing.watched);
+      if (remoteTime > localTime || (remoteTime === localTime && winsTie)) {
+        setWatched.run(row.watched, row.watched_updated_at_ms, localId);
       }
+      const first = row.legacy_first_watched_ms;
+      if (first !== null) keepEarlierStart.run(first, localId, first);
       continue;
     }
     const columns = ['anime_id', ...VIDEO_COPY_COLUMNS];

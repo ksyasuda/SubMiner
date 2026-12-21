@@ -672,7 +672,21 @@ export function buildIntegrationConfigOptionRegistry(
       path: 'jellyfin.remoteControlAutoConnect',
       kind: 'boolean',
       defaultValue: defaultConfig.jellyfin.remoteControlAutoConnect,
-      description: 'Auto-connect to the configured remote control target.',
+      description: 'Allow Jellyfin discovery to start automatically after sign-in or at launch.',
+    },
+    {
+      path: 'jellyfin.autoCastToThisComputer',
+      kind: 'boolean',
+      defaultValue: defaultConfig.jellyfin.autoCastToThisComputer,
+      description:
+        'When signed in, start discovery at launch and select this computer for playback in Home’s Jellyfin tab.',
+    },
+    {
+      path: 'jellyfin.homeLibraryIds',
+      kind: 'array',
+      defaultValue: defaultConfig.jellyfin.homeLibraryIds,
+      description:
+        'Choose which Jellyfin libraries supply progress, next episodes and suggestions on Home. Leave all unchecked for local titles only.',
     },
     {
       path: 'jellyfin.autoAnnounce',

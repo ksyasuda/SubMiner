@@ -421,7 +421,9 @@ export function createHandleJellyfinSetupSubmissionHandler(deps: {
     clientInfo: JellyfinClientInfo,
   ) => Promise<JellyfinSession>;
   getJellyfinClientInfo: () => JellyfinClientInfo;
-  saveStoredSession: (session: { accessToken: string; userId: string }) => void;
+  saveStoredSession: (
+    session: Pick<JellyfinSession, 'serverUrl' | 'accessToken' | 'userId'>,
+  ) => void;
   clearStoredSession: () => void;
   patchJellyfinConfig: (session: JellyfinSession) => void;
   persistAuthenticatedSession?: (session: JellyfinSession, clientInfo: JellyfinClientInfo) => void;
@@ -491,7 +493,11 @@ export function createHandleJellyfinSetupSubmissionHandler(deps: {
       if (deps.persistAuthenticatedSession) {
         deps.persistAuthenticatedSession(session, clientInfo);
       } else {
-        deps.saveStoredSession({ accessToken: session.accessToken, userId: session.userId });
+        deps.saveStoredSession({
+          serverUrl: session.serverUrl,
+          accessToken: session.accessToken,
+          userId: session.userId,
+        });
         deps.patchJellyfinConfig(session);
       }
       await deps.restartRemoteSession?.();
@@ -593,7 +599,9 @@ export function createOpenJellyfinSetupWindowHandler<
     clientInfo: JellyfinClientInfo,
   ) => Promise<JellyfinSession>;
   getJellyfinClientInfo: () => JellyfinClientInfo;
-  saveStoredSession: (session: { accessToken: string; userId: string }) => void;
+  saveStoredSession: (
+    session: Pick<JellyfinSession, 'serverUrl' | 'accessToken' | 'userId'>,
+  ) => void;
   clearStoredSession: () => void;
   patchJellyfinConfig: (session: JellyfinSession) => void;
   persistAuthenticatedSession?: (session: JellyfinSession, clientInfo: JellyfinClientInfo) => void;

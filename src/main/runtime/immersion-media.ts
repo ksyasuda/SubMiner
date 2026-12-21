@@ -7,7 +7,7 @@ type ResolvedConfigLike = {
 };
 
 type ImmersionTrackerLike = {
-  handleMediaChange: (path: string, title: string | null) => void;
+  handleMediaChange: (path: string | null, title: string | null) => void;
 };
 
 type MpvClientLike = {
@@ -65,7 +65,7 @@ export function createImmersionMediaRuntime(deps: ImmersionMediaRuntimeDeps): {
   const sleep = deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
   const waitMs = deps.seedWaitMs ?? 250;
   const attempts = deps.seedAttempts ?? 120;
-  let isSeedInProgress = false;
+  let activeSeed: symbol | null = null;
 
   const getConfiguredDbPath = (): string => {
     const configuredDbPath = trimToNull(deps.getResolvedConfig().immersionTracking?.dbPath);
@@ -83,6 +83,7 @@ export function createImmersionMediaRuntime(deps: ImmersionMediaRuntimeDeps): {
     }
 
     const mpvClient = deps.getMpvClient();
+    if (mpvClient?.connected === false) return { path: null, title: null };
     const trackedPath = trimToNull(mpvClient?.currentVideoPath);
     if (trackedPath) {
       return {
@@ -109,16 +110,19 @@ export function createImmersionMediaRuntime(deps: ImmersionMediaRuntimeDeps): {
       deps.logDebug('Immersion tracker seeding skipped: tracker not initialized.');
       return;
     }
-    if (isSeedInProgress) {
+    if (activeSeed) {
       deps.logDebug('Immersion tracker seeding already in progress; skipping duplicate call.');
       return;
     }
     deps.logDebug('Starting immersion tracker media-state seed loop.');
-    isSeedInProgress = true;
+    const seed = Symbol();
+    activeSeed = seed;
 
     try {
       for (let attempt = 0; attempt < attempts; attempt += 1) {
+        if (activeSeed !== seed) return;
         const mediaState = await getCurrentMpvMediaStateForTracker();
+        if (activeSeed !== seed) return;
         if (mediaState.path) {
           deps.logInfo(
             `Seeded immersion tracker media state at attempt ${attempt + 1}/${attempts}: ${toMediaIdentityPath(mediaState.path)}`,
@@ -141,31 +145,21 @@ export function createImmersionMediaRuntime(deps: ImmersionMediaRuntimeDeps): {
         'Immersion tracker seed failed: media path still unavailable after startup warmup',
       );
     } finally {
-      isSeedInProgress = false;
+      if (activeSeed === seed) activeSeed = null;
     }
   };
 
   const syncFromCurrentMediaState = (): void => {
+    // Live mpv events supersede startup reads, including a stop while a read is pending.
+    activeSeed = null;
     const tracker = deps.getTracker();
     if (!tracker) {
       deps.logDebug('Immersion tracker sync skipped: tracker not initialized yet.');
       return;
     }
 
-    const pathFromState =
-      trimToNull(deps.getCurrentMediaPath()) || trimToNull(deps.getMpvClient()?.currentVideoPath);
-    if (pathFromState) {
-      deps.logDebug('Immersion tracker sync using path from current media state.');
-      tracker.handleMediaChange(pathFromState, trimToNull(deps.getCurrentMediaTitle()));
-      return;
-    }
-
-    if (!isSeedInProgress) {
-      deps.logDebug('Immersion tracker sync did not find media path; starting seed loop.');
-      void seedFromCurrentMedia();
-    } else {
-      deps.logDebug('Immersion tracker sync found seed loop already running.');
-    }
+    const path = trimToNull(deps.getCurrentMediaPath());
+    tracker.handleMediaChange(path, path ? trimToNull(deps.getCurrentMediaTitle()) : null);
   };
 
   return {

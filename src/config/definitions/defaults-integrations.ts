@@ -155,6 +155,8 @@ export const INTEGRATIONS_DEFAULT_CONFIG: Pick<
     defaultLibraryId: '',
     remoteControlEnabled: true,
     remoteControlAutoConnect: true,
+    autoCastToThisComputer: true,
+    homeLibraryIds: ['*'],
     autoAnnounce: false,
     pullPictures: false,
     iconCacheDir: '/tmp/subminer-jellyfin-icons',

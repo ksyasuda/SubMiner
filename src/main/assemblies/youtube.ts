@@ -93,10 +93,11 @@ export interface YoutubeAssemblyDeps {
   ensurePlaybackRuntimeReady: () => Promise<void>;
   launchWindowsMpv: YoutubePlaybackRuntimeDeps['launchWindowsMpv'];
   ensureMpvConnectedForPlayback: () => Promise<boolean>;
+  isDesktopLaunch: () => boolean;
   requestAppQuit: () => void;
   browserWindow: Pick<
     YoutubeBrowserWindowDeps,
-    'createBrowserWindow' | 'preloadPath' | 'ipcMain' | 'showContextMenu' | 'openExternal'
+    'createBrowserWindow' | 'preloadPath' | 'showContextMenu' | 'openExternal'
   >;
 }
 
@@ -560,8 +561,10 @@ export function createYoutubeAssembly(deps: YoutubeAssemblyDeps) {
   // A process started just for the browser (`--youtube-browser`) exits once the window is closed,
   // but keeps the overlay alive until mpv closes if a video is playing or still starting. Rechecked
   // when a start fails, so a failed start after the window closed does not leave the app running.
+  const shouldQuitWhenMpvCloses = () =>
+    quitWhenMpvClosesAfterBrowser && !browserWindow.isOpen() && !deps.isDesktopLaunch();
   const quitAfterBrowserIfIdle = (): void => {
-    if (!quitWhenMpvClosesAfterBrowser || browserWindow.isOpen()) return;
+    if (!shouldQuitWhenMpvCloses()) return;
     if (isMpvPlayingMedia() || browserPlayback.isStartingPlayback()) return;
     deps.requestAppQuit();
   };
@@ -581,6 +584,6 @@ export function createYoutubeAssembly(deps: YoutubeAssemblyDeps) {
     getCachedMediaPathForCurrentPlayback,
     openTrackPickerFromPlayback,
     /** True once a `--youtube-browser` process's window has closed, so mpv closing ends the app. */
-    shouldQuitWhenMpvCloses: () => quitWhenMpvClosesAfterBrowser && !browserWindow.isOpen(),
+    shouldQuitWhenMpvCloses,
   };
 }

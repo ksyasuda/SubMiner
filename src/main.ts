@@ -161,6 +161,9 @@ import { createYomitanAssembly } from './main/assemblies/yomitan';
 import { createStatsAssembly } from './main/assemblies/stats';
 import { createMiningAssembly } from './main/assemblies/mining';
 import { createShortcutsAssembly } from './main/assemblies/shortcuts';
+import { createDesktopHome } from './main/home/window';
+import { createHomeLookup } from './main/home/metadata';
+import { shouldOpenDesktopHome } from './main/runtime/startup-mode-flags';
 import { createTrayAssembly } from './main/assemblies/tray';
 import { createPluginsAssembly } from './main/assemblies/plugins';
 import { createSessionActionsAssembly } from './main/assemblies/session-actions';
@@ -174,10 +177,6 @@ import { createWindowsMpvPluginDetectionRuntime } from './main/runtime/windows-m
 import { refreshManagedCommandLineLauncher } from './main/runtime/command-line-launcher';
 import { applyLoginShellPath } from './main/runtime/login-shell-path';
 import { createWindowsMpvLaunchDeps, launchWindowsMpv } from './main/runtime/windows-mpv-launch';
-import {
-  isJellyfinConfiguredForTray as isJellyfinConfiguredForTrayRuntime,
-  toggleJellyfinDiscoveryFromTray as toggleJellyfinDiscoveryFromTrayRuntime,
-} from './main/runtime/jellyfin-tray-discovery';
 import {
   shouldEnsureTrayOnStartupForInitialArgs,
   shouldQuitOnWindowAllClosedForTrayState,
@@ -557,7 +556,9 @@ process.on('SIGTERM', () => {
 // Managed Whisper models live next to the config file.
 const getSubtitleGenerationModelDirectory = (): string =>
   path.join(path.dirname(configService.getConfigPath()), 'models', 'whisper');
+let desktopLaunch = false;
 const youtube = createYoutubeAssembly({
+  isDesktopLaunch: () => desktopLaunch,
   appState,
   getConfig: () => configService.getConfig(),
   logger,
@@ -617,7 +618,6 @@ const youtube = createYoutubeAssembly({
   browserWindow: {
     createBrowserWindow: (options) => new BrowserWindow(options),
     preloadPath: path.join(__dirname, 'preload-youtube-browser.js'),
-    ipcMain,
     showContextMenu: (window, template) => {
       Menu.buildFromTemplate(template).popup({ window });
     },
@@ -707,11 +707,7 @@ const firstRunSetup = createFirstRunSetupAssembly({
   requestAppQuit: () => requestAppQuit(),
 });
 ipcMain.handle(IPC_CHANNELS.request.openDictionarySetup, (event) => {
-  if (
-    event.sender !== appState.configSettingsWindow?.webContents ||
-    event.senderFrame !== event.sender.mainFrame
-  )
-    return false;
+  if (!settings.isSettingsFrame(event.senderFrame)) return false;
   firstRunSetup.openDictionarySetup();
   return true;
 });
@@ -779,6 +775,50 @@ const startupOsdSequencer = createStartupOsdSequencer({
     overlayNotificationsRuntime.showOverlayNotification(payload),
   showDesktopNotification: (title, options) => showDesktopNotification(title, options),
 });
+const desktopHome = createDesktopHome({
+  ...createHomeLookup(anilistRateLimiter, stats.liveAction, stats.tmdbClient),
+  catalogPath: stats.immersionMediaRuntime.getConfiguredDbPath,
+  youtube: youtube.browserWindow,
+  statsUrl: stats.getDashboardUrl,
+  jellyfin: () => jellyfin.openJellyfinSetupWindow(),
+  jellyfinWebConfig: () => jellyfin.getWebConfig(),
+  ensurePlaybackRuntimeReady: () => startup.ensureYoutubePlaybackRuntimeReady(),
+  playJellyfin: (selection) => jellyfin.playFromHome(selection),
+  settings: () => settings.tab,
+  stream: async (url) => {
+    if (process.platform !== 'win32' && !(await jellyfin.ensureMpvConnectedForPlayback())) {
+      throw new Error('Could not connect to mpv.');
+    }
+    await youtube.playback.runYoutubePlaybackFlow({ url, source: 'youtube-browser' });
+  },
+  play: async (file, start) => {
+    await startup.ensureYoutubePlaybackRuntimeReady();
+    if (!(await jellyfin.ensureMpvConnectedForPlayback()) || !appState.mpvClient) {
+      throw new Error('Could not connect to mpv. Check the mpv executable in Settings.');
+    }
+    const client = appState.mpvClient;
+    const options = ['sub-auto=fuzzy', 'sid=auto'];
+    if (start !== undefined) options.push('resume-playback=no', 'start=' + start);
+    const version = await client.requestProperty('mpv-version').catch(() => null);
+    const legacy = /(?:^|\s)v?0\.(\d+)\b/.exec(String(version));
+    // mpv added an insertion index before the per-file options in 0.38.
+    const index = legacy && Number(legacy[1]) < 38 ? [] : [-1];
+    await client.requestCommand(['loadfile', file, 'replace', ...index, options.join(',')]);
+    await client.requestCommand(['set_property', 'pause', false]);
+    setVisibleOverlayVisible(true);
+  },
+});
+function openDesktopAfterSetup() {
+  if (!firstRunSetup.service.isSetupCompleted()) firstRunSetup.openWindow();
+  const setup = appState.firstRunSetupWindow;
+  if (setup && !setup.isDestroyed()) {
+    setup.once('closed', () => {
+      if (firstRunSetup.service.isSetupCompleted()) desktopHome.open();
+    });
+  } else if (firstRunSetup.service.isSetupCompleted()) {
+    desktopHome.open();
+  }
+}
 const tray = createTrayAssembly({
   appState,
   logger,
@@ -794,6 +834,7 @@ const tray = createTrayAssembly({
     buildMenuFromTemplate: (template) => Menu.buildFromTemplate(template),
   },
   menu: {
+    getOpenHome: () => (desktopLaunch ? openDesktopAfterSetup : undefined),
     openSessionHelpModal: () => overlayModals.openSessionHelpOverlay(),
     openChangelogModal: () => overlayModals.openChangelogOverlay(),
     openTexthookerInBrowser: () => handleCliCommand(parseArgs(['--texthooker', '--open-browser'])),
@@ -810,12 +851,9 @@ const tray = createTrayAssembly({
       void exportLogsFromTray();
     },
     openJellyfinSetupWindow: () => jellyfin.openJellyfinSetupWindow(),
-    isJellyfinConfigured: () => isJellyfinConfiguredForTrayRuntime(jellyfin.getTrayDiscoveryDeps()),
+    isJellyfinConfigured: () => jellyfin.isConfiguredForTray(),
     isJellyfinDiscoveryActive: () => Boolean(appState.jellyfinRemoteSession),
-    toggleJellyfinDiscovery: (checked: boolean) =>
-      toggleJellyfinDiscoveryFromTrayRuntime(jellyfin.getTrayDiscoveryDeps(), {
-        desiredActive: checked,
-      }),
+    toggleJellyfinDiscovery: (checked) => jellyfin.toggleDiscovery(checked),
     openAnilistSetupWindow: () => anilist.openSetupWindow(),
     checkForUpdates: () => {
       void getUpdateService().checkForUpdates({ source: 'manual' });
@@ -892,12 +930,19 @@ const shortcuts = createShortcutsAssembly({
 
 const settings = createSettingsAssembly({
   appState,
+  getJellyfinLibraries: () => jellyfin.getHomeLibraries(),
   configService,
   logger,
   getOverlayNotifications: () => overlayNotificationsRuntime,
   showMpvOsd: (message) => showMpvOsd(message),
   showDesktopNotification: (title, options) => showDesktopNotification(title, options),
   hotReloadApplied: {
+    refreshJellyfinHome: () => desktopHome.refreshJellyfin(),
+    refreshJellyfin: () => {
+      jellyfin.stopJellyfinRemoteSession();
+      desktopHome.refreshJellyfin();
+      void jellyfin.startJellyfinRemoteSession();
+    },
     setKeybindings: (keybindings) => {
       appState.keybindings = keybindings;
     },
@@ -1157,7 +1202,10 @@ const jellyfin = createJellyfinAssembly({
   getOverlayNotifications: () => overlayNotificationsRuntime,
   updateCurrentMediaTitle: (title) => mediaRuntime.updateCurrentMediaTitle(title),
   ensureImmersionTrackerStarted: () => stats.ensureImmersionTrackerStarted(),
-  refreshTrayMenu: () => tray.refreshMenu(),
+  refreshTrayMenu: () => {
+    tray.refreshMenu();
+    desktopHome.refreshJellyfin();
+  },
   setupPreloadPath: path.join(__dirname, 'preload-jellyfin-setup.js'),
   createBrowserWindow: (options) => new BrowserWindow(options),
   ipcMain,
@@ -1740,6 +1788,10 @@ const { handleCliCommand, handleInitialArgs } = composeCliStartupHandlers({
       logInfo: (message: string) => logger.info(message),
     },
     ensureTrayForCommand: (args) => {
+      if (shouldOpenDesktopHome(args)) {
+        desktopLaunch = true;
+        openDesktopAfterSetup();
+      }
       if (args.background || args.managedPlayback) {
         tray.ensureTray();
       }

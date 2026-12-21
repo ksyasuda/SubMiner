@@ -2,6 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createAnilistRateLimiter } from './rate-limiter';
 
+test('cancelling a queued request interrupts the AniList cooldown', async () => {
+  const limiter = createAnilistRateLimiter();
+  limiter.recordResponse(new Headers({ 'retry-after': '60' }));
+  const controller = new AbortController();
+  const pending = limiter.acquire(controller.signal);
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+});
+
 function createTimerHarness() {
   let now = 1_000;
   const waits: number[] = [];
@@ -82,6 +91,23 @@ test('createAnilistRateLimiter honors retry-after headers', async () => {
     await limiter.acquire();
 
     assert.deepEqual(timers.waits, [3_000]);
+  } finally {
+    timers.restore();
+  }
+});
+
+test('HTTP 429 backs off even with spare quota and a zero retry delay', async () => {
+  const timers = createTimerHarness();
+  const limiter = createAnilistRateLimiter();
+  try {
+    limiter.recordResponse(new Headers({ 'retry-after': '0', 'x-ratelimit-remaining': '10' }), 429);
+    await limiter.acquire();
+    limiter.recordResponse(
+      new Headers({ 'retry-after': new Date(Date.now() + 5000).toUTCString() }),
+      429,
+    );
+    await limiter.acquire();
+    assert.deepEqual(timers.waits, [60000, 5000]);
   } finally {
     timers.restore();
   }

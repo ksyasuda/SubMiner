@@ -2,6 +2,8 @@ import type { AnilistRateLimiter } from './rate-limiter';
 
 const ANILIST_GRAPHQL_URL = 'https://graphql.anilist.co';
 
+export class AnilistNotFoundError extends Error {}
+
 export class AnilistRateLimitedError extends Error {
   constructor() {
     super('Anilist rate limit reached');
@@ -12,27 +14,33 @@ export class AnilistRateLimitedError extends Error {
 /**
  * Runs one anonymous AniList GraphQL query through the shared rate limiter.
  * Throws AnilistRateLimitedError on HTTP 429 (the limiter has already recorded
- * the retry window) and a plain Error for other HTTP or GraphQL failures.
+ * the retry window) and AnilistNotFoundError on HTTP 404.
  */
 export async function executeAnilistQuery<T>(
   rateLimiter: AnilistRateLimiter,
   query: string,
   variables: Record<string, unknown>,
+  signal?: AbortSignal,
+  timeoutMs = 15_000,
 ): Promise<T> {
-  await rateLimiter.acquire();
+  await rateLimiter.acquire(signal);
 
+  signal?.throwIfAborted();
+  const timeout = AbortSignal.timeout(timeoutMs);
   const res = await fetch(ANILIST_GRAPHQL_URL, {
+    signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({ query, variables }),
   });
 
-  rateLimiter.recordResponse(res.headers);
+  rateLimiter.recordResponse(res.headers, res.status);
 
   if (res.status === 429) {
     throw new AnilistRateLimitedError();
   }
 
+  if (res.status === 404) throw new AnilistNotFoundError('AniList entry not found');
   if (!res.ok) {
     throw new Error(`Anilist search failed: ${res.status} ${res.statusText}`);
   }

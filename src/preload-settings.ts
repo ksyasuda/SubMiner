@@ -21,6 +21,7 @@ const SETTINGS_IPC_CHANNELS = {
   getAnkiModelFieldNames: 'config-settings:anki-model-field-names',
   getYomitanAnkiDeckName: 'config-settings:yomitan-anki-deck-name',
   openAnkiSetup: 'config-settings:open-anki-setup',
+  getJellyfinLibraries: 'config-settings:jellyfin-libraries',
   ankiSetup: 'config-settings:anki-setup',
 } as const;
 
@@ -57,6 +58,7 @@ const configSettingsAPI: ConfigSettingsAPI = {
   onOpenAnkiSetup: (callback) => {
     ipcRenderer.on(SETTINGS_IPC_CHANNELS.openAnkiSetup, () => callback());
   },
+  getJellyfinLibraries: () => ipcRenderer.invoke(SETTINGS_IPC_CHANNELS.getJellyfinLibraries),
   ankiSetup: (request) => ipcRenderer.invoke(SETTINGS_IPC_CHANNELS.ankiSetup, request),
 };
 

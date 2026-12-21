@@ -145,11 +145,9 @@ export function applyEarlyLinuxCommandLineSwitches(
   );
 }
 
-// The detach bootstrap exits within milliseconds, but a separate GPU child it
-// spawned survives app.exit() and keeps executing from the bootstrap's FUSE
-// mount until session teardown finally unmaps it — SIGBUS, surfaced by DrKonqi
-// as a "Service Crash" notification on every video close. Keeping the GPU
-// in-process means the bootstrap leaves no child behind.
+// The Linux bootstrap never draws a window. A separate GPU process can outlive
+// its AppImage mount, and an in-process NVIDIA GL context can crash during exit.
+// The detached app starts with its own normal graphics settings.
 export function applyBackgroundBootstrapCommandLineSwitches(
   commandLine: CommandLineLike,
   argv: string[],
@@ -159,6 +157,8 @@ export function applyBackgroundBootstrapCommandLineSwitches(
   if (platform !== 'linux') return;
   if (!shouldDetachBackgroundLaunch(argv, env)) return;
   commandLine.appendSwitch('in-process-gpu');
+  commandLine.appendSwitch('disable-gpu');
+  commandLine.appendSwitch('use-gl', 'disabled');
 }
 
 function consumesLaunchMpvValue(token: string): boolean {

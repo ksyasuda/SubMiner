@@ -515,11 +515,11 @@ export function updateAnimeAnilistInfo(
 }
 
 export function markVideoWatched(db: DatabaseSync, videoId: number, watched: boolean): void {
-  db.prepare('UPDATE imm_videos SET watched = ?, LAST_UPDATE_DATE = ? WHERE video_id = ?').run(
-    watched ? 1 : 0,
-    toDbTimestamp(nowMs()),
-    videoId,
-  );
+  // Completing a rewatch advances the timestamp even when the flag is already set.
+  const now = nowMs();
+  db.prepare(
+    'UPDATE imm_videos SET watched = ?, watched_updated_at_ms = ?, LAST_UPDATE_DATE = ? WHERE video_id = ?',
+  ).run(watched ? 1 : 0, now, toDbTimestamp(now), videoId);
 }
 
 export function getVideoDurationMs(db: DatabaseSync, videoId: number): number {

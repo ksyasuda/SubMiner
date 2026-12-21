@@ -109,7 +109,11 @@ export async function connectCdp(webSocketDebuggerUrl: string, label: string): P
       const id = nextId++;
       const timer = setTimeout(() => {
         pending.delete(id);
-        reject(new Error(`CDP ${method} timed out after ${CDP_TIMEOUT_MS}ms`));
+        const step =
+          typeof params.expression === 'string'
+            ? ' evaluating ' + params.expression.slice(0, 100)
+            : '';
+        reject(new Error(`CDP ${method} timed out after ${CDP_TIMEOUT_MS}ms${step}`));
       }, CDP_TIMEOUT_MS);
       pending.set(id, (reply) => {
         clearTimeout(timer);

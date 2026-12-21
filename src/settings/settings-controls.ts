@@ -164,6 +164,10 @@ export function renderControl(
     return renderKeyboardInput(context, field, 'mpv-key');
   }
 
+  if (field.control === 'jellyfin-libraries') {
+    return createElement('div', 'stacked-control jellyfin-libraries');
+  }
+
   if (field.control === 'known-words-decks') {
     return renderKnownWordsDecksInput(context, field);
   }

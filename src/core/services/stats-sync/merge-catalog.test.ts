@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Database, type DatabaseSync } from '../immersion-tracker/sqlite';
 import { ensureSchema } from '../immersion-tracker/storage';
-import { mergeAnime } from './merge-catalog';
+import { openLibsqlSyncDb } from './libsql-driver';
+import { mergeAnime, mergeVideos } from './merge-catalog';
 import { createEmptyMergeSummary } from './shared';
 
 const identities = {
@@ -11,6 +12,41 @@ const identities = {
   tmdb: [null, 12, 'tv'],
   otherTmdb: [null, 13, 'tv'],
 } as const;
+
+test('watched decisions converge for legacy records, explicit clears and ties', () => {
+  const local = openLibsqlSyncDb(':memory:', {});
+  const remote = openLibsqlSyncDb(':memory:', {});
+  try {
+    for (const peer of [local, remote]) {
+      ensureSchema(peer.database);
+      peer.exec(`INSERT INTO imm_videos(video_key,canonical_title,source_type,duration_ms)
+        VALUES('episode','Pilot',1,1200000)`);
+    }
+    // Lowest to highest priority. A timed clear beats a mark at the same time.
+    const states = [
+      [0, null],
+      [1, null],
+      [1, 100],
+      [0, 100],
+      [1, 200],
+    ] as const;
+    const set = 'UPDATE imm_videos SET watched=?, watched_updated_at_ms=?';
+    const matches = local.query(
+      'SELECT 1 FROM imm_videos WHERE watched=? AND watched_updated_at_ms IS ?',
+    );
+    for (const [i, left] of states.entries()) {
+      for (const [j, right] of states.entries()) {
+        local.query(set).run(...left);
+        remote.query(set).run(...right);
+        mergeVideos(local, remote, new Map(), createEmptyMergeSummary());
+        assert.ok(matches.get(...(i > j ? left : right)), `local ${left}, remote ${right}`);
+      }
+    }
+  } finally {
+    local.close();
+    remote.close();
+  }
+});
 
 for (const [localKind, remoteKind, sameEntry] of [
   ['anilist', 'tmdb', false],

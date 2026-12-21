@@ -446,7 +446,7 @@ async function requestJellyfinReplyFromApp(
         args.logLevel,
         `${label}: starting app in the background, then retrying command`,
       );
-      launchAppBackgroundDetached(appPath, args.logLevel);
+      launchAppBackgroundDetached(appPath, args.logLevel, false);
       adoptLauncherStartedApp(appPath, args);
       // A cold start (an AppImage mount, first-run setup) can take a while to claim the instance
       // lock, so keep retrying until the app takes the command or the request deadline passes.
