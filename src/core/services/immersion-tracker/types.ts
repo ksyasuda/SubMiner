@@ -4,7 +4,8 @@ import type { MediaKind, TmdbMediaType } from '../../../shared/media-kind';
 // 27: AniList relation cache and imm_anime.group_override for franchise grouping.
 // 28: shared Home and Stats catalog, season links, episode titles, poster references and synced dismissals.
 // 29: sync the time of the last watched or unwatched decision for Home playback.
-export const SCHEMA_VERSION = 29;
+// 30: automatic known-word checks are counters only. Retire legacy events off-thread.
+export const SCHEMA_VERSION = 30;
 export const DEFAULT_QUEUE_CAP = 1_000;
 export const DEFAULT_BATCH_SIZE = 25;
 export const DEFAULT_FLUSH_INTERVAL_MS = 500;

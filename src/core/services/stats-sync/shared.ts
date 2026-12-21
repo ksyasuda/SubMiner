@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import { recoverForSync } from '../immersion-tracker/playback-writer';
+import { withMaintenanceLock } from '../immersion-tracker/compaction-file';
 import os from 'node:os';
 import path from 'node:path';
 import { catalogDescription } from '../immersion-tracker/library-schema';
@@ -85,6 +87,10 @@ export function createDbSnapshot(dbPath: string, outPath: string): void {
   }
   if (path.resolve(dbPath) === path.resolve(outPath))
     throw new Error('Snapshot path must differ from the source');
+  withMaintenanceLock(dbPath, 'snapshot', (file) => writeSnapshot(file, outPath));
+}
+
+function writeSnapshot(dbPath: string, outPath: string): void {
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   withReadonlyWalRetry(dbPath, (options) => {
     const staging = fs.mkdtempSync(path.join(path.dirname(outPath), '.snapshot-'));
@@ -92,11 +98,13 @@ export function createDbSnapshot(dbPath: string, outPath: string): void {
     try {
       const db = openLibsqlSyncDb(dbPath, options);
       try {
+        db.exec('PRAGMA busy_timeout = 5000');
         assertMergeableSchema(db, 'Local');
         db.query('VACUUM INTO ?').run(file);
       } finally {
         db.close();
       }
+      recoverForSync(dbPath, file);
       const snapshot = openLibsqlSyncDb(file, { readwrite: true });
       try {
         snapshot.exec('BEGIN');

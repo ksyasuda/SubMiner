@@ -16,13 +16,8 @@ import { libraryFileMatch } from '../immersion-tracker/library-schema';
 import { fetchCover } from '../cover-thumbnail';
 import type { AnilistRateLimiter } from './rate-limiter';
 import { AnilistRateLimitedError, executeAnilistQuery } from './anilist-graphql';
-import type { DatabaseSync } from '../immersion-tracker/sqlite';
-import {
-  getAnimeCoverArt,
-  getCoverArt,
-  upsertCoverArt,
-  updateAnimeAnilistInfo,
-} from '../immersion-tracker/query';
+import { immediateTransaction, type DatabaseSync } from '../immersion-tracker/sqlite';
+import { getAnimeCoverArt, getCoverArt, upsertCoverArt } from '../immersion-tracker/query';
 import {
   guessAnilistMediaInfo,
   runGuessit,
@@ -35,7 +30,11 @@ import {
   type AnilistQueryExecutor,
   type AnilistSeasonResolution,
 } from './season-resolver';
-import { getVideoTmdbLink, linkAnimeToTmdbTitle } from '../immersion-tracker/live-action-link';
+import { updateAnimeAnilistInfoInTransaction } from '../immersion-tracker/query-maintenance';
+import {
+  getVideoTmdbLink,
+  linkAnimeToTmdbTitleInTransaction,
+} from '../immersion-tracker/live-action-link';
 import type { LiveActionMetadataResolver } from '../tmdb/live-action-resolver';
 import type { TmdbTitleDetails } from '../tmdb/tmdb-client';
 
@@ -61,8 +60,15 @@ async function localMetadata(file: string) {
 
 const NO_MATCH_RETRY_MS = 5 * 60 * 1000;
 
+type WriteCover = <T>(work: () => T) => Promise<T>;
+
 export interface CoverArtFetcher {
-  fetchIfMissing(db: DatabaseSync, videoId: number, canonicalTitle: string): Promise<boolean>;
+  fetchIfMissing(
+    db: DatabaseSync,
+    videoId: number,
+    canonicalTitle: string,
+    write?: WriteCover,
+  ): Promise<boolean>;
 }
 
 interface Logger {
@@ -213,46 +219,47 @@ export function createCoverArtFetcher(
     videoId: number,
     details: TmdbTitleDetails,
     local: ReturnType<typeof getCoverArt>,
-    unchanged: () => boolean,
+    write: (work: () => boolean) => Promise<boolean>,
   ): Promise<boolean> => {
     const coverBlob =
       local?.coverBlob ?? (details.posterUrl ? await downloadCoverImage(details.posterUrl) : null);
-    if (!unchanged()) return false;
-    const row = db
-      .prepare(
-        `SELECT v.anime_id AS animeId, a.anilist_id AS anilistId
+    return write(() => {
+      const row = db
+        .prepare(
+          `SELECT v.anime_id AS animeId, a.anilist_id AS anilistId
                 FROM imm_videos v LEFT JOIN imm_anime a ON a.anime_id = v.anime_id
                 WHERE v.video_id = ?`,
-      )
-      .get(videoId) as { animeId: number | null; anilistId: number | null } | undefined;
-    if (row?.anilistId != null) return false;
-    if (row?.animeId) {
-      const link = linkAnimeToTmdbTitle(db, row.animeId, details, { mode: 'auto' });
-      if (link.mergedAnimeIds.length > 0) {
-        logger.info(
-          'cover-art: folded library entries %s into %d (same TMDB title)',
-          link.mergedAnimeIds.join(','),
-          link.animeId,
-        );
+        )
+        .get(videoId) as { animeId: number | null; anilistId: number | null } | undefined;
+      if (row?.anilistId != null) return false;
+      if (row?.animeId) {
+        const link = linkAnimeToTmdbTitleInTransaction(db, row.animeId, details, { mode: 'auto' });
+        if (link.mergedAnimeIds.length > 0) {
+          logger.info(
+            'cover-art: folded library entries %s into %d (same TMDB title)',
+            link.mergedAnimeIds.join(','),
+            link.animeId,
+          );
+        }
       }
-    }
-    upsertCoverArt(db, videoId, {
-      anilistId: null,
-      coverUrl: local?.coverUrl ?? details.posterUrl,
-      coverBlob,
-      titleRomaji: null,
-      titleEnglish: details.titleEnglish,
-      episodesTotal: details.episodesTotal,
+      upsertCoverArt(db, videoId, {
+        anilistId: null,
+        coverUrl: local?.coverUrl ?? details.posterUrl,
+        coverBlob,
+        titleRomaji: null,
+        titleEnglish: details.titleEnglish,
+        episodesTotal: details.episodesTotal,
+      });
+      publishMatch(db, videoId, undefined, details.posterUrl);
+      logger.info(
+        'cover-art: linked videoId=%d to TMDB %s/%d "%s"',
+        videoId,
+        details.tmdbType,
+        details.tmdbId,
+        details.titleEnglish ?? details.titleNative ?? '',
+      );
+      return coverBlob !== null;
     });
-    publishMatch(db, videoId, undefined, details.posterUrl);
-    logger.info(
-      'cover-art: linked videoId=%d to TMDB %s/%d "%s"',
-      videoId,
-      details.tmdbType,
-      details.tmdbId,
-      details.titleEnglish ?? details.titleNative ?? '',
-    );
-    return coverBlob !== null;
   };
 
   const resolveCanonicalTitle = (
@@ -294,17 +301,28 @@ export function createCoverArtFetcher(
   };
 
   return {
-    async fetchIfMissing(db, videoId, canonicalTitle): Promise<boolean> {
-      const channel = db
-        .prepare(
-          `
-        SELECT 1 FROM imm_videos v
-        JOIN imm_anime a ON a.anime_id = v.anime_id
-        WHERE v.video_id = ? AND a.media_kind = 'youtube'
-      `,
-        )
-        .get(videoId);
-      if (channel) return false;
+    async fetchIfMissing(
+      db,
+      videoId,
+      canonicalTitle,
+      commit = async (work) => immediateTransaction(db, work),
+    ): Promise<boolean> {
+      // Guard every asynchronous result, including negative cache writes.
+      const readAssignment = db.prepare(`
+        SELECT json_array(v.canonical_title,v.anime_id,v.anime_assignment_locked,a.media_kind,a.anilist_id,
+          a.tmdb_type,a.tmdb_id,m.anilist_id,m.cover_url,m.cover_blob_hash,m.fetched_at_ms) AS identity,
+          a.media_kind AS kind
+        FROM imm_videos v LEFT JOIN imm_anime a ON a.anime_id=v.anime_id
+        LEFT JOIN imm_media_art m ON m.video_id=v.video_id WHERE v.video_id=?`);
+      const assignment = () =>
+        readAssignment.get(videoId) as { identity: string; kind: string | null } | undefined;
+      const initial = assignment();
+      if (!initial || initial.kind === 'youtube') return false;
+      const write = (work: () => boolean | void) =>
+        commit(() => {
+          if (assignment()?.identity !== initial.identity || !unchanged()) return false;
+          return work() ?? true;
+        });
       const existing = getCoverArt(db, videoId);
       if (hasResolvedCover(db, existing)) return true;
       const local =
@@ -312,7 +330,7 @@ export function createCoverArtFetcher(
       const miss = localMisses.get(db)?.get(videoId);
       if (miss && miss.fetchedAt === local?.fetchedAtMs && miss.until > Date.now()) return false;
       localMisses.get(db)?.delete(videoId);
-      if (!local && reuseAnimeCoverArt(db, videoId, existing)) return true;
+
       const identity = () =>
         db
           .prepare(
@@ -348,6 +366,13 @@ export function createCoverArtFetcher(
           current.title === original?.title
         );
       };
+      if (
+        !local &&
+        original?.animeId &&
+        getAnimeCoverArt(db, original.animeId)?.coverBlob &&
+        (await write(() => reuseAnimeCoverArt(db, videoId, existing)))
+      )
+        return true;
       // A Jellyfin sibling may be the newest video before it has its own art row.
       const sibling =
         !existing?.coverUrl &&
@@ -366,16 +391,18 @@ export function createCoverArtFetcher(
         const coverBlob = await downloadCoverImage(retry.coverUrl);
         if (!unchanged()) return false;
         if (coverBlob) {
-          upsertCoverArt(db, videoId, {
-            anilistId: retry.anilistId,
-            coverUrl: retry.coverUrl,
-            coverBlob,
-            titleRomaji: retry.titleRomaji,
-            titleEnglish: retry.titleEnglish,
-            episodesTotal: retry.episodesTotal,
+          return write(() => {
+            upsertCoverArt(db, videoId, {
+              anilistId: retry.anilistId,
+              coverUrl: retry.coverUrl,
+              coverBlob,
+              titleRomaji: retry.titleRomaji,
+              titleEnglish: retry.titleEnglish,
+              episodesTotal: retry.episodesTotal,
+            });
+            publishMatch(db, videoId);
+            return true;
           });
-          publishMatch(db, videoId);
-          return true;
         }
       }
 
@@ -399,9 +426,9 @@ export function createCoverArtFetcher(
         const details = await options.liveAction?.resolveById(tmdbLink.tmdbType, tmdbLink.tmdbId);
         if (!unchanged()) return false;
         if (details) {
-          return storeLiveActionArt(db, videoId, details, local, unchanged);
+          return storeLiveActionArt(db, videoId, details, local, write);
         }
-        cacheNoMatch(db, videoId, local);
+        await write(() => cacheNoMatch(db, videoId, local));
         return false;
       }
 
@@ -440,7 +467,7 @@ export function createCoverArtFetcher(
       const explicitId = original?.id ?? (anchorId ? undefined : nfo?.anilistId);
       if (!cleaned && !explicitId && !nfo?.name) {
         logger.warn('cover-art: empty title after stripping tags for videoId=%d', videoId);
-        cacheNoMatch(db, videoId, local);
+        await write(() => cacheNoMatch(db, videoId, local));
         return false;
       }
 
@@ -539,7 +566,7 @@ export function createCoverArtFetcher(
           searchBase,
           resolution.title,
         );
-        cacheNoMatch(db, videoId, local);
+        await write(() => cacheNoMatch(db, videoId, local));
         return false;
       }
 
@@ -550,12 +577,12 @@ export function createCoverArtFetcher(
             const details = await options.liveAction.resolveByTitle(searchTitle, format);
             if (!unchanged()) return false;
             if (details) {
-              return storeLiveActionArt(db, videoId, details, local, unchanged);
+              return storeLiveActionArt(db, videoId, details, local, write);
             }
           }
         }
         logger.info('cover-art: no Anilist or TMDB results for "%s", caching no-match', searchBase);
-        cacheNoMatch(db, videoId, local);
+        await write(() => cacheNoMatch(db, videoId, local));
         return false;
       }
 
@@ -563,31 +590,32 @@ export function createCoverArtFetcher(
       const coverUrl = local?.coverUrl ?? providerPoster;
       const coverBlob = local?.coverBlob ?? (coverUrl ? await downloadCoverImage(coverUrl) : null);
 
-      if (!unchanged()) return false;
-      upsertCoverArt(db, videoId, {
-        anilistId: selected.id,
-        coverUrl,
-        coverBlob,
-        titleRomaji: selected.title?.romaji ?? null,
-        titleEnglish: selected.title?.english ?? null,
-        episodesTotal: selected.episodes ?? null,
-      });
+      const saved = await write(() => {
+        upsertCoverArt(db, videoId, {
+          anilistId: selected.id,
+          coverUrl,
+          coverBlob,
+          titleRomaji: selected.title?.romaji ?? null,
+          titleEnglish: selected.title?.english ?? null,
+          episodesTotal: selected.episodes ?? null,
+        });
 
-      updateAnimeAnilistInfo(db, videoId, {
-        anilistId: selected.id,
-        titleRomaji: selected.title?.romaji ?? null,
-        titleEnglish: selected.title?.english ?? null,
-        titleNative: selected.title?.native ?? null,
-        episodesTotal: selected.episodes ?? null,
-        exactTitleMatch: resolution?.exactTitleMatch ?? false,
+        updateAnimeAnilistInfoInTransaction(db, videoId, {
+          anilistId: selected.id,
+          titleRomaji: selected.title?.romaji ?? null,
+          titleEnglish: selected.title?.english ?? null,
+          titleNative: selected.title?.native ?? null,
+          episodesTotal: selected.episodes ?? null,
+          exactTitleMatch: resolution?.exactTitleMatch ?? false,
+        });
+        if (selected.description) {
+          db.prepare(
+            'UPDATE imm_anime SET description=COALESCE(description,?) WHERE anilist_id=?',
+          ).run(selected.description, selected.id);
+        }
+        publishMatch(db, videoId, selected.format, providerPoster);
       });
-
-      if (selected.description) {
-        db.prepare(
-          'UPDATE imm_anime SET description=COALESCE(description,?) WHERE anilist_id=?',
-        ).run(selected.description, selected.id);
-      }
-      publishMatch(db, videoId, selected.format, providerPoster);
+      if (!saved) return false;
       logger.info(
         'cover-art: cached art for videoId=%d anilistId=%d title="%s"',
         videoId,

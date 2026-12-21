@@ -1,3 +1,4 @@
+import { hasLiveOwner } from './session-owner';
 import { catalogChanged, pruneLibrary } from './library-schema';
 import type { DatabaseSync } from './sqlite';
 import { applyLifetimeRemovals, planLifetimeRemovals } from './lifetime';
@@ -131,6 +132,9 @@ function planLexicalRemovalsForDelete(
   return combined;
 }
 
+export const LIVE_SESSION_DELETE_ERROR =
+  'Cannot delete a session that is playing in another tracker';
+
 export function deleteMaintenanceBatch(
   db: DatabaseSync,
   operations: DeleteMaintenanceOperation[],
@@ -165,6 +169,20 @@ export function deleteMaintenanceBatch(
     );
     for (const sessionId of sessionIdsOnDeletedVideos) sessionIds.add(sessionId);
 
+    // Recheck inside the worker transaction after expanding anime and video
+    // cascades. Another tracker may have started since the dashboard request.
+    const owners = db
+      .prepare(
+        `SELECT s.session_id AS id, o.state_value AS owner
+      FROM imm_sessions s JOIN imm_rollup_state o ON o.state_key='active_owner:'||s.session_id
+      WHERE s.status=1`,
+      )
+      .all() as { id: number; owner: string }[];
+    for (const { id, owner } of owners) {
+      if (!sessionIds.has(id)) continue;
+      if (hasLiveOwner(db, owner)) throw new Error(LIVE_SESSION_DELETE_ERROR);
+      db.prepare('DELETE FROM imm_rollup_state WHERE state_key=?').run('active_owner:' + id);
+    }
     const sessionIdList = [...sessionIds];
     const sessionIdsOnSurvivingVideos = sessionIdList.filter(
       (sessionId) => !sessionIdsOnDeletedVideos.has(sessionId),

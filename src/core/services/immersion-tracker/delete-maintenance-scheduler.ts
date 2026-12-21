@@ -1,3 +1,4 @@
+import { LIVE_SESSION_DELETE_ERROR } from './query-delete-maintenance';
 import type { DeleteMaintenanceOperation, DeleteMaintenanceTask } from './delete-maintenance';
 
 type ResolveDeleteMaintenanceOperation = () =>
@@ -95,7 +96,26 @@ export class DeleteMaintenanceScheduler {
         await this.options.runTask(task);
         for (const { request } of runnable) request.resolve();
       } catch (error) {
-        for (const { request } of runnable) request.reject(error);
+        if (
+          task.kind === 'batch' &&
+          error instanceof Error &&
+          error.message.includes(LIVE_SESSION_DELETE_ERROR)
+        ) {
+          // The worker rolled back the whole batch. Recheck each target
+          // separately so one live session cannot veto unrelated requests.
+          for (const { request } of runnable) {
+            try {
+              if (this.destroyed) throw new Error('Immersion tracker is shutting down');
+              const operation = await request.resolveTask();
+              if (operation) await this.options.runTask(operation);
+              request.resolve();
+            } catch (individualError) {
+              request.reject(individualError);
+            }
+          }
+        } else {
+          for (const { request } of runnable) request.reject(error);
+        }
       }
     }
 

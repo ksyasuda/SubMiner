@@ -10,8 +10,8 @@ export function startSessionRecord(
   db: DatabaseSync,
   videoId: number,
   startedAtMs = nowMs(),
+  sessionUuid: string = crypto.randomUUID(),
 ): { sessionId: number; state: SessionState } {
-  const sessionUuid = crypto.randomUUID();
   const createdAtMs = nowMs();
   const result = db
     .prepare(

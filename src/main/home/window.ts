@@ -15,6 +15,7 @@ import type { createHomeLookup } from './metadata';
 export function createDesktopHome(
   deps: ReturnType<typeof createHomeLookup> & {
     catalogPath: () => string;
+    beforeCatalogWrite: () => void;
     play: (file: string, start?: number) => Promise<void>;
     stream: (url: string) => Promise<void>;
     youtube: Pick<
@@ -122,6 +123,7 @@ export function createDesktopHome(
       library = createLibrary(deps.catalogPath(), {
         emit,
         lookup: deps.lookup,
+        beforeWrite: deps.beforeCatalogWrite,
         tmdb: deps.tmdb,
         descriptions: deps.descriptions,
         legacyPath: path.join(app.getPath('userData'), 'home.sqlite'),

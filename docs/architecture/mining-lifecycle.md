@@ -30,7 +30,9 @@ Process failures per note so a bad response cannot skip the remainder of a batch
 1. [Note updates](../../src/anki-integration/note-update-workflow.ts) read actual
    fields and determine duplicate and grouping eligibility. Missing expression
    text can skip duplicate detection while other fields remain writable.
-2. Use the captured [subtitle context](./subtitle-pipeline.md). In timing review,
+2. Capture the path, audio track, playback position and live [subtitle context](./subtitle-pipeline.md)
+   together before waiting for Anki. A matching queued subtitle takes precedence
+   over live timings. Confirmed timing edits override the captured range. In timing review,
    `MediaTimingPreviewSession` waits for mpv and acknowledges playback commands.
    The modal follows `media-timing-review:preview-position` observations. An
    inactivity timer guards a stalled preview. Skipping media still permits text updates.
@@ -40,8 +42,11 @@ Process failures per note so a bad response cannot skip the remainder of a batch
    reports partial success when fields were written despite errors, or failure
    when errors prevented all writes.
 4. If the required YouTube cache is still downloading, the [queue](../../src/anki-integration/pending-youtube-media-queue.ts)
-   retains the source, note, timing and capture options. Jobs for a matching
-   source settle on success or failure, including failed cache downloads.
+   keeps the page URL and timing captured before note lookup or timing review.
+   Only a matching download can settle that job. If caching is optional and
+   playback changes, an uncached watch page cannot supply media. The resolver
+   logs the miss and skips extraction. Direct media URLs remain usable if
+   playback changes while mpv is resolving the stream.
 5. [Field grouping](../../src/anki-integration/field-grouping-workflow.ts) may
    merge the new note into another. Resolve the surviving ID before reporting it.
 

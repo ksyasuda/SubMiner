@@ -477,7 +477,21 @@ test('fetchIfMissing caches a no-match when the season cannot be resolved', asyn
       },
     );
 
+    const rename = db.prepare('UPDATE imm_videos SET canonical_title=? WHERE video_id=?');
+    const stale = await fetcher.fetchIfMissing(db, videoId, 'Unresolved Show', async (work) => {
+      rename.run('Different Show', videoId);
+      return work();
+    });
+    assert.equal(stale, false);
+    assert.equal(getCoverArt(db, videoId), null);
+    rename.run('Unresolved Show', videoId);
     const fetched = await fetcher.fetchIfMissing(db, videoId, 'Unresolved Show');
+    assert.equal(
+      await fetcher.fetchIfMissing(db, videoId, 'Unresolved Show', async () => {
+        assert.fail('A fresh negative cache hit must not acquire the writer');
+      }),
+      false,
+    );
     const stored = getCoverArt(db, videoId);
 
     assert.equal(fetched, false);
@@ -755,9 +769,11 @@ test('fetchIfMissing skips AniList for an entry already linked to TMDB', async (
     "UPDATE imm_anime SET media_kind = 'live_action', tmdb_id = 61222, tmdb_type = 'tv' WHERE anime_id = ?",
   ).run(animeId);
 
+  let reassign = false;
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     assert.equal(String(input), 'https://image.tmdb.org/t/p/w500/hanzawa.jpg');
+    if (reassign) db.prepare('UPDATE imm_anime SET tmdb_id=1234 WHERE anime_id=?').run(animeId);
     return new Response(new Uint8Array([255, 216, 255]), { status: 200 });
   }) as typeof fetch;
 
@@ -795,10 +811,16 @@ test('fetchIfMissing skips AniList for an entry already linked to TMDB', async (
 
     assert.equal(await fetcher.fetchIfMissing(db, videoId, 'Hanzawa Naoki - 02.mkv'), false);
     assert.ok(!getCoverArt(db, videoId));
+    reassign = true;
+    assert.equal(await fetcher.fetchIfMissing(db, videoId, 'Hanzawa Naoki - 02.mkv'), false);
+    assert.ok(db.prepare('SELECT 1 FROM imm_anime WHERE anime_id=? AND tmdb_id=1234').get(animeId));
+    assert.equal(getCoverArt(db, videoId), null);
+    reassign = false;
     assert.equal(await fetcher.fetchIfMissing(db, videoId, 'Hanzawa Naoki - 02.mkv'), true);
     assert.deepEqual(byIdCalls, [
       ['tv', 61222],
       ['tv', 61223],
+      ['tv', 1234],
     ]);
     assert.equal(getCoverArt(db, videoId)?.coverBlob?.length, 3);
   } finally {

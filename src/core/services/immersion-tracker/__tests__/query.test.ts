@@ -2338,6 +2338,35 @@ test('getAnimeDailyRollups returns all rows for the most recent rollup days', ()
   }
 });
 
+test('vocabulary cleanup skips words deleted during tokenization', async () => {
+  const dbPath = makeDbPath();
+  const db = openTestDb(dbPath);
+  try {
+    ensureSchema(db);
+    db.exec(`INSERT INTO imm_words (headword,word,reading,part_of_speech,pos1,pos2,pos3,first_seen,last_seen,frequency) VALUES
+      ('知る','知っている','しっている','verb','動詞','自立','',1000,2500,10),
+      ('知っている','知っている','','other','動詞','自立','',1000,2500,5)`);
+    await cleanupVocabularyStats(db, {
+      resolveLegacyPos: async (row) => {
+        if (row.headword === '知る') return null;
+        db.prepare('DELETE FROM imm_words WHERE id=?').run(row.id);
+        return {
+          partOfSpeech: 'verb',
+          headword: '知る',
+          reading: 'しっている',
+          pos1: '動詞',
+          pos2: '自立',
+          pos3: '',
+        };
+      },
+    });
+    assert.deepEqual(db.prepare('SELECT frequency FROM imm_words').all(), [{ frequency: 10 }]);
+  } finally {
+    db.close();
+    cleanupDbPath(dbPath);
+  }
+});
+
 test('cleanupVocabularyStats merges repaired duplicates instead of violating the imm_words unique key', async () => {
   const dbPath = makeDbPath();
   const db = openTestDb(dbPath);
@@ -2389,6 +2418,8 @@ test('cleanupVocabularyStats merges repaired duplicates instead of violating the
         if (row.id !== legacyId) {
           return null;
         }
+        // Playback advances the word while tokenization runs outside the writer.
+        db.prepare('UPDATE imm_words SET frequency=6,last_seen=3500 WHERE id=?').run(legacyId);
         return {
           partOfSpeech: 'verb',
           headword: '知る',
@@ -2424,9 +2455,9 @@ test('cleanupVocabularyStats merges repaired duplicates instead of violating the
         headword: '知る',
         word: '知っている',
         reading: 'しっている',
-        frequency: 7,
+        frequency: 9,
         first_seen: 1_000,
-        last_seen: 3_000,
+        last_seen: 3_500,
       },
     ]);
     assert.deepEqual(occurrences, [

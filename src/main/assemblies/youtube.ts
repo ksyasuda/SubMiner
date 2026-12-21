@@ -26,7 +26,7 @@ import {
 import { createYoutubeFlowRuntime } from '../runtime/youtube-flow';
 import { createYoutubeMediaCachePlaybackRuntime } from '../runtime/youtube-media-cache-playback';
 import { openYoutubeTrackPicker } from '../runtime/youtube-picker-open';
-import { isYoutubeMediaPath } from '../runtime/youtube-playback';
+import { isSameYoutubeMediaPath, isYoutubeMediaPath } from '../runtime/youtube-playback';
 import { createPrepareYoutubePlaybackInMpvHandler } from '../runtime/youtube-playback-launch';
 import {
   createYoutubePlaybackRuntime,
@@ -460,18 +460,19 @@ export function createYoutubeAssembly(deps: YoutubeAssemblyDeps) {
     if (deps.getConfig().youtube.mediaCache.mode !== 'background') {
       return null;
     }
-    const cacheSourceUrl = isYoutubeMediaPath(currentVideoPath)
-      ? currentVideoPath
-      : await getCurrentMediaCacheSourceUrl();
-    if (!cacheSourceUrl) {
-      return null;
-    }
-    // mpv can expose the resolved stream URL here while the cache key uses the original page URL.
-    // Keep the active-cache fallback so current playback can still resolve the ready cached file.
-    return (
-      (await mediaCache.getCachedMediaPath(cacheSourceUrl)) ??
-      (await mediaCache.getActiveCachedMediaPath())
-    );
+    // A resolved stream can only borrow the page URL while it is still current.
+    const page = isYoutubeMediaPath(currentVideoPath);
+    if (!page && currentVideoPath !== appState.mpvClient?.currentVideoPath?.trim()) return null;
+    const cacheSourceUrl = page ? currentVideoPath : await getCurrentMediaCacheSourceUrl();
+    if (!cacheSourceUrl) return null;
+    const cached = await mediaCache.getCachedMediaPath(cacheSourceUrl);
+    if (cached) return cached;
+    const activeUrl = mediaCachePlayback.getActiveYoutubeSourceUrlSnapshot();
+    return activeUrl &&
+      activeUrl !== cacheSourceUrl &&
+      isSameYoutubeMediaPath(cacheSourceUrl, activeUrl)
+      ? mediaCache.getCachedMediaPath(activeUrl)
+      : null;
   }
 
   function reportSubtitleFailure(message: string): void {

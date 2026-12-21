@@ -148,7 +148,7 @@ export interface FranchiseWalkOptions {
   /** Entries AniList returned for `ids` (at most 50). Throws on transport or API failure. */
   fetchNodes: (ids: number[]) => Promise<AnilistMediaNode[]>;
   /** Called once per fetched batch so progress survives a later failure. */
-  onBatch: (nodes: AnilistMediaNode[]) => void;
+  onBatch: (nodes: AnilistMediaNode[]) => void | Promise<void>;
   now: () => number;
   /** Hops from a seed; entries at this depth are fetched but not followed. */
   maxDepth: number;
@@ -222,7 +222,7 @@ export async function walkFranchiseRelations(
         };
       });
       for (const node of batch) known.set(node.anilistId, node);
-      options.onBatch(batch);
+      await options.onBatch(batch);
       fetched += chunk.length;
     }
 

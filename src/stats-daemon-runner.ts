@@ -4,6 +4,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { ConfigService } from './config/service';
 import { createLogger, setLogLevel } from './logger';
+import { isDatabaseBusy } from './core/services/immersion-tracker/sqlite';
 import { ImmersionTrackerService } from './core/services/immersion-tracker-service';
 import { createCoverArtFetcher } from './core/services/anilist/cover-art-fetcher';
 import { createAnilistRelationFetcher } from './core/services/anilist/franchise-relation-fetcher';
@@ -189,7 +190,7 @@ async function main(): Promise<void> {
     }
 
     const configuredDbPath = config.immersionTracking?.dbPath?.trim() || '';
-    tracker = new ImmersionTrackerService({
+    const options = {
       dbPath: configuredDbPath || path.join(daemonUserDataPath, 'immersion.sqlite'),
       policy: {
         batchSize: config.immersionTracking.batchSize,
@@ -206,7 +207,27 @@ async function main(): Promise<void> {
           vacuumIntervalDays: config.immersionTracking.retention.vacuumIntervalDays,
         },
       },
-    });
+    };
+    let lastProgress = 0;
+    for (;;) {
+      try {
+        tracker = new ImmersionTrackerService(options);
+        break;
+      } catch (error) {
+        if (!isDatabaseBusy(error)) throw error;
+        // Both startup callers time out on silence. Keep them informed only
+        // while the database or maintenance lock is actively being retried.
+        if (responsePath && Date.now() - lastProgress >= 1000) {
+          if (!fs.existsSync(path.dirname(responsePath))) return shutdown(1);
+          lastProgress = Date.now();
+          writeStatsCliCommandResponse(responsePath, {
+            ok: false,
+            waitingForDatabase: lastProgress,
+          });
+        }
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
     const tmdbClient = createTmdbClient({
       resolveApiKey: createTmdbApiKeyResolver(
         () => configService.reloadConfig().tmdb,

@@ -151,6 +151,7 @@ function createKanjiRollupTriggers(db: DatabaseSync): void {
 }
 
 export function ensureLexicalDailyRollupTables(db: DatabaseSync): void {
+  // The schema transaction keeps trigger replacement atomic across processes.
   db.exec(`
     CREATE TABLE IF NOT EXISTS imm_lexical_daily_rollups(
       epoch_day INTEGER PRIMARY KEY,
@@ -162,6 +163,23 @@ export function ensureLexicalDailyRollupTables(db: DatabaseSync): void {
     VALUES ('${LEXICAL_DAILY_ROLLUP_VERSION_KEY}', '0')
     ON CONFLICT(state_key) DO NOTHING;
   `);
+  if (areLexicalDailyRollupsReady(db)) {
+    const installed = db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM sqlite_master
+      WHERE type='trigger' AND name IN (
+        'imm_words_lexical_rollup_insert','imm_words_lexical_rollup_delete',
+        'imm_words_lexical_rollup_first_seen_update','imm_kanji_lexical_rollup_insert',
+        'imm_kanji_lexical_rollup_delete','imm_kanji_lexical_rollup_first_seen_update'
+      )`,
+      )
+      .get() as { n: number };
+    if (installed.n === 6) return;
+    // An interrupted older startup may already have missed writes.
+    db.prepare("UPDATE imm_rollup_state SET state_value='0' WHERE state_key=?").run(
+      LEXICAL_DAILY_ROLLUP_VERSION_KEY,
+    );
+  }
   createWordRollupTriggers(db);
   createKanjiRollupTriggers(db);
 }

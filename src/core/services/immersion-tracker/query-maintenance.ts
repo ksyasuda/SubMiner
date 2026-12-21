@@ -1,14 +1,14 @@
 import { createHash } from 'node:crypto';
-import type { DatabaseSync } from './sqlite';
+import { immediateTransaction, type DatabaseSync } from './sqlite';
 import { buildCoverBlobReference, normalizeCoverBlobBytes } from './storage';
 import {
   recomputeLifetimeAnimeFromMedia,
   recomputeLifetimeGlobalFromSummaries,
-  repairLifetimeSummariesFromMedia,
+  repairLifetimeSummariesInTransaction,
   shouldBackfillLifetimeSummaries,
 } from './lifetime';
 import { nowMs } from './time';
-import { resolveAnimeAnilistConflict } from './anime-season-repair';
+import { resolveAnimeAnilistConflictInTransaction } from './anime-season-repair';
 import { deleteMaintenanceBatch } from './query-delete-maintenance';
 import { PartOfSpeech, type MergedToken } from '../../../types';
 import { shouldExcludeTokenFromVocabularyPersistence } from '../tokenizer/annotation-stage';
@@ -45,6 +45,7 @@ type ResolvedVocabularyPos = {
 };
 
 type CleanupVocabularyStatsOptions = {
+  write?: <T>(work: () => T) => Promise<T>;
   resolveLegacyPos?: (row: CleanupVocabularyRow) => Promise<{
     headword: string;
     reading: string;
@@ -201,12 +202,10 @@ export async function cleanupVocabularyStats(
   db: DatabaseSync,
   options: CleanupVocabularyStatsOptions = {},
 ): Promise<{ scanned: number; kept: number; deleted: number; repaired: number }> {
-  const rows = db
-    .prepare(
-      `SELECT id, word, headword, reading, part_of_speech, pos1, pos2, pos3, first_seen, last_seen, frequency
-       FROM imm_words`,
-    )
-    .all() as CleanupVocabularyRow[];
+  const selectWords = `SELECT id, word, headword, reading, part_of_speech, pos1, pos2, pos3, first_seen, last_seen, frequency
+       FROM imm_words`;
+  const rows = db.prepare(selectWords).all() as CleanupVocabularyRow[];
+  const readCurrent = db.prepare(selectWords + ' WHERE id = ?');
   const findDuplicateStmt = db.prepare(
     `SELECT id, part_of_speech, pos1, pos2, pos3, first_seen, last_seen, frequency
      FROM imm_words
@@ -260,95 +259,147 @@ export async function cleanupVocabularyStats(
     const visible = isVocabularyStatsRowVisible(stored) ? 1 : 0;
     updateVisibilityStmt.run(visible, wordId, visible);
   };
-  let kept = 0;
-  let deleted = 0;
-  let repaired = 0;
+  const mergedRows = new Map<number, CleanupVocabularyRow>();
+  const keptIds = new Set<number>();
+  const sameInputs = (a: CleanupVocabularyRow, b: CleanupVocabularyRow) =>
+    a.word === b.word &&
+    a.headword === b.headword &&
+    a.reading === b.reading &&
+    a.part_of_speech === b.part_of_speech &&
+    a.pos1 === b.pos1 &&
+    a.pos2 === b.pos2 &&
+    a.pos3 === b.pos3;
+  const summary = { scanned: rows.length, kept: 0, deleted: 0, repaired: 0 };
 
-  for (const row of rows) {
-    const resolvedPos = await maybeResolveLegacyVocabularyPos(row, options);
-    const shouldRepair = Boolean(resolvedPos && shouldUpdateStoredVocabularyPos(row, resolvedPos));
-    if (resolvedPos && shouldRepair) {
-      const duplicate = findDuplicateStmt.get(
-        resolvedPos.headword,
-        row.word,
-        resolvedPos.reading,
-        row.id,
-      ) as {
-        id: number;
-        part_of_speech: string | null;
-        pos1: string | null;
-        pos2: string | null;
-        pos3: string | null;
-        first_seen: number | null;
-        last_seen: number | null;
-        frequency: number | null;
-      } | null;
-      if (duplicate) {
-        moveOccurrencesStmt.run(duplicate.id, row.id);
-        deleteOccurrencesStmt.run(row.id);
-        mergeWordStmt.run(
-          row.frequency ?? 0,
-          chooseMergedPartOfSpeech(duplicate.part_of_speech, resolvedPos),
-          normalizePosField(duplicate.pos1) || resolvedPos.pos1,
-          normalizePosField(duplicate.pos2) || resolvedPos.pos2,
-          normalizePosField(duplicate.pos3) || resolvedPos.pos3,
-          row.first_seen ?? duplicate.first_seen ?? 0,
-          row.first_seen ?? duplicate.first_seen ?? 0,
-          row.last_seen ?? duplicate.last_seen ?? 0,
-          row.last_seen ?? duplicate.last_seen ?? 0,
-          duplicate.id,
+  // Tokenization may take seconds. Only hold the writer during each short
+  // batch of database changes, including merges and occurrence updates.
+  const write = options.write ?? (async <T>(work: () => T) => immediateTransaction(db, work));
+  for (let start = 0; start < rows.length; ) {
+    const batch: { row: CleanupVocabularyRow; resolvedPos: ResolvedVocabularyPos | null }[] = [];
+    for (const row of rows.slice(start, start + 100)) {
+      batch.push({ row, resolvedPos: await maybeResolveLegacyVocabularyPos(row, options) });
+    }
+    start += batch.length;
+    const committed = await write(() => {
+      const merged = new Map<number, CleanupVocabularyRow>();
+      const rescan: CleanupVocabularyRow[] = [];
+      const kept: number[] = [];
+      let deleted = 0;
+      let repaired = 0;
+      for (const { row: scanned, resolvedPos } of batch) {
+        const row = readCurrent.get(scanned.id) as CleanupVocabularyRow | undefined;
+        if (!row) continue;
+        // Don't apply a tokenizer result to a replaced or reclassified word.
+        if (!sameInputs(row, scanned)) {
+          const destination = merged.get(row.id) ?? mergedRows.get(row.id);
+          // Re-tokenize our own merge outside this transaction. Leave a
+          // subsequent edit from another writer alone.
+          if (destination && sameInputs(row, destination)) rescan.push(row);
+          else kept.push(row.id);
+          continue;
+        }
+        const shouldRepair = Boolean(
+          resolvedPos && shouldUpdateStoredVocabularyPos(row, resolvedPos),
         );
-        syncWordVisibility(duplicate.id);
-        deleteStmt.run(row.id);
-        repaired += 1;
-        deleted += 1;
-        continue;
+        if (resolvedPos && shouldRepair) {
+          const duplicate = findDuplicateStmt.get(
+            resolvedPos.headword,
+            row.word,
+            resolvedPos.reading,
+            row.id,
+          ) as {
+            id: number;
+            part_of_speech: string | null;
+            pos1: string | null;
+            pos2: string | null;
+            pos3: string | null;
+            first_seen: number | null;
+            last_seen: number | null;
+            frequency: number | null;
+          } | null;
+          if (duplicate) {
+            moveOccurrencesStmt.run(duplicate.id, row.id);
+            deleteOccurrencesStmt.run(row.id);
+            mergeWordStmt.run(
+              row.frequency ?? 0,
+              chooseMergedPartOfSpeech(duplicate.part_of_speech, resolvedPos),
+              normalizePosField(duplicate.pos1) || resolvedPos.pos1,
+              normalizePosField(duplicate.pos2) || resolvedPos.pos2,
+              normalizePosField(duplicate.pos3) || resolvedPos.pos3,
+              row.first_seen ?? duplicate.first_seen ?? 0,
+              row.first_seen ?? duplicate.first_seen ?? 0,
+              row.last_seen ?? duplicate.last_seen ?? 0,
+              row.last_seen ?? duplicate.last_seen ?? 0,
+              duplicate.id,
+            );
+            syncWordVisibility(duplicate.id);
+            const destination = readCurrent.get(duplicate.id) as CleanupVocabularyRow;
+            if (
+              destination.part_of_speech !== duplicate.part_of_speech ||
+              destination.pos1 !== duplicate.pos1 ||
+              destination.pos2 !== duplicate.pos2 ||
+              destination.pos3 !== duplicate.pos3
+            )
+              merged.set(duplicate.id, destination);
+            deleteStmt.run(row.id);
+            repaired += 1;
+            deleted += 1;
+            continue;
+          }
+
+          updateStmt.run(
+            resolvedPos.headword,
+            resolvedPos.reading,
+            resolvedPos.partOfSpeech,
+            resolvedPos.pos1,
+            resolvedPos.pos2,
+            resolvedPos.pos3,
+            row.id,
+          );
+          syncWordVisibility(row.id);
+          repaired += 1;
+        }
+
+        const effectiveRow = {
+          ...row,
+          headword: resolvedPos?.headword ?? row.headword,
+          reading: resolvedPos?.reading ?? row.reading,
+          part_of_speech: resolvedPos?.hasPosMetadata
+            ? resolvedPos.partOfSpeech
+            : row.part_of_speech,
+          pos1: resolvedPos?.pos1 ?? row.pos1,
+          pos2: resolvedPos?.pos2 ?? row.pos2,
+          pos3: resolvedPos?.pos3 ?? row.pos3,
+        };
+        const missingPos =
+          !normalizePosField(effectiveRow.part_of_speech) &&
+          !normalizePosField(effectiveRow.pos1) &&
+          !normalizePosField(effectiveRow.pos2) &&
+          !normalizePosField(effectiveRow.pos3);
+        if (
+          missingPos ||
+          shouldExcludeTokenFromVocabularyPersistence(toStoredWordToken(effectiveRow))
+        ) {
+          deleteStmt.run(row.id);
+          deleted += 1;
+          continue;
+        }
+        kept.push(row.id);
       }
-
-      updateStmt.run(
-        resolvedPos.headword,
-        resolvedPos.reading,
-        resolvedPos.partOfSpeech,
-        resolvedPos.pos1,
-        resolvedPos.pos2,
-        resolvedPos.pos3,
-        row.id,
-      );
-      syncWordVisibility(row.id);
-      repaired += 1;
+      return { kept, deleted, repaired, merged, rescan };
+    });
+    for (const id of committed.kept) keptIds.add(id);
+    for (const [id, row] of committed.merged) {
+      mergedRows.set(id, row);
+      // A destination earlier in the scan has already contributed to kept.
+      if (keptIds.delete(id)) rows.push(row);
     }
-
-    const effectiveRow = {
-      ...row,
-      headword: resolvedPos?.headword ?? row.headword,
-      reading: resolvedPos?.reading ?? row.reading,
-      part_of_speech: resolvedPos?.hasPosMetadata ? resolvedPos.partOfSpeech : row.part_of_speech,
-      pos1: resolvedPos?.pos1 ?? row.pos1,
-      pos2: resolvedPos?.pos2 ?? row.pos2,
-      pos3: resolvedPos?.pos3 ?? row.pos3,
-    };
-    const missingPos =
-      !normalizePosField(effectiveRow.part_of_speech) &&
-      !normalizePosField(effectiveRow.pos1) &&
-      !normalizePosField(effectiveRow.pos2) &&
-      !normalizePosField(effectiveRow.pos3);
-    if (
-      missingPos ||
-      shouldExcludeTokenFromVocabularyPersistence(toStoredWordToken(effectiveRow))
-    ) {
-      deleteStmt.run(row.id);
-      deleted += 1;
-      continue;
-    }
-    kept += 1;
+    rows.push(...committed.rescan);
+    summary.kept = keptIds.size;
+    summary.deleted += committed.deleted;
+    summary.repaired += committed.repaired;
   }
-
-  return {
-    scanned: rows.length,
-    kept,
-    deleted,
-    repaired,
-  };
+  return summary;
 }
 
 /**
@@ -465,12 +516,20 @@ export function updateAnimeAnilistInfo(
     exactTitleMatch?: boolean;
   },
 ): void {
+  immediateTransaction(db, () => updateAnimeAnilistInfoInTransaction(db, videoId, info));
+}
+
+export function updateAnimeAnilistInfoInTransaction(
+  db: DatabaseSync,
+  videoId: number,
+  info: Parameters<typeof updateAnimeAnilistInfo>[2],
+): void {
   const row = db.prepare('SELECT anime_id FROM imm_videos WHERE video_id = ?').get(videoId) as {
     anime_id: number | null;
   } | null;
   if (!row?.anime_id) return;
 
-  const repair = resolveAnimeAnilistConflict(db, row.anime_id, info.anilistId, {
+  const repair = resolveAnimeAnilistConflictInTransaction(db, row.anime_id, info.anilistId, {
     matchConfidence:
       info.exactTitleMatch === true ? 'exact' : info.exactTitleMatch === false ? 'weak' : undefined,
   });
@@ -504,7 +563,7 @@ export function updateAnimeAnilistInfo(
     targetRow.anime_id,
   );
   if (shouldBackfillLifetimeSummaries(db)) {
-    repairLifetimeSummariesFromMedia(db);
+    repairLifetimeSummariesInTransaction(db);
   } else {
     const affectedAnimeIds = new Set(repair.affectedAnimeIds);
     affectedAnimeIds.add(row.anime_id);
@@ -514,12 +573,18 @@ export function updateAnimeAnilistInfo(
   }
 }
 
-export function markVideoWatched(db: DatabaseSync, videoId: number, watched: boolean): void {
-  // Completing a rewatch advances the timestamp even when the flag is already set.
-  const now = nowMs();
+export function markVideoWatched(
+  db: DatabaseSync,
+  videoId: number,
+  watched: boolean,
+  completionMs?: number,
+): void {
+  // A delayed completion must not overwrite a newer decision or a clear at the same time.
+  const at = completionMs ?? nowMs();
   db.prepare(
-    'UPDATE imm_videos SET watched = ?, watched_updated_at_ms = ?, LAST_UPDATE_DATE = ? WHERE video_id = ?',
-  ).run(watched ? 1 : 0, now, toDbTimestamp(now), videoId);
+    `UPDATE imm_videos SET watched = ?, watched_updated_at_ms = ?, LAST_UPDATE_DATE = ?
+     WHERE video_id = ? AND (? IS NULL OR watched_updated_at_ms IS NULL OR watched_updated_at_ms < ?)`,
+  ).run(watched ? 1 : 0, at, toDbTimestamp(nowMs()), videoId, completionMs ?? null, at);
 }
 
 export function getVideoDurationMs(db: DatabaseSync, videoId: number): number {

@@ -1,3 +1,7 @@
+import {
+  recomputeLifetimeAnimeCompleted,
+  recomputeLifetimeAnimeFromMedia,
+} from '../immersion-tracker/lifetime';
 import { catalogDescription } from '../immersion-tracker/library-schema';
 import { selectAll, selectOne, type SqlRow, type SyncDb } from './libsql-driver';
 import { insertRow, tableExists, type SyncMergeSummary } from './shared';
@@ -254,8 +258,13 @@ export function mergeVideos(
   const videoIdMap = new Map<number, number>();
   const addedVideoIds = new Set<number>();
   const byKey = local.query(
-    'SELECT video_id, watched, watched_updated_at_ms FROM imm_videos WHERE video_key = ?',
+    'SELECT video_id, watched, watched_updated_at_ms, anime_id, anime_assignment_locked FROM imm_videos WHERE video_key = ?',
   );
+  const linked = new Set<number>();
+  const backfill =
+    local.query(`UPDATE imm_videos SET anime_id=?, canonical_title=?, parsed_basename=?,
+    parsed_title=?, parsed_season=?, parsed_episode=?, parser_source=?, parser_confidence=?, parse_metadata_json=?
+    WHERE video_id=? AND anime_id IS NULL AND anime_assignment_locked=0`);
   const setWatched = local.query(
     'UPDATE imm_videos SET watched = ?, watched_updated_at_ms = ? WHERE video_id = ?',
   );
@@ -286,6 +295,30 @@ export function mergeVideos(
     if (existing) {
       const localId = Number(existing.video_id);
       videoIdMap.set(remoteId, localId);
+      // A prior sync may have recovered playback before title parsing ran.
+      // Only fill missing links, preserving local assignments.
+      if (
+        mappedAnimeId !== null &&
+        existing.anime_id === null &&
+        !Number(existing.anime_assignment_locked)
+      ) {
+        backfill.run(
+          mappedAnimeId,
+          row.canonical_title,
+          row.parsed_basename,
+          row.parsed_title,
+          row.parsed_season,
+          row.parsed_episode,
+          row.parser_source,
+          row.parser_confidence,
+          row.parse_metadata_json,
+          localId,
+        );
+        local
+          .query('UPDATE imm_subtitle_lines SET anime_id=? WHERE video_id=? AND anime_id IS NULL')
+          .run(mappedAnimeId, localId);
+        linked.add(mappedAnimeId);
+      }
       // Preserve the watched union for untimed legacy records. Explicit decisions
       // supersede them, with a clear winning a tie between two timed decisions.
       const remoteTime = Number(row.watched_updated_at_ms ?? -1);
@@ -307,6 +340,11 @@ export function mergeVideos(
     videoIdMap.set(remoteId, localId);
     addedVideoIds.add(remoteId);
     summary.videosAdded += 1;
+  }
+  if (linked.size) {
+    const db = { prepare: (sql: string) => local.query(sql) };
+    recomputeLifetimeAnimeFromMedia(db, [...linked]);
+    recomputeLifetimeAnimeCompleted(db);
   }
   return { videoIdMap, addedVideoIds };
 }

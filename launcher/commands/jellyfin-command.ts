@@ -1,5 +1,6 @@
 import { fail } from '../log.js';
-import { runAppCommandWithInherit } from '../mpv.js';
+import { migrateBeforePlayback } from '../stats-migration.js';
+import { isRunningAppControlServerAvailable, runAppCommandWithInherit } from '../mpv.js';
 import { commandExists } from '../util.js';
 import { runJellyfinPlayMenu } from '../jellyfin.js';
 import { ensureLinuxRuntimePluginAvailable } from '../runtime-plugin-preflight.js';
@@ -72,6 +73,7 @@ export async function runJellyfinCommand(context: LauncherCommandContext): Promi
         logLevel: args.logLevel,
       });
     }
+    if (!(await isRunningAppControlServerAvailable(args.logLevel))) migrateBeforePlayback(appPath);
     await runJellyfinPlayMenu(appPath, args, scriptPath, mpvSocketPath);
     return true;
   }

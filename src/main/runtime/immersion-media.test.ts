@@ -75,6 +75,31 @@ test('seedFromCurrentMedia resolves media path from mpv properties', async () =>
   assert.deepEqual(calls, [{ path: '/tmp/from-property.mkv', title: 'Property Title' }]);
 });
 
+test('a clear separates same-file replays and disconnect ignores a cached path', () => {
+  const paths: Array<string | null> = [];
+  const tracker = { handleMediaChange: (path: string | null) => paths.push(path) };
+  let current: string | null = '/first.mkv';
+  const client = { connected: true, currentVideoPath: '/first.mkv' };
+  const runtime = createImmersionMediaRuntime({
+    getResolvedConfig: () => ({}),
+    defaultImmersionDbPath: '/tmp/default.db',
+    getTracker: () => tracker,
+    getMpvClient: () => client,
+    getCurrentMediaPath: () => current,
+    getCurrentMediaTitle: () => null,
+    logDebug: () => {},
+    logInfo: () => {},
+  });
+  runtime.syncFromCurrentMediaState();
+  current = null;
+  runtime.syncFromCurrentMediaState();
+  current = '/first.mkv';
+  runtime.syncFromCurrentMediaState();
+  client.connected = false;
+  runtime.syncFromCurrentMediaState();
+  assert.deepEqual(paths, ['/first.mkv', null, '/first.mkv', null]);
+});
+
 test('a late startup media read cannot reopen a session after playback stops', async () => {
   const paths: Array<string | null> = [];
   let path: string | null = '/tmp/episode.mkv';

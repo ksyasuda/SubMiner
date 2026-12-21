@@ -1,3 +1,5 @@
+import { isDatabaseBusy } from '../../core/services/immersion-tracker/sqlite';
+
 type ImmersionRetentionPolicy = {
   eventsDays: number;
   telemetryDays: number;
@@ -53,7 +55,11 @@ export function createImmersionTrackerStartupHandler(
 ): () => void {
   const isSessionTrackingDisabled = process.env[DISABLE_IMMERSION_TRACKING_SESSION_ENV] === '1';
 
-  return () => {
+  let retryMs = 100;
+  let autoConnect: boolean | undefined;
+  let initialized = false;
+  const start = () => {
+    if (initialized) return;
     if (isSessionTrackingDisabled) {
       deps.logInfo(
         `Immersion tracking disabled for this session by ${DISABLE_IMMERSION_TRACKING_SESSION_ENV}=1.`,
@@ -77,6 +83,7 @@ export function createImmersionTrackerStartupHandler(
         throw new Error('Immersion tracking policy missing');
       }
 
+      autoConnect ??= deps.shouldAutoConnectMpv?.() ?? true;
       deps.setTracker(
         deps.createTrackerService({
           dbPath,
@@ -97,10 +104,11 @@ export function createImmersionTrackerStartupHandler(
           },
         }),
       );
+      initialized = true;
       deps.logDebug('Immersion tracker initialized successfully.');
 
       const mpvClient = deps.getMpvClient();
-      if ((deps.shouldAutoConnectMpv?.() ?? true) && mpvClient && !mpvClient.connected) {
+      if (autoConnect && mpvClient && !mpvClient.connected) {
         deps.logInfo('Auto-connecting MPV client for immersion tracking');
         try {
           mpvClient.connect();
@@ -113,8 +121,20 @@ export function createImmersionTrackerStartupHandler(
       }
       deps.seedTrackerFromCurrentMedia();
     } catch (error) {
+      if (!initialized && isDatabaseBusy(error)) {
+        if (retryMs === 100)
+          deps.logInfo('Stats database busy. Retrying tracker startup in the background.');
+        setTimeout(start, retryMs).unref();
+        retryMs = Math.min(2000, retryMs * 2);
+        return;
+      }
+      if (initialized) {
+        deps.logWarn('Could not seed the current media for immersion tracking.', error);
+        return;
+      }
       deps.logWarn('Immersion tracker startup failed; disabling tracking.', error);
       deps.setTracker(null);
     }
   };
+  return start;
 }

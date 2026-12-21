@@ -18,6 +18,7 @@ import {
 import type { Args } from '../types.js';
 import { nowMs } from '../time.js';
 import type { LauncherCommandContext } from './context.js';
+import { migrateBeforePlayback } from '../stats-migration.js';
 import { ensureLauncherSetupReady } from '../setup-gate.js';
 import { ensureLinuxRuntimePluginAvailable } from '../runtime-plugin-preflight.js';
 import {
@@ -156,6 +157,7 @@ async function ensurePlaybackSetupReady(context: LauncherCommandContext): Promis
 export async function runPlaybackCommand(context: LauncherCommandContext): Promise<void> {
   return runPlaybackCommandWithDeps(context, {
     ensurePlaybackSetupReady,
+    migrateBeforePlayback,
     ensureRuntimePluginReady: async (commandContext) => {
       await ensureLinuxRuntimePluginAvailable({
         appPath: commandContext.appPath ?? undefined,
@@ -179,6 +181,7 @@ export async function runPlaybackCommand(context: LauncherCommandContext): Promi
 }
 
 type PlaybackCommandDeps = {
+  migrateBeforePlayback: typeof migrateBeforePlayback;
   ensurePlaybackSetupReady: (context: LauncherCommandContext) => Promise<void>;
   ensureRuntimePluginReady: (context: LauncherCommandContext) => Promise<void>;
   chooseTarget: (
@@ -253,13 +256,14 @@ export async function runPlaybackCommandWithDeps(
     deps.log('info', args.logLevel, 'YouTube subtitle flow: app-owned picker after mpv bootstrap');
   }
 
+  const appRunning = (await deps.isAppControlServerAvailable?.(args.logLevel, configDir)) ?? false;
   const pluginAutoStartEnabled = pluginRuntimeConfig.autoStart;
   const shouldLauncherAttachRunningApp =
     pluginAutoStartEnabled &&
     !args.startOverlay &&
     !args.autoStartOverlay &&
     !isAppOwnedYoutubeFlow &&
-    ((await deps.isAppControlServerAvailable?.(args.logLevel, configDir)) ?? false);
+    appRunning;
   const effectivePluginRuntimeConfig = shouldLauncherAttachRunningApp
     ? { ...pluginRuntimeConfig, autoStart: false }
     : pluginRuntimeConfig;
@@ -287,6 +291,7 @@ export async function runPlaybackCommandWithDeps(
 
   await ensureRuntimeAssetsReady();
 
+  if (!appRunning) deps.migrateBeforePlayback(appPath);
   await deps.startMpv(
     selectedTarget.target,
     selectedTarget.kind,

@@ -93,6 +93,17 @@ export async function runSyncCliFromProcess(
   appVersion: string,
 ): Promise<number> {
   const tokens = extractSyncCliTokens(argv);
+  // Private launcher entry. Reuse the headless AppImage transport and terminal.
+  if (tokens?.length === 1 && tokens[0] === 'migrate-stats') {
+    try {
+      const { migratePlaybackStats } = await import('./stats-migration');
+      migratePlaybackStats((message) => console.error(message));
+      return 0;
+    } catch (error) {
+      console.error('Stats migration failed:', error instanceof Error ? error.message : error);
+      return 1;
+    }
+  }
   const parsed = parseSyncCliTokens(tokens ?? []);
   if (parsed.kind === 'help') {
     console.log(syncCliUsage());

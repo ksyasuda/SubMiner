@@ -1,7 +1,31 @@
 import { isRemoteMediaPath } from '../jimaku/utils';
 import type { MediaInput, MediaInputOptions } from '../media-input';
 import type { MpvClient } from '../types/runtime';
+import { getYoutubeVideoId } from './pending-youtube-media';
 import { extractFileUrlsFromMpvEdlSource } from './mpv-edl';
+
+export function captureMediaSource(client: MpvClient) {
+  return {
+    sourcePath: client.currentVideoPath,
+    audioStreamIndex: client.currentAudioStreamIndex,
+    position: client.currentTimePos || 0,
+  };
+}
+
+// Resolve the page URL while mpv still points at the captured stream.
+export async function captureYoutubeCacheUrl(
+  sourcePath: string,
+  getSourceUrl?: () => Promise<string | null | undefined> | string | null | undefined,
+): Promise<string> {
+  if (getYoutubeVideoId(sourcePath)) return sourcePath;
+  try {
+    return trimToNonEmptyString(await getSourceUrl?.()) ?? sourcePath;
+  } catch {
+    return sourcePath;
+  }
+}
+
+export type MediaSourceSnapshot = ReturnType<typeof captureMediaSource>;
 
 export type MediaGenerationKind = 'audio' | 'video';
 export type MediaGenerationInputSource =
@@ -19,6 +43,8 @@ export interface ResolvedMediaGenerationInput {
 }
 
 export interface MediaGenerationInputResolverOptions {
+  /** Path captured before the first asynchronous step of this mining action. */
+  sourcePath?: string;
   getCachedMediaPath?: (
     currentVideoPath: string,
     kind: MediaGenerationKind,
@@ -342,13 +368,13 @@ export async function resolveMediaGenerationInput(
   kind: MediaGenerationKind = 'video',
   options: MediaGenerationInputResolverOptions = {},
 ): Promise<ResolvedMediaGenerationInput | null> {
-  const currentVideoPath = trimToNonEmptyString(mpvClient?.currentVideoPath);
+  const currentVideoPath = trimToNonEmptyString(options.sourcePath ?? mpvClient?.currentVideoPath);
   if (!currentVideoPath) {
     logMediaResolutionDebug(options, `kind=${kind} source=none reason=no-current-video`);
     return null;
   }
 
-  if (!isRemoteMediaPath(currentVideoPath)) {
+  const capturedInput = (): ResolvedMediaGenerationInput => {
     const result: ResolvedMediaGenerationInput = {
       path: currentVideoPath,
       kind,
@@ -357,7 +383,8 @@ export async function resolveMediaGenerationInput(
     };
     logResolvedMediaGenerationInput(options, currentVideoPath, result);
     return result;
-  }
+  };
+  if (!isRemoteMediaPath(currentVideoPath)) return capturedInput();
 
   let cachedPath: string | null = null;
   if (options.getCachedMediaPath) {
@@ -383,21 +410,21 @@ export async function resolveMediaGenerationInput(
     return null;
   }
 
-  if (!mpvClient?.requestProperty) {
-    const result: ResolvedMediaGenerationInput = {
-      path: currentVideoPath,
-      kind,
-      source: 'current-path',
-      singleResolvedStream: false,
-    };
-    logResolvedMediaGenerationInput(options, currentVideoPath, result);
-    return result;
-  }
+  const playbackChanged = () =>
+    currentVideoPath !== trimToNonEmptyString(mpvClient?.currentVideoPath);
+  const changedInput = () => {
+    if (!getYoutubeVideoId(currentVideoPath)) return capturedInput();
+    logMediaGenerationInputMiss(options, kind, currentVideoPath, 'youtube-source-changed');
+    return null;
+  };
+  if (playbackChanged()) return changedInput();
+  if (!mpvClient?.requestProperty) return capturedInput();
 
   try {
     const streamOpenFilename = trimToNonEmptyString(
       await mpvClient.requestProperty('stream-open-filename'),
     );
+    if (playbackChanged()) return changedInput();
     if (streamOpenFilename?.startsWith('edl://')) {
       const preferredUrl = resolvePreferredUrlFromMpvEdlSource(streamOpenFilename, kind);
       if (preferredUrl) {
@@ -436,6 +463,7 @@ export async function resolveMediaGenerationInput(
       return result;
     }
   } catch {
+    if (playbackChanged()) return changedInput();
     // Fall back to the current path when mpv does not expose a resolved stream URL.
   }
 

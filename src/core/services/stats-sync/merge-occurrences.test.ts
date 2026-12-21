@@ -63,6 +63,42 @@ function mergedOccurrences(dbPath: string): Array<{ word: string; seenMs: number
   }
 }
 
+test('sync imports lookup counters and user events while a peer still has legacy checks', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-sync-events-'));
+  try {
+    const options = { word: '猫', seenMs: BASE_MS, legacyOccurrences: false };
+    const local = buildDb(dir, 'local.sqlite', options);
+    const remote = buildDb(dir, 'remote.sqlite', options);
+    const peer = new Database(remote);
+    peer.exec(`UPDATE imm_subtitle_lines SET anime_id=NULL; UPDATE imm_sessions SET lookup_count=12,lookup_hits=5;
+      INSERT INTO imm_session_events(session_id,ts_ms,event_type) VALUES(1,1000,3),(1,1001,9)`);
+    peer.close();
+    assert.equal(mergeSnapshotIntoDb(local, remote).eventsAdded, 1);
+    const db = new Database(local);
+    try {
+      assert.ok(
+        db
+          .prepare(
+            `SELECT 1 FROM imm_subtitle_lines l JOIN imm_videos v USING(video_id)
+          WHERE v.video_key='video-remote.sqlite' AND l.anime_id=v.anime_id`,
+          )
+          .get(),
+      );
+      assert.ok(
+        db
+          .prepare(
+            'SELECT 1 FROM imm_sessions s JOIN imm_session_events e USING(session_id) WHERE s.lookup_count=12 AND s.lookup_hits=5 AND e.event_type=9',
+          )
+          .get(),
+      );
+    } finally {
+      db.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 for (const legacyOccurrences of [false, true]) {
   const label = legacyOccurrences ? 'a peer predating the seen_ms column' : 'a current peer';
 

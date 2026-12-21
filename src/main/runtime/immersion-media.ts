@@ -45,12 +45,11 @@ async function readMpvPropertyAsString(
   mpvClient: MpvClientLike | null | undefined,
   propertyName: string,
 ): Promise<string | null> {
-  const requestProperty = mpvClient?.requestProperty;
-  if (!requestProperty) {
+  if (!mpvClient?.requestProperty) {
     return null;
   }
   try {
-    const value = await requestProperty(propertyName);
+    const value = await mpvClient.requestProperty(propertyName);
     return typeof value === 'string' ? trimToNull(value) : null;
   } catch {
     return null;
@@ -65,7 +64,29 @@ export function createImmersionMediaRuntime(deps: ImmersionMediaRuntimeDeps): {
   const sleep = deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
   const waitMs = deps.seedWaitMs ?? 250;
   const attempts = deps.seedAttempts ?? 120;
-  let activeSeed: symbol | null = null;
+  let seed: AbortController | undefined;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const endPlayback = (tracker: ImmersionTrackerLike) => {
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
+    try {
+      tracker.handleMediaChange(null, null);
+    } catch (error) {
+      deps.logInfo(`Could not end playback. Retrying in one second. ${String(error)}`);
+      retryTimer = setTimeout(() => {
+        if (tracker === deps.getTracker()) endPlayback(tracker);
+      }, 1000);
+      retryTimer.unref();
+    }
+  };
+
+  const startPlayback = (tracker: ImmersionTrackerLike, path: string, title: string | null) => {
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
+    seed?.abort();
+    tracker.handleMediaChange(path, title);
+  };
 
   const getConfiguredDbPath = (): string => {
     const configuredDbPath = trimToNull(deps.getResolvedConfig().immersionTracking?.dbPath);
@@ -110,24 +131,24 @@ export function createImmersionMediaRuntime(deps: ImmersionMediaRuntimeDeps): {
       deps.logDebug('Immersion tracker seeding skipped: tracker not initialized.');
       return;
     }
-    if (activeSeed) {
+    if (seed && !seed.signal.aborted) {
       deps.logDebug('Immersion tracker seeding already in progress; skipping duplicate call.');
       return;
     }
     deps.logDebug('Starting immersion tracker media-state seed loop.');
-    const seed = Symbol();
-    activeSeed = seed;
+    const current = new AbortController();
+    seed = current;
 
     try {
       for (let attempt = 0; attempt < attempts; attempt += 1) {
-        if (activeSeed !== seed) return;
+        if (current.signal.aborted) return;
         const mediaState = await getCurrentMpvMediaStateForTracker();
-        if (activeSeed !== seed) return;
-        if (mediaState.path) {
+        if (current.signal.aborted) return;
+        if (mediaState.path && deps.getMpvClient()?.connected !== false) {
           deps.logInfo(
             `Seeded immersion tracker media state at attempt ${attempt + 1}/${attempts}: ${toMediaIdentityPath(mediaState.path)}`,
           );
-          tracker.handleMediaChange(mediaState.path, mediaState.title);
+          startPlayback(tracker, mediaState.path, mediaState.title);
           return;
         }
 
@@ -145,21 +166,28 @@ export function createImmersionMediaRuntime(deps: ImmersionMediaRuntimeDeps): {
         'Immersion tracker seed failed: media path still unavailable after startup warmup',
       );
     } finally {
-      if (activeSeed === seed) activeSeed = null;
+      if (seed === current) seed = undefined;
     }
   };
 
   const syncFromCurrentMediaState = (): void => {
     // Live mpv events supersede startup reads, including a stop while a read is pending.
-    activeSeed = null;
+    seed?.abort();
     const tracker = deps.getTracker();
     if (!tracker) {
       deps.logDebug('Immersion tracker sync skipped: tracker not initialized yet.');
       return;
     }
 
-    const path = trimToNull(deps.getCurrentMediaPath());
-    tracker.handleMediaChange(path, path ? trimToNull(deps.getCurrentMediaTitle()) : null);
+    const path =
+      deps.getMpvClient()?.connected === false ? null : trimToNull(deps.getCurrentMediaPath());
+    if (path) {
+      startPlayback(tracker, path, trimToNull(deps.getCurrentMediaTitle()));
+    } else {
+      // mpv can immediately reload the same file. End its old session before
+      // accepting the next path, even when the client still caches that file.
+      endPlayback(tracker);
+    }
   };
 
   return {

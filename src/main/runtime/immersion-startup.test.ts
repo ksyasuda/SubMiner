@@ -253,3 +253,28 @@ test('createImmersionTrackerStartupHandler skips mpv auto-connect when disabled 
 
   assert.equal(connectCalls, 0);
 });
+
+test('busy startup retries in the background and seeds the latest media once', async () => {
+  const calls: string[] = [];
+  let path = 'first.mkv';
+  let attempts = 0;
+  const handler = createImmersionTrackerStartupHandler({
+    getResolvedConfig: makeConfig,
+    getConfiguredDbPath: () => '/tmp/unused.sqlite',
+    createTrackerService: () => {
+      if (++attempts === 1) throw new Error('database is locked');
+      return {};
+    },
+    setTracker: (tracker) => calls.push(tracker ? 'ready' : 'disabled'),
+    getMpvClient: () => null,
+    seedTrackerFromCurrentMedia: () => calls.push(path),
+    logInfo: () => {},
+    logDebug: () => {},
+    logWarn: () => {},
+  });
+  handler();
+  assert.deepEqual(calls, []);
+  path = 'latest.mkv';
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.deepEqual(calls, ['ready', 'latest.mkv']);
+});

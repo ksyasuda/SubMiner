@@ -38,6 +38,7 @@ type LibraryDeps = {
   parse?: typeof parseVideos;
   download?: typeof downloadCoverImage;
   legacyPath?: string;
+  beforeWrite?: () => void;
 };
 
 function category(row: FileRow, format?: string | null) {
@@ -65,7 +66,7 @@ function merge(show: Show, info: Info) {
 }
 
 export function createLibrary(dbPath: string, deps: LibraryDeps) {
-  const store = openLibraryStore(dbPath, deps.legacyPath);
+  const store = openLibraryStore(dbPath, deps.legacyPath, deps.beforeWrite);
   const { folders } = store;
   const sidecars: SidecarCache = new Map();
   const watchers = new Map<string, FSWatcher>();
