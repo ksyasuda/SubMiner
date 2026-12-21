@@ -29,7 +29,7 @@ To browse the full library, run `subminer app` and choose **Jellyfin**. The tab 
 
 If you’re already signed in to SubMiner, the tab opens your account automatically. SubMiner handles Quick Connect in the background, so you don’t need to enter a code. By default, the tab selects this computer as its cast target. Press **Play** to watch in mpv with the mining overlay. You can switch players in the cast menu. Switching tabs keeps Jellyfin Web open.
 
-If the local player takes too long to appear, switch to another tab and return to **Jellyfin**. Home tries again and reloads the page once it finds this computer. You can also select a player from the cast menu.
+If the local player takes too long to appear, switch to another tab and return to **Jellyfin**. Home tries again and reloads the page once it finds this computer. If audio or video is playing or paused in Jellyfin Web, Home leaves it alone. Return to the tab after playback ends to try again. Home keeps any player you selected from the cast menu.
 
 If Quick Connect is unavailable, the tab verifies and shares SubMiner’s existing session. In that case, signing out in the web app can also sign SubMiner out. If the server rejects the saved login, you can sign in directly in the tab. If the server is temporarily unreachable, choose **Retry connection** once it’s available. To renew an expired SubMiner session, use **Configure Jellyfin**.
 

@@ -56,7 +56,8 @@ export function attachJellyfinTab(
       const result = await webLogin(current, controller.signal);
       if (controller.signal.aborted) return;
       let login = result?.login ?? null;
-      retryCast = result?.retryCast;
+      const lookup = result?.retryCast;
+      retryCast = lookup;
       serverId = login?.server.Id;
       const partition = session.fromPartition(
         login ? 'jellyfin-web-' + randomUUID() : 'persist:jellyfin-manual-' + current.key,
@@ -89,6 +90,10 @@ export function attachJellyfinTab(
       if (route && serverId && !route.includes('&serverId='))
         route += '&serverId=' + encodeURIComponent(serverId);
       const initialRoute = route;
+      // Local playback blocked this attempt. Look up a fresh session on the next visit.
+      contents.ipc.on('home:jellyfin-cast-deferred', (event) => {
+        if (web === view && event.senderFrame === contents.mainFrame) retryCast = lookup;
+      });
       contents.ipc.on('home:jellyfin-login', (event) => {
         const frame = event.senderFrame;
         if (

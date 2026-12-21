@@ -19,9 +19,15 @@ test(
     let redirectOffServer = true;
     let deviceId = '';
     let advertised = false;
+    let missNextLookup = false;
     const server = createServer((request, response) => {
       const auth = request.headers.authorization ?? '';
       if (request.url?.startsWith('/media/Sessions?') && auth.includes('Token="fixture-web"')) {
+        if (missNextLookup) {
+          missNextLookup = false;
+          response.writeHead(503).end();
+          return;
+        }
         response.end(
           JSON.stringify(
             advertised
@@ -311,6 +317,36 @@ test(
         description: 'Discovery only signs into Jellyfin Web',
       });
       assert.equal(await manual.evaluate("localStorage.getItem('autocastPlayerId')"), null);
+      assert.equal(authorizations, 3);
+
+      // Miss the initial lookup, then find the player while local audio is paused.
+      missNextLookup = true;
+      await changeJellyfin('castingMode', 'auto');
+      await waitUntil(() => !missNextLookup, { description: 'initial cast lookup missed' });
+      const late = await session.openPage(serverUrl + 'web/');
+      assert.equal(authorizations, 4);
+      const wav = path.join(session.root, 'local.wav');
+      execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=0.1', wav]);
+      const audio = fs.readFileSync(wav).toString('base64');
+      await late.evaluate(`document.body.append(new Audio('data:audio/wav;base64,${audio}'))`);
+      await late.waitFor("document.querySelector('audio')?.readyState >= 1", {
+        description: 'local audio loaded and paused',
+      });
+      await main.evaluate(`${jellyfinView}.webContents.ipc.once('home:jellyfin-cast-deferred',
+        () => { globalThis.castDeferred = true; }); true`);
+      await home.evaluate('libraryTab.click(); jellyfinTab.click()');
+      await main.waitFor('globalThis.castDeferred', { description: 'paused audio defers casting' });
+      assert.equal(await late.evaluate("localStorage.getItem('autocastPlayerId')"), null);
+      await late.evaluate(
+        "document.querySelector('audio').currentTime = document.querySelector('audio').duration",
+      );
+      await late.waitFor("document.querySelector('audio').ended", {
+        description: 'local playback ended with the audio element still loaded',
+      });
+      await home.evaluate('libraryTab.click(); jellyfinTab.click()');
+      await main.waitFor(`${jellyfinView}.webContents.getTitle() === 'Jellyfin fixture'`, {
+        description: 'returning after local playback selects this computer',
+      });
 
       // A settings change can reconnect a failed tab without clicking Retry.
       await changeJellyfin('serverUrl', serverUrl + 'broken/');
@@ -472,7 +508,7 @@ test(
       );
       assert.equal(await home.evaluate(secondEpisodeButton + '.title'), second);
       assert.ok(await home.evaluate("!episodes.querySelector('.restart:not([hidden])')"));
-      assert.equal(authorizations, 3);
+      assert.equal(authorizations, 4);
       await home.waitFor(
         "!scan.disabled && !document.querySelector('footer progress:not([hidden])')",
         { description: 'episode lookup finished' },
