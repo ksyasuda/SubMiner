@@ -42,9 +42,11 @@ To advertise this computer at startup while choosing the player manually in Home
 1. In the Jellyfin web or mobile app, start playing an episode.
 2. Open the cast menu and pick your computer.
 
-SubMiner starts mpv if it is not already running. Pause, seek, stop, and track changes in the Jellyfin app are mirrored in mpv, and watch progress syncs back to Jellyfin. Playback resumes from Jellyfin's saved position.
+SubMiner starts mpv if it is not already running. On Windows, the mpv window opens while the stream loads. You can leave `force-window` unset in `mpv.conf`.
 
-SubMiner selects a Japanese subtitle track automatically and resets mpv's subtitle delay to zero. It direct-plays files when it can and asks Jellyfin to transcode the rest.
+Pause, seek, stop, and track changes in the Jellyfin app are mirrored in mpv, and watch progress syncs back to Jellyfin. Playback resumes from Jellyfin's saved position.
+
+SubMiner selects a Japanese subtitle track automatically and resets mpv's subtitle delay to zero. If you restart SubMiner while mpv stays open, the downloaded subtitle tracks remain available. SubMiner direct-plays files when it can and asks Jellyfin to transcode the rest.
 
 If an episode has no Japanese subtitles, you can [generate them with Whisper](/subtitle-generation#generating-from-the-overlay) while it plays.
 

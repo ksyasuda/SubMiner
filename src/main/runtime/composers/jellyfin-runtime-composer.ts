@@ -115,7 +115,6 @@ export type JellyfinRuntimeComposerResult = ComposerOutputs<{
   playJellyfinItemInMpv: ReturnType<typeof createPlayJellyfinItemInMpvHandler>;
   /** Connects to mpv, launching an idle player when none is running. */
   ensureMpvConnectedForPlayback: () => Promise<boolean>;
-  cleanupJellyfinSubtitleCache: () => void;
   startJellyfinRemoteSession: ReturnType<typeof createStartJellyfinRemoteSessionHandler>;
   stopJellyfinRemoteSession: ReturnType<typeof createStopJellyfinRemoteSessionHandler>;
   runJellyfinCommand: ReturnType<typeof createRunJellyfinCommandHandler>;
@@ -252,7 +251,6 @@ export function composeJellyfinRuntimeHandlers(
     handleJellyfinRemoteGeneralCommand,
     playJellyfinItemInMpv,
     ensureMpvConnectedForPlayback: () => ensureMpvConnectedForJellyfinPlayback(),
-    cleanupJellyfinSubtitleCache: () => preloadJellyfinExternalSubtitles.cleanupCachedSubtitles(),
     startJellyfinRemoteSession,
     stopJellyfinRemoteSession,
     runJellyfinCommand,

@@ -25,7 +25,6 @@ type JellyfinSubtitleTrack = {
 
 type CachedSubtitleTrack = {
   path: string;
-  cleanupDir: string;
 };
 
 type CachedExternalSubtitleTrack = CachedSubtitleTrack & {
@@ -49,13 +48,11 @@ const TRACK_SELECTION_INITIAL_WAIT_MS = 250;
 const TRACK_SELECTION_RETRY_MS = 150;
 const TRACK_SELECTION_MAX_ATTEMPTS = 10;
 
-export type PreloadJellyfinExternalSubtitlesHandler = ((params: {
+export type PreloadJellyfinExternalSubtitlesHandler = (params: {
   session: JellyfinSession;
   clientInfo: JellyfinClientInfo;
   itemId: string;
-}) => Promise<void>) & {
-  cleanupCachedSubtitles: () => void;
-};
+}) => Promise<void>;
 
 function normalizeLang(value: unknown): string {
   return String(value || '')
@@ -283,11 +280,10 @@ export function createPreloadJellyfinExternalSubtitlesHandler(deps: {
   sendMpvCommand: (command: Array<string | number>) => void;
   wait: (ms: number) => Promise<void>;
   cacheSubtitleTrack: (track: JellyfinSubtitleTrack) => Promise<CachedSubtitleTrack>;
-  cleanupCachedSubtitles: (dirs: string[]) => void;
+  cleanupCachedSubtitles: () => void;
   initSubtitlePrefetch?: (sourcePath: string) => void | Promise<void>;
   logDebug: (message: string, error: unknown) => void;
 }): PreloadJellyfinExternalSubtitlesHandler {
-  const activeCacheDirs = new Set<string>();
   let preloadQueue: Promise<void> = Promise.resolve();
 
   function resetManagedSubtitleDelay(): void {
@@ -322,15 +318,6 @@ export function createPreloadJellyfinExternalSubtitlesHandler(deps: {
     }
   }
 
-  function cleanupActiveCache(): void {
-    const dirs = [...activeCacheDirs];
-    if (dirs.length === 0) return;
-    deps.cleanupCachedSubtitles(dirs);
-    for (const dir of dirs) {
-      activeCacheDirs.delete(dir);
-    }
-  }
-
   const runPreload = async (params: {
     session: JellyfinSession;
     clientInfo: JellyfinClientInfo;
@@ -339,7 +326,7 @@ export function createPreloadJellyfinExternalSubtitlesHandler(deps: {
     try {
       resetManagedSubtitleDelay();
       try {
-        cleanupActiveCache();
+        deps.cleanupCachedSubtitles();
       } catch (error) {
         deps.logDebug('Failed to cleanup Jellyfin cached subtitles', error);
       }
@@ -383,7 +370,6 @@ export function createPreloadJellyfinExternalSubtitlesHandler(deps: {
               deps.logDebug(`Failed to download Jellyfin subtitle track ${track.index}`, error);
               return null;
             }
-            activeCacheDirs.add(cached.cleanupDir);
             cachedTracks.push(cached);
             deps.sendMpvCommand(['sub-add', cached.path, 'auto', label, track.language || '']);
             return cached;
@@ -443,8 +429,7 @@ export function createPreloadJellyfinExternalSubtitlesHandler(deps: {
           deps.sendMpvCommand(['set_property', 'secondary-sid', englishSecondaryId]);
         }
       } finally {
-        // Keep this run in the queue until every download has registered its cache dir, so
-        // the next run's cleanup sees them all.
+        // Finish adding tracks before the next episode can begin its preload.
         await allDownloads;
       }
     } catch (error) {
@@ -464,7 +449,5 @@ export function createPreloadJellyfinExternalSubtitlesHandler(deps: {
     return preloadQueue;
   };
 
-  return Object.assign(preload, {
-    cleanupCachedSubtitles: cleanupActiveCache,
-  });
+  return preload;
 }

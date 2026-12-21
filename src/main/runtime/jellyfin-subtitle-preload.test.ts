@@ -46,7 +46,6 @@ function makeDeps(overrides: {
       overrides.cacheSubtitleTrack ??
       (async (track) => ({
         path: `/tmp/subminer-jellyfin-subtitles/${track.index}.srt`,
-        cleanupDir: '/tmp/subminer-jellyfin-subtitles',
       })),
     cleanupCachedSubtitles: overrides.cleanupCachedSubtitles ?? (() => {}),
     initSubtitlePrefetch: overrides.initSubtitlePrefetch,
@@ -111,7 +110,6 @@ test('preload jellyfin subtitles caches external tracks locally and chooses japa
       sendMpvCommand: (command) => commands.push(command),
       cacheSubtitleTrack: async (track) => ({
         path: `/tmp/subminer-jellyfin-subtitles/${track.index}.srt`,
-        cleanupDir: '/tmp/subminer-jellyfin-subtitles',
       }),
     }),
   );
@@ -156,7 +154,6 @@ test('preload jellyfin subtitles starts prefetch for the selected japanese track
       }),
       cacheSubtitleTrack: async (track) => ({
         path: `/tmp/subminer-jellyfin-subtitles/${track.index}.srt`,
-        cleanupDir: '/tmp/subminer-jellyfin-subtitles',
       }),
       initSubtitlePrefetch: (sourcePath) => {
         prefetched.push(sourcePath);
@@ -193,7 +190,6 @@ test('preload jellyfin subtitles survives prefetch start failures', async () => 
       sendMpvCommand: (command) => commands.push(command),
       cacheSubtitleTrack: async (track) => ({
         path: `/tmp/subminer-jellyfin-subtitles/${track.index}.srt`,
-        cleanupDir: '/tmp/subminer-jellyfin-subtitles',
       }),
       initSubtitlePrefetch: async () => {
         throw new Error('parse failed');
@@ -383,7 +379,6 @@ test('preload jellyfin subtitles selects japanese before slower tracks finish do
         }
         return {
           path: `/tmp/subminer-jellyfin-subtitles/${track.index}.srt`,
-          cleanupDir: '/tmp/subminer-jellyfin-subtitles',
         };
       },
       sendMpvCommand: (command) => {
@@ -506,7 +501,6 @@ test('preload jellyfin subtitles still selects remaining tracks when one downloa
         }
         return {
           path: `/tmp/subminer-jellyfin-subtitles/${track.index}.srt`,
-          cleanupDir: '/tmp/subminer-jellyfin-subtitles',
         };
       },
       sendMpvCommand: (command) => commands.push(command),
@@ -892,31 +886,9 @@ test('preload jellyfin subtitles does not select a missing japanese track', asyn
   assert.deepEqual(logs, ['Timed out waiting for Jellyfin Japanese subtitle track']);
 });
 
-test('preload jellyfin subtitles cleans previous cached subtitles before a new preload', async () => {
-  const cleanupCalls: string[][] = [];
-  const preload = createPreloadJellyfinExternalSubtitlesHandler(
-    makeDeps({
-      listJellyfinSubtitleTracks: async () => [
-        { index: 0, language: 'jpn', title: 'Japanese', deliveryUrl: 'https://sub/a.srt' },
-      ],
-      getMpvClient: () => ({ requestProperty: async () => [] }),
-      cacheSubtitleTrack: async (track) => ({
-        path: `/tmp/subminer-jellyfin-subtitles-${track.index}/track.srt`,
-        cleanupDir: `/tmp/subminer-jellyfin-subtitles-${track.index}`,
-      }),
-      cleanupCachedSubtitles: (dirs) => cleanupCalls.push(dirs),
-    }),
-  );
-
-  await preload({ session, clientInfo, itemId: 'item-1' });
-  await preload({ session, clientInfo, itemId: 'item-2' });
-
-  assert.deepEqual(cleanupCalls, [['/tmp/subminer-jellyfin-subtitles-0']]);
-});
-
 test('preload jellyfin subtitles continues after cleanup failures', async () => {
   const commands: Array<Array<string | number>> = [];
-  const cleanupCalls: string[][] = [];
+  let cleanupCalls = 0;
   const logs: string[] = [];
   let cleanupShouldFail = false;
   const preload = createPreloadJellyfinExternalSubtitlesHandler(
@@ -932,11 +904,10 @@ test('preload jellyfin subtitles continues after cleanup failures', async () => 
       getMpvClient: () => ({ requestProperty: async () => [] }),
       cacheSubtitleTrack: async (track) => ({
         path: `/tmp/subminer-jellyfin-subtitles-${track.index}/track.srt`,
-        cleanupDir: `/tmp/subminer-jellyfin-subtitles-${track.index}`,
       }),
       sendMpvCommand: (command) => commands.push(command),
-      cleanupCachedSubtitles: (dirs) => {
-        cleanupCalls.push(dirs);
+      cleanupCachedSubtitles: () => {
+        cleanupCalls += 1;
         if (cleanupShouldFail) {
           throw new Error('cleanup failed');
         }
@@ -948,14 +919,9 @@ test('preload jellyfin subtitles continues after cleanup failures', async () => 
   await preload({ session, clientInfo, itemId: 'item-1' });
   cleanupShouldFail = true;
   await assert.doesNotReject(() => preload({ session, clientInfo, itemId: 'item-2' }));
-  cleanupShouldFail = false;
-  preload.cleanupCachedSubtitles();
 
   assert.deepEqual(logs, ['Failed to cleanup Jellyfin cached subtitles']);
-  assert.deepEqual(cleanupCalls, [
-    ['/tmp/subminer-jellyfin-subtitles-0'],
-    ['/tmp/subminer-jellyfin-subtitles-0', '/tmp/subminer-jellyfin-subtitles-1'],
-  ]);
+  assert.equal(cleanupCalls, 2);
   assert.deepEqual(
     commands.filter((command) => command[0] === 'sub-add'),
     [
@@ -991,29 +957,6 @@ test('preload jellyfin subtitles serializes overlapping preload runs', async () 
   releaseFirstList();
   await Promise.all([first, second]);
   assert.deepEqual(listCalls, ['item-1', 'item-2']);
-});
-
-test('preload jellyfin subtitles exposes cleanup for active cached subtitles', async () => {
-  const cleanupCalls: string[][] = [];
-  const preload = createPreloadJellyfinExternalSubtitlesHandler(
-    makeDeps({
-      listJellyfinSubtitleTracks: async () => [
-        { index: 0, language: 'jpn', title: 'Japanese', deliveryUrl: 'https://sub/a.srt' },
-      ],
-      getMpvClient: () => ({ requestProperty: async () => [] }),
-      cacheSubtitleTrack: async () => ({
-        path: '/tmp/subminer-jellyfin-subtitles-active/track.srt',
-        cleanupDir: '/tmp/subminer-jellyfin-subtitles-active',
-      }),
-      cleanupCachedSubtitles: (dirs) => cleanupCalls.push(dirs),
-    }),
-  );
-
-  await preload({ session, clientInfo, itemId: 'item-1' });
-  preload.cleanupCachedSubtitles();
-  preload.cleanupCachedSubtitles();
-
-  assert.deepEqual(cleanupCalls, [['/tmp/subminer-jellyfin-subtitles-active']]);
 });
 
 test('preload jellyfin subtitles exits quietly when no external tracks', async () => {

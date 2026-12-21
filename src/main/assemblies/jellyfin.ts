@@ -92,6 +92,7 @@ export interface JellyfinAssemblyDeps {
   jellyfinTokenStore: JellyfinTokenStore;
   logger: Pick<Logger, 'info' | 'warn' | 'debug' | 'error'>;
   defaultMpvLogPath: string;
+  userDataPath: string;
   getAppDataPath: () => string;
   getRuntimePluginEntrypoint: NonNullable<LaunchMpvIdleDeps['getRuntimePluginEntrypoint']>;
   getMpvPluginRuntimeConfig: NonNullable<LaunchMpvIdleDeps['getPluginRuntimeConfig']>;
@@ -122,12 +123,7 @@ export function createJellyfinAssembly(deps: JellyfinAssemblyDeps) {
   const { appState, configService, jellyfinTokenStore, logger } = deps;
 
   const jellyfinSubtitleCacheIo = createJellyfinSubtitleCacheIo({
-    tmpDir: () => os.tmpdir(),
-    makeTempDir: (prefix) => fs.promises.mkdtemp(prefix),
-    writeFile: (filePath, bytes) => fs.promises.writeFile(filePath, bytes),
-    removeDir: (dir, options) => {
-      fs.rmSync(dir, options);
-    },
+    userDataPath: deps.userDataPath,
     fetch: (url) => fetch(url),
   });
 
@@ -149,7 +145,6 @@ export function createJellyfinAssembly(deps: JellyfinAssemblyDeps) {
     reportJellyfinRemoteStopped,
     startJellyfinRemoteSession,
     stopJellyfinRemoteSession,
-    cleanupJellyfinSubtitleCache,
     runJellyfinCommand,
     openJellyfinSetupWindow,
     ensureMpvConnectedForPlayback,
@@ -218,8 +213,8 @@ export function createJellyfinAssembly(deps: JellyfinAssemblyDeps) {
         sendMpvCommandRuntime(appState.mpvClient, command);
       },
       wait: (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
-      cacheSubtitleTrack: (track) => jellyfinSubtitleCacheIo.cacheSubtitleTrack(track),
-      cleanupCachedSubtitles: (dirs) => jellyfinSubtitleCacheIo.cleanupCachedSubtitles(dirs),
+      cacheSubtitleTrack: jellyfinSubtitleCacheIo.cacheSubtitleTrack,
+      cleanupCachedSubtitles: jellyfinSubtitleCacheIo.cleanupCachedSubtitles,
       initSubtitlePrefetch: (sourcePath) => deps.initSubtitlePrefetch(sourcePath),
       logDebug: (message, error) => {
         logger.debug(message, error);
@@ -480,10 +475,11 @@ export function createJellyfinAssembly(deps: JellyfinAssemblyDeps) {
     reportJellyfinRemoteStopped,
     startJellyfinRemoteSession,
     stopJellyfinRemoteSession,
-    cleanupJellyfinSubtitleCache,
+    cleanupJellyfinSubtitleCache: jellyfinSubtitleCacheIo.cleanupCachedSubtitles,
     runJellyfinCommand,
     openJellyfinSetupWindow,
     ensureMpvConnectedForPlayback,
+    handleTrackListChange: jellyfinSubtitleCacheIo.handleTrackListChange,
     playFromHome: (
       selection: Pick<Parameters<typeof playJellyfinItemInMpv>[0], 'itemId' | 'session'> & {
         assertCurrent: () => void;
