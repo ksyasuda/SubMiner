@@ -123,9 +123,14 @@ export function pruneRollupRetention(
     archiveExpiredDays(db, Math.floor((currentMs - policy.dailyRollupRetentionMs) / DAILY_MS));
   }
   if (Number.isFinite(policy.monthlyRollupRetentionMs)) {
-    db.prepare('DELETE FROM imm_archived_monthly WHERE rollup_month < ?').run(
-      toMonthKey(currentMs - policy.monthlyRollupRetentionMs),
-    );
+    const firstMonth = toMonthKey(currentMs - policy.monthlyRollupRetentionMs);
+    // Retain UUIDs for deduplication, but end their membership before a
+    // later sync can reuse this month. Expired details stay expired too.
+    const firstDay = Date.UTC(Math.floor(firstMonth / 100), (firstMonth % 100) - 1, 1) / DAILY_MS;
+    db.prepare(
+      'UPDATE imm_archived_sessions SET folded=2, details_pending=0 WHERE folded=1 AND rollup_day < ?',
+    ).run(firstDay);
+    db.prepare('DELETE FROM imm_archived_monthly WHERE rollup_month < ?').run(firstMonth);
   }
   const deletedDailyRows = Number.isFinite(policy.dailyRollupRetentionMs)
     ? (

@@ -63,8 +63,10 @@ export function copyRemoteOnlyRollups(
     ? selectAll(remote, daily.sql, daily.params)
     : selectAll(remote, 'SELECT * FROM imm_archived_daily');
   const dailyKeys = new Set(rows.map((row) => `${row.video_id}:${row.rollup_day}`));
+  // Expired IDs (folded=2) only prevent local replay. Older snapshots can
+  // lack the folded column, so filter after reading the rows.
   const identities = tableExists(remote, 'imm_archived_sessions')
-    ? selectAll(remote, 'SELECT * FROM imm_archived_sessions')
+    ? selectAll(remote, 'SELECT * FROM imm_archived_sessions').filter((row) => row.folded !== 2)
     : [];
   const known = local.query(`SELECT 1 FROM imm_sessions WHERE session_uuid=?
     UNION ALL SELECT 1 FROM imm_archived_sessions WHERE session_uuid=? LIMIT 1`);

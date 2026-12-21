@@ -12,7 +12,10 @@ import {
   ensureRollupArchive,
   archiveExpiredDays,
 } from '../../src/core/services/immersion-tracker/rollup-archive.js';
-import { pruneRawRetention } from '../../src/core/services/immersion-tracker/maintenance.js';
+import {
+  pruneRawRetention,
+  pruneRollupRetention,
+} from '../../src/core/services/immersion-tracker/maintenance.js';
 import { createDbSnapshot } from '../../src/core/services/stats-sync/shared.js';
 import { mergeSnapshotIntoDb } from '../../src/core/services/stats-sync/merge.js';
 import {
@@ -848,6 +851,58 @@ test('late daily history below a synced monthly cutoff needs disjoint session id
     assert.equal(count(localPath, 'SELECT COUNT(*) n FROM imm_archived_sessions'), 2);
   } finally {
     remote.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('expired monthly IDs prevent replay without identifying a replacement month', () => {
+  const { dir, localPath, remotePath } = makeDbPair();
+  const empty = path.join(dir, 'empty.sqlite');
+  const peer = path.join(dir, 'peer.sqlite');
+  createImmersionDbFixture(empty);
+  createImmersionDbFixture(peer);
+  const day = Date.UTC(2026, 0, 5) / DAY_MS;
+  const video =
+    "INSERT INTO imm_videos(video_id,video_key,canonical_title,source_type,duration_ms) VALUES(1,'same','same',1,0)";
+  const local = new TrackerDatabase(localPath);
+  const remote = new TrackerDatabase(remotePath);
+  try {
+    ensureRollupArchive(local);
+    ensureRollupArchive(remote);
+    local.exec(`${video};
+      INSERT INTO imm_archived_daily VALUES(${day},1,1,0,0,0,3,0,0,NULL);
+      INSERT INTO imm_archived_sessions VALUES('old',1,${day},0,1)`);
+    pruneRollupRetention(local, Date.UTC(2026, 2, 1), {
+      dailyRollupRetentionMs: DAY_MS,
+      monthlyRollupRetentionMs: 7 * DAY_MS,
+    });
+    assert.equal(count(localPath, 'SELECT COUNT(*) n FROM imm_archived_monthly'), 0);
+    insertFixtureSession(peer, { uuid: 'old', videoKey: 'same', startedAtMs: day * DAY_MS });
+    assert.equal(mergeSnapshotIntoDb(localPath, peer).sessionsMerged, 0);
+
+    const expired = path.join(dir, 'expired.sqlite');
+    createDbSnapshot(localPath, expired);
+    assert.equal(count(expired, 'SELECT COUNT(*) n FROM imm_monthly_rollups'), 0);
+    assert.equal(count(expired, 'SELECT folded n FROM imm_archived_sessions'), 2);
+
+    // The new monthly total has no IDs. The old one must not make it look complete.
+    remote.exec(`${video};
+      INSERT INTO imm_archived_monthly VALUES(202601,1,${day + 7},1,0,0,0,5)`);
+    assert.equal(mergeSnapshotIntoDb(localPath, remotePath).monthlyRollupsCopied, 1);
+    remote.exec(`DELETE FROM imm_archived_monthly;
+      INSERT INTO imm_archived_daily VALUES(${day},1,1,0,0,0,5,0,0,NULL);
+      INSERT INTO imm_archived_sessions VALUES('replacement',1,${day},0,0)`);
+    assert.equal(mergeSnapshotIntoDb(localPath, remotePath).dailyRollupsCopied, 0);
+    assert.equal(count(localPath, 'SELECT total_cards n FROM imm_monthly_rollups'), 5);
+
+    // A fresh peer must not inherit the old identity with the replacement.
+    assert.equal(mergeSnapshotIntoDb(empty, localPath).monthlyRollupsCopied, 1);
+    assert.equal(count(empty, 'SELECT COUNT(*) n FROM imm_archived_sessions'), 0);
+    // A peer that also expired the original UUID must still accept the new month.
+    assert.equal(mergeSnapshotIntoDb(expired, localPath).monthlyRollupsCopied, 1);
+  } finally {
+    remote.close();
+    local.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
