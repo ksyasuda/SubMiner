@@ -4,6 +4,7 @@ import { WindowGeometry } from '../../types';
 import { applyOverlayClickThrough } from './overlay-click-through';
 import { OVERLAY_WINDOW_CONTENT_READY_FLAG } from './overlay-window-flags';
 import { watchWindowsOverlayVisibility } from './overlay-visibility-diagnostics';
+import { workspaceOptions } from './macos-dock';
 
 const WINDOWS_OVERLAY_REVEAL_DELAY_MS = 48;
 const pendingWindowsOverlayRevealTimeoutByWindow = new WeakMap<
@@ -24,13 +25,7 @@ function releaseOverlayWindowLevel(window: BrowserWindow): void {
     setFullScreen?: (fullscreen: boolean) => void;
   };
   fullscreenWindow.setFullScreen?.(false);
-  const allWorkspacesWindow = window as BrowserWindow & {
-    setVisibleOnAllWorkspaces?: (
-      visible: boolean,
-      options?: { visibleOnFullScreen?: boolean },
-    ) => void;
-  };
-  allWorkspacesWindow.setVisibleOnAllWorkspaces?.(false, { visibleOnFullScreen: false });
+  window.setVisibleOnAllWorkspaces?.(false, workspaceOptions(false));
 }
 
 function clearPendingWindowsOverlayReveal(window: BrowserWindow): void {

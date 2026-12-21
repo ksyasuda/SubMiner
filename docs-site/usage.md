@@ -21,7 +21,9 @@ Run `subminer` with no file to pick one from the current directory instead. See 
 
 ## Desktop Home
 
-Run `subminer app` or launch SubMiner with `--background` to open Home after first-run setup. Opening a video directly or starting SubMiner from mpv skips Home. Home sizes itself to the available space on the display under your pointer. Closing Home leaves SubMiner in the tray. Choose **Open Home** in the tray to return.
+Run `subminer app` or launch SubMiner with `--background` to open Home after first-run setup. Opening a video directly or starting SubMiner from mpv skips Home. Home sizes itself to the available space on the display under your pointer.
+
+While Home is open, switch back to it from the Dock or taskbar, or press **Cmd+Tab** on macOS or **Alt+Tab** on Windows and Linux. Closing Home leaves SubMiner in the tray. Choose **Open Home** in the tray to return.
 
 With immersion tracking enabled, Home opens on the library show you watched last. Press **Resume** to continue at the saved time, or **Play** for the next unwatched episode, even across seasons. If you stop partway through a rewatch, Home resumes that viewing while Stats keeps the episode marked as watched. **All episodes** opens the full list. Under **Currently Watching**, hover over a poster or focus it with the keyboard to reveal the play button. Select the button to watch immediately, or select the poster or title to open the show page. Finished shows drop off.
 

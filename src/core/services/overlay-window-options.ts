@@ -44,9 +44,9 @@ export function buildOverlayWindowOptions(
     hasShadow: false,
     focusable: !isLinuxFullscreenOverlay,
     acceptFirstMouse: true,
-    // A macOS panel is a fullscreen auxiliary window, so modal surfaces stay on the
-    // active mpv Space instead of opening on SubMiner's last regular desktop.
-    ...(platform === 'darwin' && kind === 'modal' ? { type: 'panel' as const } : {}),
+    // Panels can follow mpv into fullscreen Spaces even when Home keeps
+    // SubMiner in the Dock. Either overlay can be created before Home opens.
+    ...(platform === 'darwin' ? { type: 'panel' as const } : {}),
     ...(platform === 'win32' ? { thickFrame: showNativeDebugFrame } : {}),
     webPreferences: {
       preload: path.join(__dirname, '..', '..', 'preload.js'),
