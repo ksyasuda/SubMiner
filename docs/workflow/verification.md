@@ -128,7 +128,8 @@ whenever the behavior does not depend on a specific compositor.
   running SubMiner, Anki, stats database, or external cover-art services.
 - Media is synthetic: an ffmpeg test-pattern clip, a three-cue Japanese `.srt`, and a
   tiny Yomitan dictionary covering those cues (`e2e/harness/fixtures.ts`). The harness
-  imports the dictionary on a first boot, then restarts the app for the scenario.
+  imports the dictionary on a first boot, then restarts the app for the scenario. Set
+  `dictionaryBackend: 'hachidori'` in the scenario config to seed and run Hachidori instead.
 - Display: Linux runs everything inside a private Xvfb server, so no window reaches the
   desktop. macOS and Windows have no offscreen display server, so windows open in the
   current session there; `SUBMINER_E2E_DISPLAY=host` forces the same on Linux. The

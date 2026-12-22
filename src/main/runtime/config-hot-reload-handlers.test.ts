@@ -11,6 +11,7 @@ import {
 
 test('createConfigHotReloadAppliedHandler runs all hot-reload effects', () => {
   const config = deepCloneConfig(DEFAULT_CONFIG);
+  config.shortcuts.copySubtitle = 'Ctrl+NotAKey';
   const calls: string[] = [];
   const ankiPatches: unknown[] = [];
   const sessionBindingWarnings: string[][] = [];
@@ -20,7 +21,7 @@ test('createConfigHotReloadAppliedHandler runs all hot-reload effects', () => {
     setKeybindings: () => calls.push('set:keybindings'),
     setSessionBindings: (_sessionBindings, warnings) => {
       calls.push('set:session-bindings');
-      sessionBindingWarnings.push(warnings.map((warning) => warning.message));
+      sessionBindingWarnings.push(warnings.map((warning) => warning.path));
     },
     refreshGlobalAndOverlayShortcuts: () => calls.push('refresh:shortcuts'),
     setSecondarySubMode: (mode) => calls.push(`set:secondary:${mode}`),
@@ -53,12 +54,7 @@ test('createConfigHotReloadAppliedHandler runs all hot-reload effects', () => {
   assert.ok(calls.some((entry) => entry.startsWith('broadcast:secondary-subtitle:mode:')));
   assert.ok(calls.includes('broadcast:config:hot-reload:object'));
   assert.deepEqual(ankiPatches, [{ ai: config.ankiConnect.ai.enabled }]);
-  assert.equal(sessionBindingWarnings.length, 1);
-  assert.ok(
-    sessionBindingWarnings[0]?.some((message) =>
-      message.includes('Rename shortcuts.toggleVisibleOverlayGlobal'),
-    ),
-  );
+  assert.deepEqual(sessionBindingWarnings, [['shortcuts.copySubtitle']]);
 });
 
 test('createConfigHotReloadAppliedHandler applies safe Anki, annotation, and logging changes', () => {

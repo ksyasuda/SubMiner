@@ -14,6 +14,7 @@ import {
   replaceStatsExcludedWords,
 } from './query-lexical';
 import { cleanupVocabularyStats } from './query-maintenance';
+import { getQueryHints } from './query-sessions';
 import { Database } from './sqlite';
 import type { DatabaseSync } from './sqlite';
 import { createTrackerPreparedStatements, ensureSchema, executeQueuedWrite } from './storage';
@@ -111,6 +112,44 @@ test('lexical daily rollups normalize second and millisecond timestamps', () => 
 
     assert.deepEqual(getLexicalDailyRollups(db), [
       { epochDay, wordCount: 2, wordCountWithoutNames: 2, kanjiCount: 2 },
+    ]);
+  } finally {
+    db.close();
+    fs.rmSync(path.dirname(dbPath), { recursive: true, force: true });
+  }
+});
+
+test('upgrading a version 4 database stops millisecond first-seen words counting as new', () => {
+  const dbPath = makeDbPath();
+  const db = new Database(dbPath);
+
+  try {
+    ensureSchema(db);
+    const firstSeenMs = 1_773_886_106_411;
+    const insertWord = db.prepare(
+      `INSERT INTO imm_words(headword, word, reading, first_seen, last_seen, frequency)
+       VALUES (?, ?, ?, ?, ?, 1)`,
+    );
+    insertWord.run('猫', '猫', 'ねこ', firstSeenMs, firstSeenMs / 1000);
+    insertWord.run('犬', '犬', 'いぬ', 1_773_886_100.25, firstSeenMs / 1000);
+    db.prepare(
+      'INSERT INTO imm_kanji(kanji, first_seen, last_seen, frequency) VALUES (?, ?, ?, 1)',
+    ).run('猫', firstSeenMs, firstSeenMs / 1000);
+    assert.equal(getQueryHints(db).newWordsToday, 1);
+
+    db.exec(
+      `UPDATE imm_rollup_state SET state_value = '4' WHERE state_key = 'lexical_daily_rollups_version'`,
+    );
+    assert.equal(areLexicalDailyRollupsReady(db), false);
+    rebuildLexicalDailyRollups(db);
+
+    assert.equal(getQueryHints(db).newWordsToday, 0);
+    assert.deepEqual(db.prepare('SELECT first_seen AS seen FROM imm_words ORDER BY id').all(), [
+      { seen: firstSeenMs / 1000 },
+      { seen: 1_773_886_100.25 },
+    ]);
+    assert.deepEqual(db.prepare('SELECT first_seen AS seen FROM imm_kanji').all(), [
+      { seen: firstSeenMs / 1000 },
     ]);
   } finally {
     db.close();
@@ -406,7 +445,7 @@ test('current lexical rollup readiness accepts legacy integer state storage', ()
         state_value INTEGER NOT NULL
       );
       INSERT INTO imm_rollup_state(state_key, state_value)
-      VALUES ('lexical_daily_rollups_version', 4);
+      VALUES ('lexical_daily_rollups_version', 5);
     `);
 
     assert.equal(areLexicalDailyRollupsReady(db), true);
