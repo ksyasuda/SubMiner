@@ -1,5 +1,61 @@
 # Changelog
 
+## v0.24.0 (2026-12-21)
+
+### Breaking Changes
+- **Stats Sync**: The stats database upgrades automatically to a new format. Update and open SubMiner on both machines before syncing again.
+
+### Added
+- **Home**:
+  - Resume your last show, play a video, or browse a library built from local folders, with artwork and suggestions.
+  - Open it from your applications or Start menu, or with `subminer app`.
+  - Show pages track watched and unfinished episodes, and let you resume or play from the beginning.
+  - Settings, Stats, and YouTube open as tabs inside Home.
+- **Library Matching**: Home and Stats share titles, artwork, and corrections, with separate posters and AniList links for later seasons. Fix wrong matches by title or ID.
+- **Jellyfin in Home**:
+  - Choose **Set up Jellyfin** on Home to see Jellyfin progress, next episodes, and suggestions alongside local titles.
+  - Pick which libraries appear, and set the new **Casting mode**, under Settings > Integrations > Jellyfin.
+- **Anki Setup Assistant**: Choose a deck and note type, map fields, and test the setup before applying it to SubMiner and your dictionary. Open it from first-run setup or Settings > Mining & Anki.
+- **Dictionary Setup**: Install Jitendex, JMdict, or both, import a ZIP, and verify a lookup for Yomitan or Hachidori. Open it from first-run setup or Settings > Integrations > Dictionary Lookup.
+
+### Changed
+- **Hachidori 0.6.0**: Words with many matches show their first result sooner, more compound words get per-kanji furigana, and popups no longer cover vertical text. Dictionaries also no longer appear lost when storage is slow to open after a crash.
+- **Character Dictionary Cache**: SubMiner now keeps 10 character dictionaries on disk by default. To keep more, raise `anilist.characterDictionary.maxCached` before the next sync.
+- **Stats Storage**: Stats and Home use less disk space through smaller, shared covers. Scheduled database cleanup now respects its interval across restarts and waits for playback to end.
+
+### Fixed
+- **Stats**:
+  - Older words, including synced ones, no longer count as new every day.
+  - Deleted sessions no longer reappear after playback stops.
+  - Interrupted database upgrades roll back safely, and watch events stranded by older upgrades are recovered.
+  - Episodes identified after playback keep their series vocabulary and card totals.
+- **Mining**:
+  - Cards keep the original audio track, subtitle range, and screenshot position if playback changes during creation.
+  - Notifications now report missing fields, partial updates, and failed saves.
+- **Jellyfin**: Casts on Windows no longer open mpv without a visible window. Downloaded subtitles stay available when you restart SubMiner during playback or switch episodes.
+- **First-Run Setup**: Dictionary settings and Finish setup are easier to reach on short screens and Windows. Returning from dictionary settings updates the page without clearing unsaved edits.
+- **Doctor**: `subminer doctor` now checks the same mpv that playback uses, tests its connection, and checks FFprobe.
+- **Shortcut Warning**: Removed an incorrect startup warning asking you to rename `shortcuts.toggleVisibleOverlayGlobal`. No change is needed.
+
+### Docs
+- **New Guides**: Added guides for Home and the local library, the Anki Setup Assistant, using Yomitan in mpv, and making a first Anki card.
+- **Setup Guides**: Installation is now organized by platform with direct downloads, simpler first-run steps, and instructions for installing and verifying dictionaries.
+- **Docs Site**: Navigation and the homepage are reorganized, and broken links in the stable guides are fixed. The stable site now matches the released version exactly.
+
+<details>
+<summary>Internal changes</summary>
+
+### Internal
+- **Release Tooling**: Stable release previews use the same changelog highlights as CI. Reusing a released version with pending fragments now stops before consuming them.
+- **Contributor Guides**: Reorganized the guides and added checks for documentation navigation, metadata, and commands.
+- **Test Suite**:
+  - Removed 45 redundant test files and consolidated workflow policy checks.
+  - Eliminated hardcoded waits, real subprocess calls, and timer races from slow and flaky tests.
+  - Test and coverage lanes now run in parallel batches, with per-file isolation as a fallback.
+  - Hardened E2E tests and CI with no external network calls, added timeouts, cached dependencies, and fewer duplicate steps.
+
+</details>
+
 ## v0.23.0 (2026-12-12)
 
 ### Added
