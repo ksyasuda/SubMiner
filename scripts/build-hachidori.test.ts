@@ -28,6 +28,7 @@ test('Hachidori staging configures Electron without changing the fork source', a
     const staged = await import(pathToFileURL(path.join(outDir, 'overlay-mode.js')).href);
     assert.equal(staged.OVERLAY_MODE, true);
     assert.equal(staged.HOST_CAPABILITIES.customJavaScript, false);
+    assert.equal(staged.HOST_CAPABILITIES.pageWorldUserScripts, false);
     const original = await import(source('overlay-mode.js').href);
     assert.equal(original.OVERLAY_MODE, false);
     assert.equal(original.HOST_CAPABILITIES.customJavaScript, true);

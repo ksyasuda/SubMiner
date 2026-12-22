@@ -46,6 +46,9 @@ const hostConfiguration = {
   'overlay-mode.js': [
     ['export const OVERLAY_MODE = false;', 'export const OVERLAY_MODE = true;'],
     ['customJavaScript: true,', 'customJavaScript: false,'],
+    // Overlay hosts otherwise run saved user scripts in the page's own world,
+    // which in SubMiner is the overlay renderer.
+    ['pageWorldUserScripts: OVERLAY_MODE,', 'pageWorldUserScripts: false,'],
   ],
   // Overlay hosts seed the lookup highlight off because their Anki screenshot is
   // the see-through viewport. SubMiner captures media from mpv, and without the

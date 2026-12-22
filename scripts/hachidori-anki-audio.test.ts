@@ -4,12 +4,22 @@ import '../vendor/hachidori/extension/reader-options.js';
 import { createAnkiGateway } from '../vendor/hachidori/extension/anki.js';
 import { createAnkiWorkerService } from '../vendor/hachidori/extension/anki-worker.js';
 
-async function mine({ proxy = true, audioFails = false } = {}) {
+// Hachidori adds a note directly, media included, when Anki's own duplicate check
+// covers the scope ("model"); other scopes take its checked path.
+const DUPLICATE_SCOPES = ['model', 'deck'];
+
+async function mine({
+  proxy = true,
+  audioFails = false,
+  duplicateScope = 'model',
+  duplicateBehavior = 'prevent',
+} = {}) {
   const events: string[] = [];
   const filename = `hachidori_${'a'.repeat(64)}.mp3`;
   let fields: Record<string, string> = {};
   let initialAudio = '';
   let stored = false;
+  let duplicateNoteIds: unknown;
   const gateway = createAnkiGateway({
     readSubminerProxyUrl: async () => (proxy ? 'http://127.0.0.1:8766' : null),
     fetch: async (_url: string, options: RequestInit) => {
@@ -38,9 +48,15 @@ async function mine({ proxy = true, audioFails = false } = {}) {
           result = filename;
           break;
         case 'addNote':
+          duplicateNoteIds = params.subminerDuplicateNoteIds;
           fields = { ...params.note.fields };
+          if (fields.ExpressionAudio)
+            assert.ok(stored, 'audio must exist before the note references it');
+          // AnkiConnect stores attached media and appends it to its fields.
+          for (const file of params.note.audio ?? []) {
+            for (const field of file.fields) fields[field] += `[sound:${file.filename}]`;
+          }
           initialAudio = fields.ExpressionAudio ?? '';
-          if (initialAudio) assert.ok(stored, 'audio must exist before the note references it');
           result = 123;
           break;
         case 'notesInfo':
@@ -77,8 +93,8 @@ async function mine({ proxy = true, audioFails = false } = {}) {
             model: 'Basic',
             tags: [],
             fields: {},
-            duplicateScope: 'model',
-            duplicateBehavior: 'prevent',
+            duplicateScope,
+            duplicateBehavior,
             captureScreenshot: false,
             fieldTemplates: {
               Expression: { value: '{expression}', overwriteMode: 'overwrite' },
@@ -91,6 +107,7 @@ async function mine({ proxy = true, audioFails = false } = {}) {
         { id: 'test', enabled: true, type: 'custom', url: 'https://example.test/{term}' },
       ],
       experimental: {},
+      wordHighlightNoteTypes: [],
     }),
     readDictionaries: async () => [],
     engine: async () => ({ ready: true, loading: false, generation: 1 }),
@@ -102,7 +119,11 @@ async function mine({ proxy = true, audioFails = false } = {}) {
       }
       return { fields: { Expression: '猫', ExpressionAudio: message.audio ?? '' }, media: [] };
     },
-    duplicateIndex: { source: async () => null, recordWrite: async () => {} },
+    duplicateIndex: {
+      source: async () => (duplicateBehavior === 'new' ? {} : null),
+      lookup: async () => ({ noteIds: [7, 9], mature: false }),
+      recordWrite: async () => {},
+    },
   });
   const status = await service.status();
   assert.equal(status.available, true, status.error);
@@ -111,27 +132,37 @@ async function mine({ proxy = true, audioFails = false } = {}) {
     generation: 1,
     term: { expression: '猫', reading: 'ねこ' },
   });
-  return { result, initialAudio, fields, events, filename };
+  return { result, initialAudio, fields, events, filename, duplicateNoteIds };
 }
 
-test('SubMiner receives pronunciation in the initial Hachidori note, before enrichment starts', async () => {
-  const value = await mine();
-  assert.equal(value.result.state, 'added');
-  assert.equal(value.initialAudio, `[sound:${value.filename}]`);
-  assert.equal(value.events.filter((event) => event === 'pronunciation').length, 1);
-});
+for (const duplicateScope of DUPLICATE_SCOPES) {
+  test(`SubMiner receives pronunciation in the initial Hachidori note, before enrichment starts (${duplicateScope} scope)`, async () => {
+    const value = await mine({ duplicateScope });
+    assert.equal(value.result.state, 'added');
+    assert.equal(value.initialAudio, `[sound:${value.filename}]`);
+    assert.equal(value.events.filter((event) => event === 'pronunciation').length, 1);
+  });
 
-test('direct Hachidori keeps deferred pronunciation', async () => {
-  const value = await mine({ proxy: false });
+  test(`unavailable pronunciation remains a warning without a late audio write (${duplicateScope} scope)`, async () => {
+    const value = await mine({ audioFails: true, duplicateScope });
+    assert.equal(value.result.state, 'added');
+    assert.match(value.result.warnings.join(' '), /No pronunciation available/);
+    assert.equal(value.initialAudio, '');
+    assert.equal(value.events.filter((event) => event === 'pronunciation').length, 1);
+    assert.equal(value.events.includes('updateNoteFields'), false);
+  });
+}
+
+for (const duplicateScope of DUPLICATE_SCOPES) {
+  test(`SubMiner receives the duplicates Hachidori found for field grouping (${duplicateScope} scope)`, async () => {
+    const value = await mine({ duplicateScope, duplicateBehavior: 'new' });
+    assert.equal(value.result.state, 'added');
+    assert.deepEqual(value.duplicateNoteIds, [7, 9]);
+  });
+}
+
+test('Hachidori keeps deferred pronunciation for a checked add outside SubMiner', async () => {
+  const value = await mine({ proxy: false, duplicateScope: 'deck' });
   assert.equal(value.initialAudio, '');
   assert.equal(value.fields.ExpressionAudio, `[sound:${value.filename}]`);
-});
-
-test('unavailable pronunciation remains a warning without a late audio write', async () => {
-  const value = await mine({ audioFails: true });
-  assert.equal(value.result.state, 'added');
-  assert.match(value.result.warnings.join(' '), /No pronunciation available/);
-  assert.equal(value.initialAudio, '');
-  assert.equal(value.events.filter((event) => event === 'pronunciation').length, 1);
-  assert.equal(value.events.includes('updateNoteFields'), false);
 });
