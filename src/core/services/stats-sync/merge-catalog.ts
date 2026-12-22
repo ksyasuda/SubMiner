@@ -447,6 +447,12 @@ export function mergeExcludedWords(local: SyncDb, remote: SyncDb, summary: SyncM
   }
 }
 
+// A peer still running its one-time date repair can hold milliseconds. Once copied,
+// they would outlast this database's own repair, which runs only once.
+function toSeenSeconds(value: unknown): unknown {
+  return typeof value === 'number' && value >= 10_000_000_000 ? value / 1000 : value;
+}
+
 /**
  * Lazily maps remote imm_words / imm_kanji ids onto local rows by natural key
  * ((headword, word, reading) / kanji). New rows are copied with the remote's
@@ -507,6 +513,8 @@ export class LexiconResolver {
       [remoteWordId],
     );
     if (!row) throw new Error(`Snapshot references missing imm_words row ${remoteWordId}`);
+    row.first_seen = toSeenSeconds(row.first_seen);
+    row.last_seen = toSeenSeconds(row.last_seen);
 
     const existing = selectOne(
       this.local,
@@ -555,6 +563,8 @@ export class LexiconResolver {
       [remoteKanjiId],
     );
     if (!row) throw new Error(`Snapshot references missing imm_kanji row ${remoteKanjiId}`);
+    row.first_seen = toSeenSeconds(row.first_seen);
+    row.last_seen = toSeenSeconds(row.last_seen);
 
     const existing = selectOne(this.local, 'SELECT id FROM imm_kanji WHERE kanji IS ?', [
       row.kanji,

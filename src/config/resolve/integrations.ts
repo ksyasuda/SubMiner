@@ -22,17 +22,25 @@ function resolveCastingMode({ src, resolved, warn }: ResolveContext): JellyfinCa
   if (mode) return mode;
 
   // Preserve the effective startup behavior of older configurations, including
-  // low-power mode suppressing the optional discovery-only warmup.
+  // low-power mode suppressing the optional discovery-only warmup. v0.23.0 wrote
+  // jellyfinRemoteSession: false into new configs, so those stay off until a mode is chosen.
   const warmups = isObject(src.startupWarmups) ? src.startupWarmups : {};
   const discovery = warmups.jellyfinRemoteSession;
   if (discovery !== undefined && typeof discovery !== 'boolean') {
     warn('startupWarmups.jellyfinRemoteSession', discovery, false, 'Expected boolean.');
   }
+  const startsDiscovery = discovery === true && warmups.lowPowerMode !== true;
   let fallback = resolved.jellyfin.castingMode;
   if (jellyfin.remoteControlEnabled === false || jellyfin.remoteControlAutoConnect === false) {
     fallback = 'off';
   } else if (jellyfin.autoCastToThisComputer === false) {
-    fallback = discovery === true && warmups.lowPowerMode !== true ? 'discovery' : 'off';
+    fallback = startsDiscovery ? 'discovery' : 'off';
+  } else if (
+    jellyfin.autoCastToThisComputer !== true &&
+    discovery !== undefined &&
+    !startsDiscovery
+  ) {
+    fallback = 'off';
   }
   if (jellyfin.castingMode !== undefined) {
     warn(
