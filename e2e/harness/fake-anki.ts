@@ -47,11 +47,19 @@ export async function startFakeAnki(): Promise<FakeAnki> {
   const addedNotes = new Map<number, Record<string, unknown>>();
   let nextNoteId = 1000;
 
+  // AnkiConnect wraps each reply, `multi` entries included, unless that request
+  // asks for version 4 or older. A missing version means 4.
+  const reply = (body: unknown): unknown => {
+    const result = handle(body);
+    const version = isRecord(body) && typeof body.version === 'number' ? body.version : 4;
+    return version <= 4 ? result : { result, error: null };
+  };
+
   const handle = (body: unknown): unknown => {
     if (!isRecord(body) || typeof body.action !== 'string') return null;
     const params = isRecord(body.params) ? body.params : {};
     if (body.action === 'multi') {
-      return Array.isArray(params.actions) ? params.actions.map(handle) : [];
+      return Array.isArray(params.actions) ? params.actions.map(reply) : [];
     }
     requests.push({ action: body.action, params });
     switch (body.action) {
@@ -94,6 +102,8 @@ export async function startFakeAnki(): Promise<FakeAnki> {
           };
         });
       }
+      case 'canAddNotesWithErrorDetail':
+        return Array.isArray(params.notes) ? params.notes.map(() => ({ canAdd: true })) : [];
       case 'findNotes':
         return [];
       case 'storeMediaFile':
@@ -119,10 +129,7 @@ export async function startFakeAnki(): Promise<FakeAnki> {
       } catch {
         // Malformed bodies get the same null result AnkiConnect gives unknown actions.
       }
-      const result = handle(body);
-      response.end(
-        JSON.stringify(isRecord(body) && body.version === 2 ? result : { result, error: null }),
-      );
+      response.end(JSON.stringify(reply(body)));
     });
   });
   server.listen(0, '127.0.0.1');

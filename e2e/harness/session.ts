@@ -20,7 +20,8 @@ const repoRoot = path.resolve(__dirname, '..', '..');
 /** URL fragments identifying the app's windows among the CDP targets. The modal
  * window loads the same document with `layer=modal`, so the layer is required. */
 export const OVERLAY_PAGE = 'renderer/index.html?layer=visible';
-const YOMITAN_SETTINGS_PAGE = 'settings.html';
+/** Both dictionary backends name their settings page this. */
+const DICTIONARY_SETTINGS_PAGE = 'settings.html';
 
 type JsonObject = { [key: string]: JsonValue };
 type JsonValue = string | number | boolean | null | JsonValue[] | JsonObject;
@@ -88,7 +89,8 @@ function buildConfig(mpvSocketPath: string, ankiUrl: string): JsonObject {
     ankiConnect: {
       url: ankiUrl,
       deck: FAKE_ANKI_DECK,
-      proxy: { enabled: false },
+      // The default upstream is the real Anki, so scenarios that enable the proxy need this.
+      proxy: { enabled: false, upstreamUrl: ankiUrl },
       behavior: { autoUpdateNewCards: false },
       isLapis: { enabled: true, sentenceCardModel: FAKE_ANKI_MODEL },
     },
@@ -100,6 +102,49 @@ function buildConfig(mpvSocketPath: string, ankiUrl: string): JsonObject {
     annotationWebsocket: { enabled: false },
     texthooker: { launchAtStartup: false },
   };
+}
+
+// Yomitan exposes an automation bridge on its settings page. Hachidori's page can
+// send its own upload messages, once its engine has started.
+async function importFixtureDictionary(
+  settings: CdpPage,
+  backend: 'yomitan' | 'hachidori',
+  dictionaryPath: string,
+): Promise<void> {
+  const archive = JSON.stringify(fs.readFileSync(dictionaryPath).toString('base64'));
+  if (backend === 'yomitan') {
+    await settings.waitFor('globalThis.__subminerYomitanSettingsAutomation?.ready === true', {
+      description: 'Yomitan settings automation bridge',
+    });
+    await settings.evaluate(
+      `globalThis.__subminerYomitanSettingsAutomation
+        .importDictionaryArchiveBase64(${archive}, "fixture-dictionary.zip")
+        .then(() => true)`,
+    );
+    return;
+  }
+  await settings.waitFor(
+    `chrome.runtime.sendMessage({
+      target: 'hoshidicts-offscreen', type: 'hd_status', requestId: crypto.randomUUID(),
+    }).then((status) => status?.ready === true, () => false)`,
+    { description: 'Hachidori engine to start', timeoutMs: 30_000 },
+  );
+  await settings.evaluate(`(async () => {
+    const { uploadDictionary } = await import('./linked-import.js');
+    const bytes = Uint8Array.from(atob(${archive}), (character) => character.charCodeAt(0));
+    const reply = await uploadDictionary({
+      blob: new Blob([bytes], { type: 'application/zip' }),
+      fileName: 'fixture-dictionary.zip',
+      replace: true,
+      send: (type, fields) => chrome.runtime.sendMessage({
+        target: 'hachidori-linked-import', type, requestId: crypto.randomUUID(), ...fields,
+      }),
+    });
+    if (reply?.report?.success !== true) {
+      throw new Error(reply?.report?.error || reply?.error || 'Hachidori dictionary import failed');
+    }
+    return true;
+  })()`);
 }
 
 // Outside Electron the package's entry point is the path of its binary, and
@@ -297,19 +342,12 @@ export async function startE2eSession(options: E2eSessionOptions = {}): Promise<
       return { child, cdpPort, inspectorUrl };
     };
 
-    // First boot: import the fixture dictionary through Yomitan's settings page.
+    // First boot: import the fixture dictionary through the backend's settings page.
     // Without one the tokenizer finds nothing and first-run setup takes over.
-    const seeder = await launchApp(['--yomitan']);
-    const settings = await openPage(seeder.cdpPort, YOMITAN_SETTINGS_PAGE);
-    await settings.waitFor('globalThis.__subminerYomitanSettingsAutomation?.ready === true', {
-      description: 'Yomitan settings automation bridge',
-    });
-    const archive = fs.readFileSync(dictionaryPath).toString('base64');
-    await settings.evaluate(
-      `globalThis.__subminerYomitanSettingsAutomation
-        .importDictionaryArchiveBase64(${JSON.stringify(archive)}, "fixture-dictionary.zip")
-        .then(() => true)`,
-    );
+    const backend = config.dictionaryBackend === 'hachidori' ? 'hachidori' : 'yomitan';
+    const seeder = await launchApp([`--${backend}`]);
+    const settings = await openPage(seeder.cdpPort, DICTIONARY_SETTINGS_PAGE);
+    await importFixtureDictionary(settings, backend, dictionaryPath);
     settings.close();
     await stopProcess(seeder.child);
 
