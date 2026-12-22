@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Database } from '../immersion-tracker/sqlite';
+import { getQueryHints } from '../immersion-tracker/query-sessions';
 import { ensureSchema } from '../immersion-tracker/storage';
 import { mergeSnapshotIntoDb } from './merge';
 
@@ -90,6 +91,87 @@ test('sync imports lookup counters and user events while a peer still has legacy
             'SELECT 1 FROM imm_sessions s JOIN imm_session_events e USING(session_id) WHERE s.lookup_count=12 AND s.lookup_hits=5 AND e.event_type=9',
           )
           .get(),
+      );
+    } finally {
+      db.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('sync converts millisecond dates from a peer that has not repaired them', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-sync-seen-'));
+  try {
+    const options = { word: '猫', seenMs: BASE_MS, legacyOccurrences: false };
+    const local = buildDb(dir, 'local.sqlite', options);
+    const earlierMs = BASE_MS - DAY_MS;
+    const remote = buildDb(dir, 'remote.sqlite', { ...options, seenMs: earlierMs });
+    const seed = (dbPath: string, sql: string) => {
+      const db = new Database(dbPath);
+      db.exec(sql);
+      db.close();
+    };
+    seed(
+      local,
+      `INSERT INTO imm_kanji(id, kanji, first_seen, last_seen, frequency)
+        VALUES (1, '猫', ${BASE_MS / 1000}, ${BASE_MS / 1000}, 1)`,
+    );
+    // The peer shares 猫 with this database and adds 犬.
+    seed(
+      remote,
+      `INSERT INTO imm_words(id, headword, word, reading, frequency) VALUES (2, '犬', '犬', '', 1);
+      UPDATE imm_words SET first_seen = ${earlierMs}, last_seen = ${earlierMs};
+      INSERT INTO imm_word_line_occurrences(line_id, word_id, occurrence_count, seen_ms)
+        VALUES (1, 2, 1, ${earlierMs});
+      INSERT INTO imm_kanji(id, kanji, first_seen, last_seen, frequency)
+        VALUES (1, '猫', ${earlierMs}, ${earlierMs}, 1), (2, '犬', ${earlierMs}, ${earlierMs}, 1);
+      INSERT INTO imm_kanji_line_occurrences(line_id, kanji_id, occurrence_count, seen_ms)
+        VALUES (1, 1, 1, ${earlierMs}), (1, 2, 1, ${earlierMs})`,
+    );
+
+    mergeSnapshotIntoDb(local, remote);
+
+    const db = new Database(local);
+    try {
+      const expected = [
+        { text: '犬', first: earlierMs / 1000, last: earlierMs / 1000 },
+        { text: '猫', first: earlierMs / 1000, last: BASE_MS / 1000 },
+      ];
+      for (const [table, column] of [
+        ['imm_words', 'word'],
+        ['imm_kanji', 'kanji'],
+      ]) {
+        const rows = db
+          .prepare(
+            `SELECT ${column} AS text, first_seen AS first, last_seen AS last FROM ${table} ORDER BY text`,
+          )
+          .all();
+        assert.deepEqual(rows, expected, table);
+      }
+      assert.equal(getQueryHints(db).newWordsToday, 0);
+    } finally {
+      db.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('sync keeps the earliest date when this database still stores milliseconds', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-sync-unrepaired-'));
+  try {
+    const options = { word: '猫', seenMs: BASE_MS, legacyOccurrences: false };
+    const local = buildDb(dir, 'local.sqlite', options);
+    const laterMs = BASE_MS + DAY_MS;
+    const remote = buildDb(dir, 'remote.sqlite', { ...options, seenMs: laterMs });
+    const db = new Database(local);
+    try {
+      db.exec(`UPDATE imm_words SET first_seen = ${BASE_MS}, last_seen = ${BASE_MS}`);
+      mergeSnapshotIntoDb(local, remote);
+      assert.deepEqual(
+        db.prepare('SELECT first_seen AS first, last_seen AS last FROM imm_words').all(),
+        [{ first: BASE_MS / 1000, last: laterMs / 1000 }],
       );
     } finally {
       db.close();

@@ -1,10 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { ConfigService } from '../../config/service';
+import type { RawConfig } from '../../types/config';
 import { createHandleJellyfinAuthCommands, persistJellyfinAuthSession } from './jellyfin-cli-auth';
 
 test('jellyfin auth handler processes logout', async () => {
   const calls: string[] = [];
   const handleAuth = createHandleJellyfinAuthCommands({
+    getRawConfig: () => ({}),
     patchRawConfig: () => calls.push('patch'),
     saveStoredSession: () => calls.push('save'),
     clearStoredSession: () => calls.push('clear'),
@@ -42,6 +48,7 @@ test('jellyfin auth handler processes login', async () => {
   let patchPayload: unknown = null;
   let storedSession: unknown = null;
   const handleAuth = createHandleJellyfinAuthCommands({
+    getRawConfig: () => ({}),
     patchRawConfig: (patch) => {
       patchPayload = patch;
       calls.push('patch');
@@ -115,6 +122,7 @@ test('persistJellyfinAuthSession stores session config and recent servers', () =
       clientName: 'SubMiner',
       clientVersion: '1.0',
     },
+    rawConfig: {},
     existingRecentServers: [
       ' http://old.example:8096/ ',
       'http://localhost:8096',
@@ -148,8 +156,81 @@ test('persistJellyfinAuthSession stores session config and recent servers', () =
   });
 });
 
+test('a first sign-in turns casting on unless the user had already turned it off', () => {
+  // The Jellyfin settings v0.23.0 wrote into every new config.
+  const generated = {
+    enabled: false,
+    serverUrl: '',
+    username: '',
+    recentServers: [],
+    remoteControlEnabled: true,
+    remoteControlAutoConnect: true,
+  };
+  const startupWarmups = { jellyfinRemoteSession: false };
+  const cases: [string, RawConfig, string][] = [
+    ['generated config', { jellyfin: generated, startupWarmups }, 'auto'],
+    ['no Jellyfin section', { startupWarmups }, 'auto'],
+    ['fresh config', {}, 'auto'],
+    [
+      'used before',
+      { jellyfin: { ...generated, serverUrl: 'http://old:8096' }, startupWarmups },
+      'off',
+    ],
+    [
+      'signed out, server kept in history',
+      { jellyfin: { ...generated, recentServers: ['http://old:8096'] }, startupWarmups },
+      'off',
+    ],
+    [
+      'remote control off',
+      { jellyfin: { ...generated, remoteControlEnabled: false }, startupWarmups },
+      'off',
+    ],
+    [
+      'auto-connect off',
+      { jellyfin: { ...generated, remoteControlAutoConnect: false }, startupWarmups },
+      'off',
+    ],
+    ['mode chosen', { jellyfin: { ...generated, castingMode: 'off' }, startupWarmups }, 'off'],
+    [
+      'discovery chosen',
+      { jellyfin: { ...generated, castingMode: 'discovery' }, startupWarmups },
+      'discovery',
+    ],
+  ];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jellyfin-first-sign-in-'));
+  try {
+    for (const [name, config, expected] of cases) {
+      const configDir = path.join(dir, name);
+      fs.mkdirSync(configDir);
+      fs.writeFileSync(path.join(configDir, 'config.jsonc'), JSON.stringify(config));
+      const signIn = () => {
+        const service = new ConfigService(configDir);
+        persistJellyfinAuthSession({
+          session: {
+            serverUrl: 'http://localhost:8096',
+            username: 'alice',
+            accessToken: 'token',
+            userId: 'uid',
+          },
+          clientInfo: { deviceId: 'd1', clientName: 'SubMiner', clientVersion: '1.0' },
+          rawConfig: service.getRawConfig(),
+          saveStoredSession: () => {},
+          patchRawConfig: (patch) => service.patchRawConfig(patch),
+        });
+        return new ConfigService(configDir).getConfig().jellyfin.castingMode;
+      };
+      assert.equal(signIn(), expected, name);
+      assert.equal(signIn(), expected, `${name}, signing in again`);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('jellyfin auth handler no-ops when no auth command', async () => {
   const handleAuth = createHandleJellyfinAuthCommands({
+    getRawConfig: () => ({}),
     patchRawConfig: () => {},
     saveStoredSession: () => {},
     clearStoredSession: () => {},

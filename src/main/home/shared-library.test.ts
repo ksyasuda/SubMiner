@@ -41,6 +41,49 @@ test('Home interrupts local maintenance before opening and writing the shared ca
   }
 });
 
+test('a timed-out Home change leaves the shared database writable and keeps the saved setting', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'home-locked-'));
+  const file = path.join(dir, 'immersion.sqlite');
+  const stats = new Database(file);
+  let online: boolean | undefined;
+  let settled = () => {};
+  const scan = async (start: () => void) => {
+    const done = new Promise<void>((resolve) => {
+      settled = resolve;
+    });
+    start();
+    await done;
+  };
+  let home: ReturnType<typeof createLibrary> | undefined;
+  try {
+    ensureSchema(stats);
+    stats.exec('PRAGMA busy_timeout=0');
+    const library = createLibrary(file, {
+      lookup: async () => null,
+      emit(event) {
+        if (event.type !== 'status' || event.status.scanning) return;
+        online = event.status.online;
+        settled();
+      },
+    });
+    home = library;
+    stats.exec('BEGIN IMMEDIATE');
+    assert.throws(() => library.setOnline(false), /locked/);
+    stats.exec('ROLLBACK');
+    await scan(() => library.scan());
+    assert.equal(online, true);
+
+    await scan(() => library.setOnline(false));
+    assert.equal(online, false);
+    assert.ok(stats.prepare('SELECT 1 FROM home_preferences WHERE online=0').get());
+    stats.exec('BEGIN IMMEDIATE; ROLLBACK');
+  } finally {
+    home?.close();
+    stats.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('a local poster survives Stats matching and does not block an episode count', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'home-sidecar-'));
   const root = path.join(dir, 'Videos');

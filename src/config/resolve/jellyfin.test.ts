@@ -12,6 +12,12 @@ test('Jellyfin casting mode preserves older startup choices until a mode is sele
     [{ autoCastToThisComputer: false }, {}, 'off'],
     [{ autoCastToThisComputer: false }, { jellyfinRemoteSession: true }, 'discovery'],
     [{ autoCastToThisComputer: false }, { jellyfinRemoteSession: true, lowPowerMode: true }, 'off'],
+    // v0.23.0 wrote jellyfinRemoteSession: false into every new config.
+    [{ remoteControlAutoConnect: true }, { jellyfinRemoteSession: false }, 'off'],
+    [{}, { jellyfinRemoteSession: true }, 'auto'],
+    [{}, { jellyfinRemoteSession: true, lowPowerMode: true }, 'off'],
+    [{ autoCastToThisComputer: true }, { jellyfinRemoteSession: false }, 'auto'],
+    [{ castingMode: 'auto' }, { jellyfinRemoteSession: false }, 'auto'],
     [{ castingMode: 'discovery' }, { lowPowerMode: true }, 'discovery'],
     [{ castingMode: 'off', autoCastToThisComputer: true }, {}, 'off'],
     [{ castingMode: 'auto', remoteControlEnabled: false }, {}, 'auto'],

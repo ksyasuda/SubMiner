@@ -1,4 +1,6 @@
 import type { CliArgs } from '../../cli/args';
+import type { RawConfig } from '../../types/config';
+import type { JellyfinCastingMode } from '../../types/integrations';
 
 type JellyfinConfig = {
   serverUrl: string;
@@ -45,9 +47,26 @@ export function mergeJellyfinRecentServers(serverUrl: string, existing: unknown[
   return normalizeJellyfinRecentServers([serverUrl, ...existing]);
 }
 
+// Older versions wrote jellyfinRemoteSession: false into every new config, which keeps
+// casting off after an upgrade. On a first sign-in nobody chose that, so use the default.
+function isCastingOffOnlyByOldDefault({ jellyfin, startupWarmups }: RawConfig): boolean {
+  const usedBefore = Boolean(
+    jellyfin?.serverUrl || jellyfin?.username || jellyfin?.recentServers?.length,
+  );
+  return (
+    !usedBefore &&
+    startupWarmups?.jellyfinRemoteSession === false &&
+    jellyfin?.castingMode === undefined &&
+    jellyfin?.autoCastToThisComputer === undefined &&
+    jellyfin?.remoteControlEnabled !== false &&
+    jellyfin?.remoteControlAutoConnect !== false
+  );
+}
+
 export function persistJellyfinAuthSession(deps: {
   session: JellyfinSession;
   clientInfo: JellyfinClientInfo;
+  rawConfig: RawConfig;
   existingRecentServers?: unknown[];
   saveStoredSession: (session: { serverUrl: string; accessToken: string; userId: string }) => void;
   patchRawConfig: (patch: {
@@ -56,6 +75,7 @@ export function persistJellyfinAuthSession(deps: {
       serverUrl: string;
       username: string;
       recentServers: string[];
+      castingMode: JellyfinCastingMode;
     }>;
   }) => void;
 }): void {
@@ -73,11 +93,13 @@ export function persistJellyfinAuthSession(deps: {
         deps.session.serverUrl,
         deps.existingRecentServers || [],
       ),
+      ...(isCastingOffOnlyByOldDefault(deps.rawConfig) && { castingMode: 'auto' }),
     },
   });
 }
 
 export function createHandleJellyfinAuthCommands(deps: {
+  getRawConfig: () => RawConfig;
   patchRawConfig: (patch: {
     jellyfin: Partial<{
       enabled: boolean;
@@ -125,6 +147,7 @@ export function createHandleJellyfinAuthCommands(deps: {
     persistJellyfinAuthSession({
       session,
       clientInfo: params.clientInfo,
+      rawConfig: deps.getRawConfig(),
       existingRecentServers: params.jellyfinConfig.recentServers || [],
       saveStoredSession: (storedSession) => deps.saveStoredSession(storedSession),
       patchRawConfig: (patch) => deps.patchRawConfig(patch),

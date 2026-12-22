@@ -20,8 +20,8 @@ const LOCAL_EPOCH_DAY_SQL = `
 
 // v3 re-derives visibility for rows a re-seen word forced visible and repairs
 // last_seen values left behind by session deletes. v4 re-derives visibility for
-// rows vocabulary cleanup repaired without updating it. v5 converts first_seen
-// values that an old aggregate refresh stored in milliseconds.
+// rows vocabulary cleanup repaired without updating it. v5 converts seen
+// dates that an old aggregate refresh stored in milliseconds.
 const LEXICAL_DAILY_ROLLUP_VERSION = '5';
 const LEXICAL_DAILY_ROLLUP_VERSION_KEY = 'lexical_daily_rollups_version';
 const VOCABULARY_VISIBILITY_SCAN_BATCH_SIZE = 5_000;
@@ -57,10 +57,13 @@ function repairStaleLastSeen(db: DatabaseSync): void {
 }
 
 // A millisecond value reads as a date far in the future, so the word would count
-// as new every day and lose every MIN() against a real observation.
-function repairMillisecondFirstSeen(db: DatabaseSync): void {
+// as new every day, lose every MIN() and win every MAX() against a real observation.
+// Sync also calls this, since it can merge before the background rebuild has run.
+export function repairMillisecondSeenDates(db: DatabaseSync): void {
   for (const table of ['imm_words', 'imm_kanji']) {
-    db.exec(`UPDATE ${table} SET first_seen = first_seen / 1000.0 WHERE first_seen >= 10000000000`);
+    for (const column of ['first_seen', 'last_seen']) {
+      db.exec(`UPDATE ${table} SET ${column} = ${column} / 1000.0 WHERE ${column} >= 10000000000`);
+    }
   }
 }
 
@@ -243,7 +246,7 @@ export function rebuildLexicalDailyRollups(db: DatabaseSync): void {
       if (vocabularyRows.length < VOCABULARY_VISIBILITY_SCAN_BATCH_SIZE) break;
     }
     repairStaleLastSeen(db);
-    repairMillisecondFirstSeen(db);
+    repairMillisecondSeenDates(db);
     db.exec('DELETE FROM imm_lexical_daily_rollups');
     db.exec(`
       INSERT INTO imm_lexical_daily_rollups(epoch_day, word_count, word_count_without_names, kanji_count)

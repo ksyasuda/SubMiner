@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { initializeRollupArchive } from '../immersion-tracker/rollup-archive';
+import { repairMillisecondSeenDates } from '../immersion-tracker/lexical-rollups';
 import { recoverForSync } from '../immersion-tracker/playback-writer';
 import { withMaintenanceLock } from '../immersion-tracker/compaction-file';
 import {
@@ -115,6 +116,7 @@ function mergeSnapshot(localDbPath: string, snapshotPath: string): SyncMergeSumm
       mergeWatchingDismissals(local, remote);
 
       copyRemoteOnlyRollups(local, remote, videoIdMap, summary);
+      repairMillisecondSeenDates(local.database);
       const lexicon = new LexiconResolver(local, remote, summary);
       const { newSessionIds } = mergeSessions(
         local,

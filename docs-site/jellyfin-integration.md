@@ -41,6 +41,8 @@ After setting up a server, choose **Settings > Integrations > Jellyfin > Casting
 - **Discovery only** makes this computer available to Jellyfin clients at startup and sign-in. Choose a player manually in the Jellyfin tab.
 - **Discovery and automatic casting** (default) also selects this computer for playback in the Jellyfin tab.
 
+If your configuration file came from 0.23.0 or earlier and has `startupWarmups.jellyfinRemoteSession` set to `false`, the mode stays **Off** until you choose one. Signing in to Jellyfin for the first time switches it to the default, unless you already turned casting off yourself.
+
 Use **Jellyfin Discovery** in the tray to pause or start discovery for this session. Restarting SubMiner restores your saved mode. A tray pause stays in effect until you resume discovery or restart. Changing discovery reloads the Jellyfin tab if automatic casting is enabled.
 
 To cast from another device while discovery is on, follow these steps.

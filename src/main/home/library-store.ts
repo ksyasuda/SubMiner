@@ -60,6 +60,8 @@ export function openLibraryStore(dbPath: string, legacyPath?: string, beforeWrit
     return putMeta.run(key, JSON.stringify(info.local), JSON.stringify(info.remote), info.retryAt)
       .changes;
   }
+  // Every write goes through here. A prepared statement that times out on its own can
+  // leave this connection holding the writer lock, which blocks Stats until Home closes.
   // A Stats process can commit a correction while Home scans or downloads.
   // Check the revision under the writer lock so stale results cannot replace it.
   function write(update: () => void, expected?: number) {
@@ -220,24 +222,25 @@ export function openLibraryStore(dbPath: string, legacyPath?: string, beforeWrit
       return imported;
     },
     setDismissed(key: string, session: string, dismiss: boolean) {
-      beforeWrite?.();
-      const now = Date.now();
-      const result = dismiss
-        ? db
-            .prepare(
-              `INSERT INTO imm_watching_dismissals(show_key,session_uuid,started_at_ms,dismissed,updated_at_ms)
+      write(() => {
+        const now = Date.now();
+        const result = dismiss
+          ? db
+              .prepare(
+                `INSERT INTO imm_watching_dismissals(show_key,session_uuid,started_at_ms,dismissed,updated_at_ms)
           SELECT ?,session_uuid,started_at_ms,1,? FROM imm_sessions WHERE session_uuid=?
           ON CONFLICT(show_key) DO UPDATE SET session_uuid=excluded.session_uuid,
             started_at_ms=excluded.started_at_ms,dismissed=1,updated_at_ms=MAX(updated_at_ms+1,excluded.updated_at_ms)`,
-            )
-            .run(key, now, session)
-        : db
-            .prepare(
-              `UPDATE imm_watching_dismissals SET dismissed=0, updated_at_ms=MAX(updated_at_ms+1,?)
+              )
+              .run(key, now, session)
+          : db
+              .prepare(
+                `UPDATE imm_watching_dismissals SET dismissed=0, updated_at_ms=MAX(updated_at_ms+1,?)
             WHERE show_key=? AND session_uuid=? AND dismissed=1`,
-            )
-            .run(now, key, session);
-      if (!result.changes) throw new Error('This playback session is no longer current.');
+              )
+              .run(now, key, session);
+        if (!result.changes) throw new Error('This playback session is no longer current.');
+      });
     },
     version: () => catalogVersion(db),
     saveDescriptions(entries: AnimeMetadata[]) {
@@ -318,14 +321,16 @@ export function openLibraryStore(dbPath: string, legacyPath?: string, beforeWrit
     folders,
     online: !db.prepare('SELECT 1 FROM home_preferences WHERE online=0').get(),
     setOnline(value: boolean) {
-      beforeWrite?.();
-      db.prepare('INSERT OR REPLACE INTO home_preferences(rowid,online) VALUES(1,?)').run(
-        Number(value),
-      );
+      write(() => {
+        db.prepare('INSERT OR REPLACE INTO home_preferences(rowid,online) VALUES(1,?)').run(
+          Number(value),
+        );
+      });
     },
     addFolder(dir: string) {
-      beforeWrite?.();
-      db.prepare('INSERT OR IGNORE INTO home_folders VALUES (?)').run(dir);
+      write(() => {
+        db.prepare('INSERT OR IGNORE INTO home_folders VALUES (?)').run(dir);
+      });
     },
     removeFolder(dir: string) {
       write(() => {
@@ -339,8 +344,9 @@ export function openLibraryStore(dbPath: string, legacyPath?: string, beforeWrit
         | undefined;
       if (prior && prior.device !== device && empty) return false;
       if (prior?.device !== device) {
-        beforeWrite?.();
-        db.prepare('INSERT OR REPLACE INTO home_devices VALUES(?,?)').run(dir, device);
+        write(() => {
+          db.prepare('INSERT OR REPLACE INTO home_devices VALUES(?,?)').run(dir, device);
+        });
       }
       return true;
     },
