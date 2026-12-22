@@ -31,6 +31,13 @@ interface Item {
 const validId = (value: unknown): value is string =>
   typeof value === 'string' && /^[\w-]+$/.test(value);
 
+// One failed request leaves a gap. It is an error only when nothing got through.
+function settled(results: PromiseSettledResult<Item[]>[]) {
+  if (results.length && results.every((result) => result.status === 'rejected'))
+    throw new Error('Jellyfin items unavailable');
+  return results.map((result) => (result.status === 'fulfilled' ? result.value : []));
+}
+
 function lastPlayed(item: Item) {
   return Date.parse(item.UserData?.LastPlayedDate ?? '') || 0;
 }
@@ -70,9 +77,11 @@ export function createJellyfinShelves(target: Target, request = fetch) {
   }
   async function shelf(path: string, filters: Record<string, string>, limit = 24) {
     const params = { ...filters, Limit: String(limit) };
-    const groups = await Promise.all(
-      target.homeLibraryIds.map((id) =>
-        list(path, id === '*' ? params : { ...params, ParentId: id }).catch(() => []),
+    const groups = settled(
+      await Promise.allSettled(
+        target.homeLibraryIds.map((id) =>
+          list(path, id === '*' ? params : { ...params, ParentId: id }),
+        ),
       ),
     );
     if (groups.length === 1) return groups[0]!;
@@ -87,7 +96,7 @@ export function createJellyfinShelves(target: Target, request = fetch) {
     return items.slice(0, limit);
   }
   async function load() {
-    const [resume, next, suggestions] = await Promise.all([
+    const shelves = await Promise.allSettled([
       shelf('/UserItems/Resume', { IncludeItemTypes: 'Movie,Episode', MediaTypes: 'Video' }),
       shelf('/Shows/NextUp', { EnableResumable: 'false' }),
       shelf(
@@ -101,6 +110,8 @@ export function createJellyfinShelves(target: Target, request = fetch) {
         48,
       ),
     ]);
+    if (shelves.every((result) => result.status === 'rejected')) entries = new Map();
+    const [resume, next, suggestions] = settled(shelves) as [Item[], Item[], Item[]];
     // A later episode's production year can differ from its series premiere.
     const seriesYears = new Map<string, number>();
     const seriesPlayed = new Map<string, number>();
@@ -138,7 +149,7 @@ export function createJellyfinShelves(target: Target, request = fetch) {
           Fields: '',
         },
         100,
-      );
+      ).catch(() => []);
       for (const item of recent) {
         const id = item.SeriesId;
         if (id && seriesIds.has(id) && lastPlayed(item) > (seriesPlayed.get(id) ?? 0))

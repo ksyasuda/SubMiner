@@ -30,10 +30,11 @@ export function attachJellyfinTab(
     if (!source || loading === source || (!force && Date.now() - refreshedAt < 10000)) return;
     loading = source;
     try {
-      const cards = await source.load();
+      const cards = await source.load().catch(() => null);
       if (source !== shelves || window.isDestroyed()) return;
-      refreshedAt = Date.now();
-      emit({ type: 'jellyfinCards', cards });
+      // After a failure the next visit or Retry can try again right away.
+      refreshedAt = cards ? Date.now() : 0;
+      emit({ type: 'jellyfinCards', cards: cards ?? [], state: cards ? 'ready' : 'failed' });
     } finally {
       if (loading === source) loading = undefined;
     }
@@ -138,7 +139,7 @@ export function attachJellyfinTab(
       shelves?.dispose();
       shelves = next ? createJellyfinShelves(next) : undefined;
       refreshedAt = 0;
-      emit({ type: 'jellyfinCards', cards: [] });
+      emit({ type: 'jellyfinCards', cards: [], state: shelves ? 'loading' : 'ready' });
     }
     target = next;
     void refreshShelves(force);

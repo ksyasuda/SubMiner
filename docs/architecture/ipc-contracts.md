@@ -29,6 +29,9 @@ The sandboxed [Home preload](../../src/home/preload.ts) invokes `home:action` an
 The [library](../../src/main/home/library.ts) sends `episodeProgress` by local path
 independently of the show's `watching` target. A reset replaces all markers.
 Subsequent updates carry changed paths only, with `null` clearing a marker.
+Home shows its loading state until `ready` resolves and the `jellyfinCards` state
+leaves `loading`, so the setup panel never stands in for content on its way. The
+state is `failed` only when every Jellyfin shelf request fails.
 
 Embedded Settings uses the same preload as standalone Settings. The
 [Settings assembly](../../src/main/assemblies/settings.ts) accepts either live main frame.
