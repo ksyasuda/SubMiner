@@ -28,7 +28,7 @@ export interface UnforwardedMpvKeyReport {
 }
 
 export interface SessionBindingWarning {
-  kind: 'unsupported' | 'conflict' | 'deprecated-config';
+  kind: 'unsupported' | 'conflict';
   path: string;
   message: string;
   value: unknown;

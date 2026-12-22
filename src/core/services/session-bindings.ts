@@ -416,21 +416,9 @@ export function compileSessionBindings(input: CompileSessionBindingsInput): {
 } {
   const warnings: SessionBindingWarning[] = [];
   const candidates = new Map<string, DraftBinding[]>();
-  const legacyToggleVisibleOverlayGlobal = (
-    input.rawConfig?.shortcuts as Record<string, unknown> | undefined
-  )?.toggleVisibleOverlayGlobal;
   const statsToggleKey = input.statsToggleKey ?? input.rawConfig?.stats?.toggleKey ?? null;
   const statsMarkWatchedKey =
     input.statsMarkWatchedKey ?? input.rawConfig?.stats?.markWatchedKey ?? null;
-
-  if (legacyToggleVisibleOverlayGlobal !== undefined) {
-    warnings.push({
-      kind: 'deprecated-config',
-      path: 'shortcuts.toggleVisibleOverlayGlobal',
-      value: legacyToggleVisibleOverlayGlobal,
-      message: 'Rename shortcuts.toggleVisibleOverlayGlobal to shortcuts.toggleVisibleOverlay.',
-    });
-  }
 
   for (const shortcut of SESSION_SHORTCUT_ACTIONS) {
     const accelerator = input.shortcuts[shortcut.key];

@@ -457,29 +457,6 @@ test('compileSessionBindings points unsupported command warnings at the command 
   );
 });
 
-test('compileSessionBindings warns on deprecated toggleVisibleOverlayGlobal config', () => {
-  const result = compileSessionBindings({
-    shortcuts: createShortcuts(),
-    keybindings: [],
-    platform: 'linux',
-    rawConfig: {
-      shortcuts: {
-        toggleVisibleOverlayGlobal: 'Alt+Shift+O',
-      },
-    } as never,
-  });
-
-  assert.equal(result.bindings.length, 0);
-  assert.deepEqual(result.warnings, [
-    {
-      kind: 'deprecated-config',
-      path: 'shortcuts.toggleVisibleOverlayGlobal',
-      value: 'Alt+Shift+O',
-      message: 'Rename shortcuts.toggleVisibleOverlayGlobal to shortcuts.toggleVisibleOverlay.',
-    },
-  ]);
-});
-
 test('compileSessionBindings includes stats toggle in the shared session binding artifact', () => {
   const result = compileSessionBindings({
     shortcuts: createShortcuts(),
