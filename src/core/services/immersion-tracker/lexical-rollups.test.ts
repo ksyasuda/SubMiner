@@ -134,7 +134,7 @@ test('upgrading a version 4 database stops millisecond first-seen words counting
     insertWord.run('犬', '犬', 'いぬ', 1_773_886_100.25, firstSeenMs / 1000);
     db.prepare(
       'INSERT INTO imm_kanji(kanji, first_seen, last_seen, frequency) VALUES (?, ?, ?, 1)',
-    ).run('猫', firstSeenMs, firstSeenMs / 1000);
+    ).run('猫', firstSeenMs, firstSeenMs);
     assert.equal(getQueryHints(db).newWordsToday, 1);
 
     db.exec(
@@ -148,9 +148,10 @@ test('upgrading a version 4 database stops millisecond first-seen words counting
       { seen: firstSeenMs / 1000 },
       { seen: 1_773_886_100.25 },
     ]);
-    assert.deepEqual(db.prepare('SELECT first_seen AS seen FROM imm_kanji').all(), [
-      { seen: firstSeenMs / 1000 },
-    ]);
+    assert.deepEqual(
+      db.prepare('SELECT first_seen AS first, last_seen AS last FROM imm_kanji').all(),
+      [{ first: firstSeenMs / 1000, last: firstSeenMs / 1000 }],
+    );
   } finally {
     db.close();
     fs.rmSync(path.dirname(dbPath), { recursive: true, force: true });

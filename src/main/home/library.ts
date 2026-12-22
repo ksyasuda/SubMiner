@@ -798,8 +798,8 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
       scan();
     },
     setOnline(value: boolean) {
-      status.online = value;
       store.setOnline(value);
+      status.online = value;
       scan();
     },
     close() {

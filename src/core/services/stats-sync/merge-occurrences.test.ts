@@ -158,6 +158,29 @@ test('sync converts millisecond dates from a peer that has not repaired them', (
   }
 });
 
+test('sync keeps the earliest date when this database still stores milliseconds', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-sync-unrepaired-'));
+  try {
+    const options = { word: '猫', seenMs: BASE_MS, legacyOccurrences: false };
+    const local = buildDb(dir, 'local.sqlite', options);
+    const laterMs = BASE_MS + DAY_MS;
+    const remote = buildDb(dir, 'remote.sqlite', { ...options, seenMs: laterMs });
+    const db = new Database(local);
+    try {
+      db.exec(`UPDATE imm_words SET first_seen = ${BASE_MS}, last_seen = ${BASE_MS}`);
+      mergeSnapshotIntoDb(local, remote);
+      assert.deepEqual(
+        db.prepare('SELECT first_seen AS first, last_seen AS last FROM imm_words').all(),
+        [{ first: BASE_MS / 1000, last: laterMs / 1000 }],
+      );
+    } finally {
+      db.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 for (const legacyOccurrences of [false, true]) {
   const label = legacyOccurrences ? 'a peer predating the seen_ms column' : 'a current peer';
 
