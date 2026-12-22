@@ -389,7 +389,12 @@ test(
       assert.equal(await main.evaluate(`Boolean(${standalone})`), false);
       await session.runAppCommand('--youtube-browser');
       await main.waitFor(`Boolean(${standalone})`, { description: 'standalone YouTube from CLI' });
-      await main.evaluate(`${standalone}.close()`);
+      // During teardown macOS can still list the window after its webContents is destroyed.
+      await main.evaluate(`new Promise(resolve => {
+        const window = ${standalone};
+        window.once('closed', () => resolve(true));
+        window.close();
+      })`);
       // Closing a second window can leave Home occluded on macOS. Bring it
       // forward so Chromium delivers layout and intersection notifications.
       await main.evaluate(`${homeWindow}.show(); ${homeWindow}.focus()`);
