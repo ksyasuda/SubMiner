@@ -4,7 +4,11 @@ import '../vendor/hachidori/extension/reader-options.js';
 import { createAnkiGateway } from '../vendor/hachidori/extension/anki.js';
 import { createAnkiWorkerService } from '../vendor/hachidori/extension/anki-worker.js';
 
-async function mine({ proxy = true, audioFails = false } = {}) {
+// Hachidori adds a note directly, media included, when Anki's own duplicate check
+// covers the scope ("model"); other scopes take its checked path.
+const DUPLICATE_SCOPES = ['model', 'deck'];
+
+async function mine({ proxy = true, audioFails = false, duplicateScope = 'model' } = {}) {
   const events: string[] = [];
   const filename = `hachidori_${'a'.repeat(64)}.mp3`;
   let fields: Record<string, string> = {};
@@ -39,8 +43,13 @@ async function mine({ proxy = true, audioFails = false } = {}) {
           break;
         case 'addNote':
           fields = { ...params.note.fields };
+          if (fields.ExpressionAudio)
+            assert.ok(stored, 'audio must exist before the note references it');
+          // AnkiConnect stores attached media and appends it to its fields.
+          for (const file of params.note.audio ?? []) {
+            for (const field of file.fields) fields[field] += `[sound:${file.filename}]`;
+          }
           initialAudio = fields.ExpressionAudio ?? '';
-          if (initialAudio) assert.ok(stored, 'audio must exist before the note references it');
           result = 123;
           break;
         case 'notesInfo':
@@ -77,7 +86,7 @@ async function mine({ proxy = true, audioFails = false } = {}) {
             model: 'Basic',
             tags: [],
             fields: {},
-            duplicateScope: 'model',
+            duplicateScope,
             duplicateBehavior: 'prevent',
             captureScreenshot: false,
             fieldTemplates: {
@@ -91,6 +100,7 @@ async function mine({ proxy = true, audioFails = false } = {}) {
         { id: 'test', enabled: true, type: 'custom', url: 'https://example.test/{term}' },
       ],
       experimental: {},
+      wordHighlightNoteTypes: [],
     }),
     readDictionaries: async () => [],
     engine: async () => ({ ready: true, loading: false, generation: 1 }),
@@ -114,24 +124,26 @@ async function mine({ proxy = true, audioFails = false } = {}) {
   return { result, initialAudio, fields, events, filename };
 }
 
-test('SubMiner receives pronunciation in the initial Hachidori note, before enrichment starts', async () => {
-  const value = await mine();
-  assert.equal(value.result.state, 'added');
-  assert.equal(value.initialAudio, `[sound:${value.filename}]`);
-  assert.equal(value.events.filter((event) => event === 'pronunciation').length, 1);
-});
+for (const duplicateScope of DUPLICATE_SCOPES) {
+  test(`SubMiner receives pronunciation in the initial Hachidori note, before enrichment starts (${duplicateScope} scope)`, async () => {
+    const value = await mine({ duplicateScope });
+    assert.equal(value.result.state, 'added');
+    assert.equal(value.initialAudio, `[sound:${value.filename}]`);
+    assert.equal(value.events.filter((event) => event === 'pronunciation').length, 1);
+  });
 
-test('direct Hachidori keeps deferred pronunciation', async () => {
-  const value = await mine({ proxy: false });
+  test(`unavailable pronunciation remains a warning without a late audio write (${duplicateScope} scope)`, async () => {
+    const value = await mine({ audioFails: true, duplicateScope });
+    assert.equal(value.result.state, 'added');
+    assert.match(value.result.warnings.join(' '), /No pronunciation available/);
+    assert.equal(value.initialAudio, '');
+    assert.equal(value.events.filter((event) => event === 'pronunciation').length, 1);
+    assert.equal(value.events.includes('updateNoteFields'), false);
+  });
+}
+
+test('Hachidori keeps deferred pronunciation for a checked add outside SubMiner', async () => {
+  const value = await mine({ proxy: false, duplicateScope: 'deck' });
   assert.equal(value.initialAudio, '');
   assert.equal(value.fields.ExpressionAudio, `[sound:${value.filename}]`);
-});
-
-test('unavailable pronunciation remains a warning without a late audio write', async () => {
-  const value = await mine({ audioFails: true });
-  assert.equal(value.result.state, 'added');
-  assert.match(value.result.warnings.join(' '), /No pronunciation available/);
-  assert.equal(value.initialAudio, '');
-  assert.equal(value.events.filter((event) => event === 'pronunciation').length, 1);
-  assert.equal(value.events.includes('updateNoteFields'), false);
 });

@@ -3,7 +3,7 @@
 # Dictionary backends
 
 Status: active
-Last verified: 2026-12-15
+Last verified: 2026-12-21
 Owner: Kyle Yasuda
 Read when: changing extension loading, profile isolation, imports or reader interactions
 
@@ -50,8 +50,9 @@ Initialize submodules recursively. Merge upstream Hachidori updates in the
 `subminer` branch of the fork, test them and pin the resulting submodule commit.
 Keep upstream HoshiDicts and WASM artifacts aligned with `SOURCE.json`.
 [build:hachidori](../../scripts/build-hachidori.mjs) verifies checksums and
-changes only the staged copy. It enables overlay mode, disables custom JavaScript,
-removes `userScripts` and seeds lookup highlighting on first install. Captures
+changes only the staged copy. It enables overlay mode, disables custom JavaScript
+(including overlay mode's page-world user scripts, which would run in SubMiner's
+renderer), removes `userScripts` and seeds lookup highlighting on first install. Captures
 come from mpv, so the highlight can remain visible in the sidebar.
 
 ## Hachidori imports and lookups
