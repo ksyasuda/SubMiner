@@ -236,6 +236,8 @@ To reopen setup later, run `subminer app --setup` or launch the app with `--setu
 
 The overlay appears over mpv, and the subtitle text becomes hoverable.
 
+To browse your video folders and resume shows, open [Home](/home) from your applications or Start menu, or run `subminer app`.
+
 ### Check your setup
 
 ```bash

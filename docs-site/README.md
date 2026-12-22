@@ -35,19 +35,19 @@ bun run docs:dev
 - Custom domain: `docs.subminer.moe` attached to Production
 - Deployment path: GitHub Actions direct upload with Wrangler
 
-- `/` serves the latest stable release with selected guides refreshed from the current checkout.
+- `/` serves the docs from the latest stable release tag.
 - `/main/` serves development docs from `main`.
 - `/v/<version>/` serves stable release archives.
 - `/versions` (root build only) lists every published version.
 - Prerelease tags do not update the docs site.
 
-### Updating stable guides between releases
+### Stable and development content
 
-The [stable guide list](.vitepress/stable-pages.ts) controls which pages ship from the checkout on each deployment. Check their instructions against the latest release before editing them. Keep unreleased behavior in development docs. The other pages keep their tagged content, including configuration and shortcuts. Page titles, descriptions, icons, screenshots and `robots.txt` can ship with any docs update.
+Page text, titles, screenshots and icons on `/` come from the release tag, so changes merged to `main` appear only on `/main/` until the next stable release. The VitePress config and theme, theme fonts and `robots.txt` come from the checkout on every deployment. To correct stable docs, publish a patch release.
 
-Run `bun run docs:build:versioned` with release tags available and archive credentials unset for a local check. The build checks rendered stable links, anchors, canonical URLs, indexing directives and sitemap coverage in `.tmp/docs-versioned-site/`. Publish the docs before linking new routes from the separate homepage repository.
+Run `bun run docs:build:versioned` with release tags available and archive credentials unset for a local check. The build checks links, anchors, canonical URLs and indexing directives on `/` and `/main/`, plus stable sitemap coverage, in `.tmp/docs-versioned-site/`. Publish a stable release before linking new routes from the separate homepage repository.
 
-Only the stable site publishes a sitemap. Modification dates use each guide's Git history on the current checkout and the release tag for pinned pages. Development and archive pages have self-referencing canonicals and `noindex,follow` in both HTML and HTTP headers.
+Only the stable site publishes a sitemap. Modification dates use each page's Git history at the release tag. Development and archive pages have self-referencing canonicals and `noindex,follow` in both HTML and HTTP headers.
 
 Keep Cloudflare Git auto-deploy disabled. The production deploy is `.github/workflows/docs-pages.yml`, which uploads `.tmp/docs-versioned-site` with `--branch main` so tag-triggered runs update Production instead of creating preview deployments.
 

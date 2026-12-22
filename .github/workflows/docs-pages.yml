@@ -15,8 +15,7 @@ on:
     paths: &docs-paths
       - 'docs-site/**'
       - 'scripts/docs-versioning.ts'
-      - 'scripts/docs-stable.ts'
-      - 'scripts/check-stable-docs.ts'
+      - 'scripts/check-built-docs.ts'
       - 'scripts/docs-versioned-assets.ts'
       - 'scripts/docs-archive-store.ts'
       - 'scripts/build-versioned-docs.ts'

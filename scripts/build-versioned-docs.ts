@@ -10,14 +10,13 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { checkStableDocs } from './check-stable-docs';
+import { checkBuiltDocs } from './check-built-docs';
 import {
   archiveStoreEnvFromProcess,
   createArchiveStore,
   type DocsArchiveStore,
 } from './docs-archive-store';
 import { collectSharedAssetPaths, dedupeVersionedPublicAssets } from './docs-versioned-assets';
-import { refreshStableDocs } from './docs-stable';
 import {
   buildVersionManifest,
   renderVersionsPage,
@@ -327,7 +326,11 @@ function main() {
   }
 
   const latestStableSnapshot = prepareSnapshot(latestStable, latestStable);
-  refreshStableDocs(currentDocsSite, latestStableSnapshot);
+  // Crawler rules belong to the deployment. All other stable content comes from the tag.
+  cpSync(
+    join(currentDocsSite, 'public/robots.txt'),
+    join(latestStableSnapshot, 'public/robots.txt'),
+  );
   writeFileSync(join(latestStableSnapshot, 'versions.md'), renderVersionsPage(manifest));
   buildDocs({
     snapshotDocsSite: latestStableSnapshot,
@@ -336,8 +339,6 @@ function main() {
     channel: 'stable-root',
     version: latestStable,
   });
-
-  checkStableDocs(aggregateOutDir);
 
   const mainSnapshot = prepareSnapshot('main');
   buildDocs({
@@ -355,6 +356,8 @@ function main() {
       join(latestStableSnapshot, 'public/assets'),
     ),
   });
+
+  checkBuiltDocs(aggregateOutDir);
 
   writeFileSync(join(aggregateOutDir, 'versions.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   writeFileSync(join(aggregateOutDir, '_headers'), deployHeaders);

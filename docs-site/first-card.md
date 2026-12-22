@@ -22,7 +22,9 @@ If you're starting from scratch, you can download the example deck from [Lapis r
 
 ## 2. Connect Yomitan to your deck {#_3-connect-yomitan-to-your-deck}
 
-Check the [Anki setup options for your version](/anki-integration#prerequisites). If you already connected your deck and mapped your fields, [add a word](#_4-add-a-word). Otherwise, follow the manual steps below.
+Choose **Set up Anki** in first-run setup or **Settings → Mining & Anki**. Pick your deck and note type, review the field mappings, then click **Test setup** and **Apply**. The [Anki Setup Assistant guide](/anki-integration#anki-setup-assistant) explains each step. When it's done, [add a word](#_4-add-a-word).
+
+To map the fields yourself, follow the manual steps below.
 
 ### Manual Yomitan setup
 

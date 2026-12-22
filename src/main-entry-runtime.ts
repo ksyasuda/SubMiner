@@ -223,15 +223,13 @@ function readTransportedStartupArgs(env: NodeJS.ProcessEnv): string[] | null {
   return args;
 }
 
+// A launch without a command becomes a background start, which opens Home.
 export function normalizeStartupArgv(argv: string[], env: NodeJS.ProcessEnv): string[] {
   if (env.ELECTRON_RUN_AS_NODE === '1') return argv;
 
   const transportedArgs = readTransportedStartupArgs(env);
   if (transportedArgs) {
     if (removePassiveStartupArgs(transportedArgs).length === 0) {
-      if (process.platform === 'win32') {
-        return [argv[0] ?? APP_NAME, ...transportedArgs, START_ARG];
-      }
       return [argv[0] ?? APP_NAME, ...transportedArgs, START_ARG, BACKGROUND_ARG];
     }
     return [argv[0] ?? APP_NAME, ...transportedArgs];
@@ -239,9 +237,6 @@ export function normalizeStartupArgv(argv: string[], env: NodeJS.ProcessEnv): st
 
   const effectiveArgs = removePassiveStartupArgs(argv.slice(1));
   if (effectiveArgs.length === 0) {
-    if (process.platform === 'win32') {
-      return [...argv, START_ARG];
-    }
     return [...argv, START_ARG, BACKGROUND_ARG];
   }
 

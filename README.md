@@ -51,6 +51,7 @@ Track watch time, vocabulary growth, and mined cards in the [local dashboard](ht
 
 | Feature                                                                                                                 | What you can do                                                       |
 | ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| [Home](https://docs.subminer.moe/home)                                                                                  | Browse local folders, resume shows, and open Stats and Settings.      |
 | [Keyboard](https://docs.subminer.moe/shortcuts) and [controller](https://docs.subminer.moe/controller)                  | Select, look up, and mine words without a mouse.                      |
 | [Subtitle sidebar](https://docs.subminer.moe/subtitle-sidebar)                                                          | Reread the transcript, jump to a line, or copy a selection.           |
 | [Jimaku](https://docs.subminer.moe/jimaku-integration) and [TsukiHime](https://docs.subminer.moe/tsukihime-integration) | Find and load subtitles during playback.                              |

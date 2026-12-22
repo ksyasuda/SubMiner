@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { parseArgs } from './cli/args';
 import { DEFAULT_CONFIG } from './config/definitions';
 import { readConfiguredWindowsMpvLaunch } from './main-entry-launch-config';
 import {
@@ -25,6 +26,7 @@ import {
   resolveLinuxPasswordStoreValue,
   spawnDetachedApp,
 } from './main-entry-runtime';
+import { shouldOpenDesktopHome } from './main/runtime/startup-mode-flags';
 
 test('spawnDetachedApp survives a failed spawn of the detached app', () => {
   const child = Object.assign(new EventEmitter(), { unref: () => {} });
@@ -44,7 +46,7 @@ test('spawnDetachedApp survives a failed spawn of the detached app', () => {
   assert.equal(logged.length, 1);
 });
 
-test('normalizeStartupArgv defaults no-arg startup to --start --background on non-Windows', () => {
+test('normalizeStartupArgv defaults no-arg startup to --start --background', () => {
   const originalPlatform = process.platform;
   try {
     Object.defineProperty(process, 'platform', { value: 'linux', configurable: true });
@@ -72,12 +74,14 @@ test('normalizeStartupArgv defaults no-arg startup to --start --background on no
   }
 });
 
-test('normalizeStartupArgv defaults no-arg Windows startup to --start only', () => {
+test('a Windows launch without arguments opens Home', () => {
   const originalPlatform = process.platform;
   try {
     Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
 
-    assert.deepEqual(normalizeStartupArgv(['SubMiner.exe'], {}), ['SubMiner.exe', '--start']);
+    const argv = normalizeStartupArgv(['SubMiner.exe'], {});
+    assert.deepEqual(argv, ['SubMiner.exe', '--start', '--background']);
+    assert.equal(shouldOpenDesktopHome(parseArgs(argv)), true);
   } finally {
     Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true });
   }

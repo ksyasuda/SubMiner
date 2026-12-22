@@ -2,7 +2,6 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DefaultTheme, HeadConfig, TransformContext, UserConfig } from 'vitepress';
-import { currentGuides } from './stable-pages';
 
 const DOCS_HOSTNAME = 'https://docs.subminer.moe';
 const PLAUSIBLE_PROXY_HOSTNAME = 'https://worker.sudacode.com';
@@ -152,8 +151,7 @@ function sitemapUrlToPage(url: string): string {
 // Production renders untracked snapshots. Look up each page in its source history.
 function lastModifiedFor(url: string): string | undefined {
   const page = sitemapUrlToPage(url);
-  const ref =
-    currentGuides.has(page) || !docsVersion || docsVersion === 'main' ? 'HEAD' : docsVersion;
+  const ref = !docsVersion || docsVersion === 'main' ? 'HEAD' : docsVersion;
   // The versions list is generated from tags and changes with each stable release.
   const paths = page === 'versions.md' ? [] : [page];
   const result = spawnSync('git', ['log', '-1', '--format=%cI', ref, '--', ...paths], {
@@ -197,6 +195,7 @@ const sidebar: DefaultTheme.SidebarItem[] = [
       { text: 'Installation', link: '/installation' },
       { text: 'Your First Card', link: '/first-card' },
       { text: 'Everyday Usage', link: '/usage' },
+      { text: 'Home & Local Library', link: '/home' },
     ],
   },
   {

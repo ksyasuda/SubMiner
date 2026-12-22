@@ -12,14 +12,14 @@ If your anime lives on a [Jellyfin](https://jellyfin.org) server, SubMiner can a
 You need a Jellyfin server (Jellyfin 12 is supported) and your username and password.
 
 1. Start SubMiner and leave it in the system tray.
-2. Choose **Set up Jellyfin** on [Home](/usage#desktop-home), click **Configure Jellyfin** in the tray menu or run `subminer jellyfin`.
+2. Choose **Set up Jellyfin** on [Home](/home), click **Configure Jellyfin** in the tray menu or run `subminer jellyfin`.
 3. Enter the **Server URL** (for example `http://127.0.0.1:8096`), **Username**, and **Password**, then click **Login**.
 
 SubMiner saves a session token for the server you signed into and turns the integration on. Reopen the same window to switch servers or log out. If an older login has no recorded server and no recent server history, sign in again to connect it to your server.
 
 ## Jellyfin Web in Home
 
-After you sign in through SubMiner, [Home](/usage#desktop-home) shows unfinished videos, next episodes and suggestions from your account. Select a **Jellyfin** poster for series or movie details. Use **Play** or **Resume** on Home to launch mpv directly, even with casting off. A new series starts with its first regular episode.
+After you sign in through SubMiner, [Home](/home) shows unfinished videos, next episodes and suggestions from your account. Select a **Jellyfin** poster for series or movie details. Use **Play** or **Resume** on Home to launch mpv directly, even with casting off. A new series starts with its first regular episode.
 
 Home combines local and Jellyfin series when their titles and premiere years match. The most recent playback takes priority. For **Next Up**, Home checks the series and recently played episodes for a playback date. If either premiere year is missing, you may see both copies. Include the year in the local folder name, such as `Shōgun (2024)`, to distinguish remakes.
 

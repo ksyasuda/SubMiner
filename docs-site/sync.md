@@ -20,7 +20,7 @@ subminer sync --ui                       # open the sync window
 
 Repeated syncs merge the same sessions without double-counting. Watched and unwatched marks sync along with library grouping choices such as **Move to Another Anime…**. The most recent choice wins. `--push` and `--pull` do not delete anything on the receiving side.
 
-**Currently Watching** removals and Undo sync with your history. The most recent choice wins. A new playback session brings the show back on the other computer once that session finishes and syncs. Add your library folders on each computer. If the paths differ, Home looks for a unique local match by title, season and episode. The folder index stays local.
+**Currently Watching** removals and Undo in [Home](/home) sync with your history. The most recent choice wins. A new playback session brings the show back on the other computer once that session finishes and syncs. Add your library folders on each computer. If the paths differ, Home looks for a unique local match by title, season and episode. The folder index stays local.
 
 Before a command-line sync, close SubMiner on both machines and stop the stats server with `subminer stats -s`, or pass `--force`. The sync window does not need this. It syncs while SubMiner and playback are running, and skips the session in progress until it finishes.
 

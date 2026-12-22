@@ -22,12 +22,12 @@ hero:
 
 features:
   - icon:
-      src: /assets/mpv.svg
-      alt: mpv icon
-    title: Built for mpv
-    details: Open a video with SubMiner or connect to your existing mpv setup. Use the mouse, keyboard, or a controller.
-    link: /usage
-    linkText: How it works
+      src: /assets/library.svg
+      alt: Video library icon
+    title: Home & Local Library
+    details: Browse your video folders and resume shows where you left off. Play them in mpv with your existing setup.
+    link: /home
+    linkText: Explore Home
   - icon:
       src: /assets/yomitan-icon.svg
       alt: Yomitan logo

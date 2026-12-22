@@ -62,8 +62,9 @@ Read when: preparing, tagging, publishing or repairing a release
    [public docs checks](./workflow/verification.md#default-handoff-gate) and
    [local versioned build](./workflow/documentation.md#publishing-between-releases) with archive credentials unset.
 3. Review the diff. For an authorized release, commit the preparation, tag that
-   commit with `git tag v<version>`, then push the commit and that tag. Stop on
-   failed gates, unexpected changes, missing outputs or version mismatches.
+   commit with `git tag v<version>`, then push both together with
+   `git push --atomic origin main v<version>`. The stable docs follow the tag.
+   Stop on failed gates, unexpected changes, missing outputs or version mismatches.
 4. Check the shared quality gate, platform packages, publication and
    [release assets](./workflow/packaging.md). Only stable releases trigger AUR
    publication and stable tag docs deployment. Check Docs Pages separately.

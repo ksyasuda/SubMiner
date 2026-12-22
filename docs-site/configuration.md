@@ -41,7 +41,7 @@ A syntax error in the file stops startup with a message that names the file. A v
 
 ## Settings {#settings}
 
-Choose **Settings** in [Home](/usage#desktop-home) to open it in a tab. To open a separate window, use the tray menu, `subminer settings`, or the app's `--settings` flag. Options are grouped by task (Appearance, Behavior, Mining & Anki, Input, Integrations, Tracking & App, Advanced) and each field saves to its normal `config.jsonc` path.
+Choose **Settings** in [Home](/home) to open it in a tab. To open a separate window, use the tray menu, `subminer settings`, or the app's `--settings` flag. Options are grouped by task (Appearance, Behavior, Mining & Anki, Input, Integrations, Tracking & App, Advanced) and each field saves to its normal `config.jsonc` path.
 
 - Saving keeps your comments, trailing commas, and unrelated keys. Resetting a field removes its key so the default applies.
 - Each field is tagged **Live** or **Restart**. After saving, a banner lists any sections that need a restart.
@@ -499,7 +499,7 @@ Subtitle search that needs no account or key. It does need `xz` on your `PATH`. 
 
 ### TMDB
 
-Posters, synopses and grouping for live-action titles in the Stats [Library](/immersion-tracking), plus missing episode names for anime and live action in [Home](/usage#build-a-local-library). Release builds include a TMDB key, so you only need your own to use your own quota or when running from source. Get one free under **Settings > API** on [themoviedb.org](https://www.themoviedb.org/settings/api). Either the API key or the read access token works.
+Posters, synopses and grouping for live-action titles in the Stats [Library](/immersion-tracking), plus missing episode names for anime and live action in [Home](/home#build-a-local-library). Release builds include a TMDB key, so you only need your own to use your own quota or when running from source. Get one free under **Settings > API** on [themoviedb.org](https://www.themoviedb.org/settings/api). Either the API key or the read access token works.
 
 | Key                  | Default | What it does                                               |
 | -------------------- | ------- | ---------------------------------------------------------- |

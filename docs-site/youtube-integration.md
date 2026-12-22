@@ -49,7 +49,7 @@ Whisper uses the model and tools from [Japanese subtitle generation](/subtitle-g
 
 ## Browse YouTube in SubMiner
 
-Select **YouTube** in [Desktop Home](/usage#desktop-home) to browse in the same window. For a separate window, run `subminer youtube` (or `subminer yt`) or choose **Browse YouTube** from the tray. Both share your sign-in across restarts. Videos you pick play in mpv with the same subtitle setup as above, and SubMiner starts mpv if it is not running.
+Select **YouTube** in [Desktop Home](/home) to browse in the same window. For a separate window, run `subminer youtube` (or `subminer yt`) or choose **Browse YouTube** from the tray. Both share your sign-in across restarts. Videos you pick play in mpv with the same subtitle setup as above, and SubMiner starts mpv if it is not running.
 
 If YouTube redirects straight to a video before the first page loads, SubMiner sends it to mpv. Select **Browse YouTube** to return to browsing.
 
