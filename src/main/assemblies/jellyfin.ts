@@ -88,7 +88,7 @@ export interface JellyfinAssemblyDeps {
     | 'jellyfinRemoteSession'
     | 'jellyfinSetupWindow'
   >;
-  configService: Pick<ConfigService, 'getConfig' | 'patchRawConfig'>;
+  configService: Pick<ConfigService, 'getConfig' | 'getRawConfig' | 'patchRawConfig'>;
   jellyfinTokenStore: JellyfinTokenStore;
   logger: Pick<Logger, 'info' | 'warn' | 'debug' | 'error'>;
   defaultMpvLogPath: string;
@@ -319,6 +319,7 @@ export function createJellyfinAssembly(deps: JellyfinAssemblyDeps) {
       logDebug: (message, error) => logger.debug(message, error),
     },
     handleJellyfinAuthCommandsMainDeps: {
+      getRawConfig: () => configService.getRawConfig(),
       patchRawConfig: (patch) => {
         configService.patchRawConfig(patch);
         deps.refreshTrayMenu();
@@ -411,6 +412,7 @@ export function createJellyfinAssembly(deps: JellyfinAssemblyDeps) {
         persistJellyfinAuthSession({
           session,
           clientInfo,
+          rawConfig: configService.getRawConfig(),
           existingRecentServers: configService.getConfig().jellyfin.recentServers || [],
           saveStoredSession: (storedSession) => jellyfinTokenStore.saveSession(storedSession),
           patchRawConfig: (patch) => {
