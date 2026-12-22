@@ -93,6 +93,7 @@ export function createLaunchMpvIdleForJellyfinPlaybackHandler(deps: LaunchMpvFor
       ...buildMpvLaunchModeArgs(deps.getLaunchMode()),
       ...(runtimePluginEntrypoint ? [`--script=${runtimePluginEntrypoint}`] : []),
       '--idle=yes',
+      ...(deps.platform === 'win32' ? ['--force-window=immediate'] : []),
       scriptOpts,
       ...(defaultMpvLogPath ? [`--log-file=${defaultMpvLogPath}`] : []),
       `--input-ipc-server=${socketPath}`,

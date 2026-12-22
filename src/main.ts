@@ -1190,6 +1190,7 @@ const plugins = createPluginsAssembly({
 
 const jellyfin = createJellyfinAssembly({
   appState,
+  userDataPath: USER_DATA_PATH,
   configService,
   jellyfinTokenStore,
   logger,

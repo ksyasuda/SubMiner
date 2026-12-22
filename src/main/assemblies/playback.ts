@@ -162,6 +162,7 @@ export interface PlaybackAssemblyDeps {
     | 'reportJellyfinRemoteProgress'
     | 'getActivePlayback'
     | 'handleMediaPathLoaded'
+    | 'handleTrackListChange'
     | 'handlePlaybackTimePos'
     | 'startJellyfinRemoteSession'
   >;
@@ -885,6 +886,7 @@ export function createPlaybackAssembly(deps: PlaybackAssemblyDeps) {
         secondarySubtitleTrackController.handleDelayChange(delay);
       },
       onSubtitleTrackListChange: (trackList) => {
+        jellyfin.handleTrackListChange(trackList);
         const diagnostics = buildSubtitleTrackDiagnostics(
           lastObservedPrimarySubtitleTrackId,
           trackList,

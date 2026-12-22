@@ -57,6 +57,7 @@ test('createLaunchMpvIdleForJellyfinPlaybackHandler builds expected mpv args', (
   assert.equal(spawnedArgs.length, 1);
   assert.ok(spawnedArgs[0]!.includes('--window-maximized=yes'));
   assert.ok(spawnedArgs[0]!.includes('--idle=yes'));
+  assert.ok(!spawnedArgs[0]!.includes('--force-window=immediate'));
   assert.ok(
     spawnedArgs[0]!.includes(
       '--script=/Applications/SubMiner.app/Contents/Resources/plugin/subminer/main.lua',
@@ -154,6 +155,8 @@ test('Jellyfin detects portable plugins beside the executable selected for launc
     assert.equal(resolutions, 1, source);
     assert.equal(spawned.length, 1);
     assert.equal(spawned[0]!.executable, mpvPath);
+    assert.ok(spawned[0]!.args.includes('--idle=yes'));
+    assert.ok(spawned[0]!.args.includes('--force-window=immediate'));
     assert.equal(
       spawned[0]!.args.some((arg) => arg.startsWith('--script=')),
       false,

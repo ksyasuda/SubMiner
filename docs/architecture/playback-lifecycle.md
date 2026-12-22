@@ -3,7 +3,7 @@
 # Playback lifecycle
 
 Status: active
-Last verified: 2026-12-15
+Last verified: 2026-12-21
 Owner: Kyle Yasuda
 Read when: tracing the launcher handoff, app lifecycle, or subtitle prefetch
 
@@ -59,6 +59,14 @@ The sockets in this flow are described in [IPC + runtime contracts](../../docs-s
 6. On quit, unload plugins before their dependencies. Cleanup closes windows, shortcuts, watchers, sockets, and integration services and flushes immersion writes to SQLite.
 
 ## Jellyfin playlist handoff
+
+On Windows, Jellyfin starts idle mpv with `--force-window=immediate`. Keep
+`windowsHide` off for the interactive player so Windows can show its first window.
+
+The [Jellyfin subtitle cache](../../src/main/runtime/jellyfin-subtitle-cache-io.ts)
+keeps downloads under the profile's `jellyfin-subtitles/` directory. The next
+preload and app shutdown prune unused tracks. Keep every external track in mpv's
+last reported track list, including unselected tracks, because mpv can outlive SubMiner.
 
 [Playlist setup](../../src/main/runtime/jellyfin-episode-playlist.ts) waits for the first
 `time-pos` before inserting neighboring episodes. mpv starts them itself.

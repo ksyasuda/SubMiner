@@ -91,10 +91,10 @@ export function spawnMpvProcess(
   env: NodeJS.ProcessEnv = process.env,
 ): ReturnType<typeof spawn> {
   const forceX11 = shouldForceX11WaylandSession(env);
+  // windowsHide can suppress the interactive player's first ShowWindow call.
   return spawn(executablePath, forceX11 ? [...args, ...MPV_X11_BACKEND_ARGS] : args, {
     detached: true,
     stdio: 'ignore',
-    windowsHide: true,
     env: forceX11 ? applyX11EnvOverrides({ ...env }) : env,
   });
 }

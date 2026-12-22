@@ -1,4 +1,5 @@
 import type { SubtitlePrefetchInitController } from './subtitle-prefetch-init';
+import { isMissingJellyfinSubtitle } from './jellyfin-subtitle-cache-io';
 import { buildSubtitleSidebarSourceKey } from './subtitle-prefetch-source';
 
 type MpvSubtitleTrackLike = {
@@ -105,25 +106,22 @@ export function createResolveActiveSubtitleSidebarSourceHandler(deps: {
       typeof input.currentExternalFilenameRaw === 'string'
         ? input.currentExternalFilenameRaw.trim()
         : '';
-    if (currentExternalFilename) {
-      return { path: currentExternalFilename, sourceKey: currentExternalFilename };
-    }
-
     const track = getActiveSubtitleTrack(
       input.currentTrackRaw,
       input.trackListRaw,
       input.sidRaw,
       input.allowSelectedFallback !== false,
     );
+    const externalFilename =
+      currentExternalFilename ||
+      (typeof track?.['external-filename'] === 'string' ? track['external-filename'].trim() : '');
+    if (externalFilename) {
+      if (isMissingJellyfinSubtitle(externalFilename)) return null;
+      return { path: externalFilename, sourceKey: externalFilename };
+    }
     if (!track) {
       deps.logDebug?.('[subtitle-prefetch] no active subtitle track selected yet');
       return null;
-    }
-
-    const externalFilename =
-      typeof track['external-filename'] === 'string' ? track['external-filename'].trim() : '';
-    if (externalFilename) {
-      return { path: externalFilename, sourceKey: externalFilename };
     }
 
     // Network-mounted files extract like local ones: demuxing reads the whole

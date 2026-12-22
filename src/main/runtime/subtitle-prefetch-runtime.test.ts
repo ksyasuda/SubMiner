@@ -5,6 +5,28 @@ import {
   createResolveActiveSubtitleSidebarSourceHandler,
 } from './subtitle-prefetch-runtime';
 
+test('a missing Jellyfin cache file is unavailable to both primary and secondary readers', async () => {
+  const resolveSource = createResolveActiveSubtitleSidebarSourceHandler({
+    getFfmpegPath: () => 'ffmpeg',
+    extractInternalSubtitleTrack: async () => {
+      throw new Error('unexpected extraction');
+    },
+  });
+  const missing = String.raw`C:\Temp\subminer-jellyfin-subtitles-1wX5KS\track-3.ass`;
+  for (const currentExternalFilenameRaw of [missing, null]) {
+    assert.equal(
+      await resolveSource({
+        currentExternalFilenameRaw,
+        currentTrackRaw: null,
+        trackListRaw: [{ type: 'sub', id: 3, 'external-filename': missing }],
+        sidRaw: 3,
+        videoPath: 'https://example.test/video',
+      }),
+      null,
+    );
+  }
+});
+
 test('subtitle prefetch runtime resolves direct external subtitle sources first', async () => {
   const resolveSource = createResolveActiveSubtitleSidebarSourceHandler({
     getFfmpegPath: () => 'ffmpeg',
