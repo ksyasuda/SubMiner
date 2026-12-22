@@ -8,12 +8,18 @@ import { createAnkiWorkerService } from '../vendor/hachidori/extension/anki-work
 // covers the scope ("model"); other scopes take its checked path.
 const DUPLICATE_SCOPES = ['model', 'deck'];
 
-async function mine({ proxy = true, audioFails = false, duplicateScope = 'model' } = {}) {
+async function mine({
+  proxy = true,
+  audioFails = false,
+  duplicateScope = 'model',
+  duplicateBehavior = 'prevent',
+} = {}) {
   const events: string[] = [];
   const filename = `hachidori_${'a'.repeat(64)}.mp3`;
   let fields: Record<string, string> = {};
   let initialAudio = '';
   let stored = false;
+  let duplicateNoteIds: unknown;
   const gateway = createAnkiGateway({
     readSubminerProxyUrl: async () => (proxy ? 'http://127.0.0.1:8766' : null),
     fetch: async (_url: string, options: RequestInit) => {
@@ -42,6 +48,7 @@ async function mine({ proxy = true, audioFails = false, duplicateScope = 'model'
           result = filename;
           break;
         case 'addNote':
+          duplicateNoteIds = params.subminerDuplicateNoteIds;
           fields = { ...params.note.fields };
           if (fields.ExpressionAudio)
             assert.ok(stored, 'audio must exist before the note references it');
@@ -87,7 +94,7 @@ async function mine({ proxy = true, audioFails = false, duplicateScope = 'model'
             tags: [],
             fields: {},
             duplicateScope,
-            duplicateBehavior: 'prevent',
+            duplicateBehavior,
             captureScreenshot: false,
             fieldTemplates: {
               Expression: { value: '{expression}', overwriteMode: 'overwrite' },
@@ -112,7 +119,11 @@ async function mine({ proxy = true, audioFails = false, duplicateScope = 'model'
       }
       return { fields: { Expression: '猫', ExpressionAudio: message.audio ?? '' }, media: [] };
     },
-    duplicateIndex: { source: async () => null, recordWrite: async () => {} },
+    duplicateIndex: {
+      source: async () => (duplicateBehavior === 'new' ? {} : null),
+      lookup: async () => ({ noteIds: [7, 9], mature: false }),
+      recordWrite: async () => {},
+    },
   });
   const status = await service.status();
   assert.equal(status.available, true, status.error);
@@ -121,7 +132,7 @@ async function mine({ proxy = true, audioFails = false, duplicateScope = 'model'
     generation: 1,
     term: { expression: '猫', reading: 'ねこ' },
   });
-  return { result, initialAudio, fields, events, filename };
+  return { result, initialAudio, fields, events, filename, duplicateNoteIds };
 }
 
 for (const duplicateScope of DUPLICATE_SCOPES) {
@@ -139,6 +150,14 @@ for (const duplicateScope of DUPLICATE_SCOPES) {
     assert.equal(value.initialAudio, '');
     assert.equal(value.events.filter((event) => event === 'pronunciation').length, 1);
     assert.equal(value.events.includes('updateNoteFields'), false);
+  });
+}
+
+for (const duplicateScope of DUPLICATE_SCOPES) {
+  test(`SubMiner receives the duplicates Hachidori found for field grouping (${duplicateScope} scope)`, async () => {
+    const value = await mine({ duplicateScope, duplicateBehavior: 'new' });
+    assert.equal(value.result.state, 'added');
+    assert.deepEqual(value.duplicateNoteIds, [7, 9]);
   });
 }
 
