@@ -548,9 +548,6 @@ export class AnkiIntegration {
       trackAddedDuplicateNoteIds: (noteId, duplicateNoteIds) => {
         this.trackDuplicateNoteIdsForNote(noteId, duplicateNoteIds);
       },
-      getDeck: () => this.config.deck,
-      findNotes: async (query, options) =>
-        (await this.client.findNotes(query, options)) as number[],
       notifyUnavailable: (message) => this.showStatusNotification(message),
       logInfo: (message, ...args) => log.info(message, ...args),
       logWarn: (message, ...args) => log.warn(message, ...args),

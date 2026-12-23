@@ -22,17 +22,34 @@ export interface AnkiConnectProxyServerDeps {
   /** Called once SubMiner is done with an added note: after enrichment, or right away when it is off. */
   onCardsReady?: (noteIds: number[]) => void;
   trackAddedDuplicateNoteIds?: (noteId: number, duplicateNoteIds: number[]) => void;
-  getDeck?: () => string | undefined;
-  findNotes?: (
-    query: string,
-    options?: {
-      maxRetries?: number;
-    },
-  ) => Promise<number[]>;
   logInfo: (message: string, ...args: unknown[]) => void;
   logWarn: (message: string, ...args: unknown[]) => void;
   logError: (message: string, ...args: unknown[]) => void;
   notifyUnavailable?: (message: string) => void;
+}
+
+// Room for several base64 screenshots and clips in one `multi` request.
+const DEFAULT_MAX_REQUEST_BYTES = 64 * 1024 * 1024;
+
+const EXTENSION_ORIGIN = /^(?:chrome|moz|safari-web)-extension:\/\/[^/]+$/;
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+class RequestTooLargeError extends Error {}
+
+/**
+ * Whether a browser page with this Origin may use the proxy: dictionary extensions and pages
+ * served from this computer, as in AnkiConnect's defaults. Forwarded requests carry no Origin,
+ * so AnkiConnect cannot check it. Sandboxed and file:// pages send "null", which any website can
+ * produce, so it is rejected.
+ */
+function isTrustedOrigin(origin: string): boolean {
+  if (EXTENSION_ORIGIN.test(origin)) return true;
+  try {
+    const { protocol, hostname } = new URL(origin);
+    return (protocol === 'http:' || protocol === 'https:') && LOOPBACK_HOSTS.has(hostname);
+  } catch {
+    return false;
+  }
 }
 
 export class AnkiConnectProxyServer {
@@ -46,7 +63,10 @@ export class AnkiConnectProxyServer {
   private resolveReady: (() => void) | null = null;
   private rejectReady: ((error: Error) => void) | null = null;
 
-  constructor(private readonly deps: AnkiConnectProxyServerDeps) {
+  constructor(
+    private readonly deps: AnkiConnectProxyServerDeps,
+    private readonly maxRequestBytes = DEFAULT_MAX_REQUEST_BYTES,
+  ) {
     this.client = axios.create({
       timeout: 15000,
       validateStatus: () => true,
@@ -81,7 +101,9 @@ export class AnkiConnectProxyServer {
     });
 
     this.server = http.createServer((req, res) => {
-      void this.handleRequest(req, res, options.upstreamUrl);
+      this.handleRequest(req, res, options.upstreamUrl).catch((error) =>
+        this.handleRequestFailure(req, res, error as Error),
+      );
     });
 
     const server = this.server;
@@ -159,7 +181,14 @@ export class AnkiConnectProxyServer {
     res: ServerResponse<IncomingMessage>,
     upstreamUrl: string,
   ): Promise<void> {
-    this.setCorsHeaders(res);
+    const origin = req.headers.origin;
+    if (origin !== undefined && !isTrustedOrigin(origin)) {
+      this.deps.logWarn(`[anki-proxy] Blocked a request from ${origin}`);
+      res.statusCode = 403;
+      res.end('Forbidden');
+      return;
+    }
+    this.setCorsHeaders(res, origin);
 
     if (req.method === 'OPTIONS') {
       res.statusCode = 204;
@@ -173,6 +202,14 @@ export class AnkiConnectProxyServer {
       return;
     }
 
+    const targetUrl = new URL(req.url || '/', upstreamUrl);
+    if (targetUrl.origin !== new URL(upstreamUrl).origin) {
+      // `//other-host/` and absolute request targets would make the proxy fetch another server.
+      res.statusCode = 400;
+      res.end('Bad Request');
+      return;
+    }
+
     let rawBody: Buffer = Buffer.alloc(0);
     if (req.method === 'POST') {
       rawBody = await this.readRequestBody(req);
@@ -183,44 +220,58 @@ export class AnkiConnectProxyServer {
       requestJson = this.tryParseJson(rawBody);
     }
 
-    try {
-      const forwardedBody =
-        req.method === 'POST' ? this.getForwardRequestBody(rawBody, requestJson) : rawBody;
-      const targetUrl = new URL(req.url || '/', upstreamUrl).toString();
-      const contentType =
-        typeof req.headers['content-type'] === 'string'
-          ? req.headers['content-type']
-          : 'application/json';
-      const action = requestJson?.action;
-      const provenance =
-        typeof action === 'string' &&
-        ['addNote', 'addNotes', 'multi', 'updateNoteFields'].includes(action)
-          ? (this.deps.captureMiningProvenance?.() ?? null)
-          : null;
-      const upstreamResponse = await this.client.request<ArrayBuffer>({
-        url: targetUrl,
-        method: req.method,
-        data: req.method === 'POST' ? forwardedBody : undefined,
-        headers: {
-          'content-type': contentType,
-        },
-      });
+    const forwardedBody =
+      req.method === 'POST' ? this.getForwardRequestBody(rawBody, requestJson) : rawBody;
+    const contentType =
+      typeof req.headers['content-type'] === 'string'
+        ? req.headers['content-type']
+        : 'application/json';
+    const action = requestJson?.action;
+    const provenance =
+      typeof action === 'string' &&
+      ['addNote', 'addNotes', 'multi', 'updateNoteFields'].includes(action)
+        ? (this.deps.captureMiningProvenance?.() ?? null)
+        : null;
+    const upstreamResponse = await this.client.request<ArrayBuffer>({
+      url: targetUrl.toString(),
+      method: req.method,
+      data: req.method === 'POST' ? forwardedBody : undefined,
+      headers: {
+        'content-type': contentType,
+      },
+    });
 
-      const responseBody: Buffer = Buffer.isBuffer(upstreamResponse.data)
-        ? upstreamResponse.data
-        : Buffer.from(new Uint8Array(upstreamResponse.data));
-      this.copyUpstreamHeaders(res, upstreamResponse.headers as Record<string, unknown>);
-      res.statusCode = upstreamResponse.status;
-      res.end(responseBody);
+    const responseBody: Buffer = Buffer.isBuffer(upstreamResponse.data)
+      ? upstreamResponse.data
+      : Buffer.from(new Uint8Array(upstreamResponse.data));
+    this.copyUpstreamHeaders(res, upstreamResponse.headers as Record<string, unknown>);
+    res.statusCode = upstreamResponse.status;
+    res.end(responseBody);
 
-      if (req.method === 'POST') {
-        this.maybeEnqueueFromRequest(requestJson, responseBody, provenance);
-      }
-    } catch (error) {
-      this.deps.logWarn('[anki-proxy] Failed to forward request:', (error as Error).message);
-      res.statusCode = 502;
-      res.end('Bad Gateway');
+    if (req.method === 'POST') {
+      this.maybeEnqueueFromRequest(requestJson, responseBody, provenance);
     }
+  }
+
+  private handleRequestFailure(
+    req: IncomingMessage,
+    res: ServerResponse<IncomingMessage>,
+    error: Error,
+  ): void {
+    const tooLarge = error instanceof RequestTooLargeError;
+    this.deps.logWarn(
+      tooLarge ? '[anki-proxy] Rejected request:' : '[anki-proxy] Failed to forward request:',
+      error.message,
+    );
+    if (res.headersSent) return;
+    if (tooLarge) {
+      // The rest of the body is still arriving; answer, then drop the connection.
+      res.writeHead(413, { connection: 'close' });
+      res.end('Payload Too Large', () => req.destroy());
+      return;
+    }
+    res.statusCode = 502;
+    res.end('Bad Gateway');
   }
 
   private maybeEnqueueFromRequest(
@@ -267,8 +318,6 @@ export class AnkiConnectProxyServer {
     if (action !== 'addNote' && action !== 'addNotes' && action !== 'multi') {
       return;
     }
-    const shouldFallbackToLatestAdded = this.requestIncludesAddAction(action, requestJson);
-
     const parsedResponse = this.tryParseJsonValue(responseBody);
     if (parsedResponse === null || parsedResponse === undefined) {
       return;
@@ -303,11 +352,6 @@ export class AnkiConnectProxyServer {
     }
     this.deps.onNotesAdded?.(noteIds, provenance);
     this.maybeTrackDuplicateNoteIds(requestJson, action, responseResult);
-    if (noteIds.length === 0 && shouldFallbackToLatestAdded) {
-      void this.enqueueMostRecentAddedNote();
-      return;
-    }
-
     this.enqueueNotes(noteIds);
   }
 
@@ -391,55 +435,6 @@ export class AnkiConnectProxyServer {
         }),
       ),
     ].sort((left, right) => left - right);
-  }
-
-  private requestIncludesAddAction(action: string, requestJson: Record<string, unknown>): boolean {
-    if (action === 'addNote' || action === 'addNotes') {
-      return true;
-    }
-    if (action !== 'multi') {
-      return false;
-    }
-    const params =
-      requestJson.params && typeof requestJson.params === 'object'
-        ? (requestJson.params as Record<string, unknown>)
-        : null;
-    const actions = Array.isArray(params?.actions) ? params.actions : [];
-    if (actions.length === 0) {
-      return false;
-    }
-    return actions.some((entry) => {
-      if (!entry || typeof entry !== 'object') return false;
-      const actionName = (entry as Record<string, unknown>).action;
-      return actionName === 'addNote' || actionName === 'addNotes';
-    });
-  }
-
-  private async enqueueMostRecentAddedNote(): Promise<void> {
-    const findNotes = this.deps.findNotes;
-    if (!findNotes) {
-      return;
-    }
-
-    try {
-      const deck = this.deps.getDeck ? this.deps.getDeck() : undefined;
-      const escapedDeck = deck ? deck.replace(/"/g, '\\"') : undefined;
-      const query = escapedDeck ? `"deck:${escapedDeck}" added:1` : 'added:1';
-      const noteIds = await findNotes(query, { maxRetries: 0 });
-      if (!noteIds || noteIds.length === 0) {
-        return;
-      }
-      const latestNoteId = Math.max(...noteIds);
-      this.deps.logInfo(
-        `[anki-proxy] Falling back to latest added note ${latestNoteId} (response did not include note IDs)`,
-      );
-      this.enqueueNotes([latestNoteId]);
-    } catch (error) {
-      this.deps.logWarn(
-        '[anki-proxy] Failed latest-note fallback lookup:',
-        (error as Error).message,
-      );
-    }
   }
 
   private collectNoteIdsForAction(action: string, result: unknown): number[] {
@@ -582,12 +577,25 @@ export class AnkiConnectProxyServer {
     })();
   }
 
-  private async readRequestBody(req: IncomingMessage): Promise<Buffer> {
-    const chunks: Buffer[] = [];
-    for await (const chunk of req) {
-      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-    }
-    return Buffer.concat(chunks);
+  private readRequestBody(req: IncomingMessage): Promise<Buffer> {
+    return new Promise((resolve, reject) => {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      req.on('data', (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > this.maxRequestBytes) {
+          req.pause();
+          req.removeAllListeners('data');
+          chunks.length = 0;
+          reject(new RequestTooLargeError(`body is larger than ${this.maxRequestBytes} bytes`));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      req.on('end', () => resolve(Buffer.concat(chunks)));
+      req.on('error', reject);
+      req.on('close', () => reject(new Error('client disconnected before sending the request')));
+    });
   }
 
   private tryParseJson(rawBody: Buffer): Record<string, unknown> | null {
@@ -628,8 +636,10 @@ export class AnkiConnectProxyServer {
     return envelope.result;
   }
 
-  private setCorsHeaders(res: ServerResponse<IncomingMessage>): void {
-    res.setHeader('Access-Control-Allow-Origin', '*');
+  private setCorsHeaders(res: ServerResponse<IncomingMessage>, origin: string | undefined): void {
+    res.setHeader('Vary', 'Origin');
+    if (origin === undefined) return;
+    res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
     res.setHeader('Access-Control-Allow-Methods', 'POST, GET, OPTIONS');
   }
@@ -642,7 +652,9 @@ export class AnkiConnectProxyServer {
       if (value === undefined) {
         continue;
       }
-      if (key.toLowerCase() === 'content-length') {
+      const name = key.toLowerCase();
+      // CORS headers answer the proxy's own Origin check, not AnkiConnect's view of the request.
+      if (name === 'content-length' || name === 'vary' || name.startsWith('access-control-')) {
         continue;
       }
       if (Array.isArray(value)) {
