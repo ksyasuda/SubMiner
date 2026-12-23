@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import fs from 'node:fs';
+import net, { type AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
-import { injectTexthookerBootstrapHtml, type TexthookerBootstrapSettings } from './texthooker';
+import {
+  injectTexthookerBootstrapHtml,
+  Texthooker,
+  type TexthookerBootstrapSettings,
+} from './texthooker';
 
 test('injectTexthookerBootstrapHtml injects websocket bootstrap before head close', () => {
   const html = '<html><head><title>Texthooker</title></head><body></body></html>';
@@ -72,4 +81,65 @@ test('injectTexthookerBootstrapHtml leaves html unchanged without websocketUrl',
   const html = '<html><head></head><body></body></html>';
 
   assert.equal(injectTexthookerBootstrapHtml(html), html);
+});
+
+/** Sends the request path exactly as written; HTTP clients would normalize `../` away. */
+async function rawGet(port: number, requestPath: string): Promise<string> {
+  const socket = net.connect(port, '127.0.0.1');
+  await once(socket, 'connect');
+  socket.write(`GET ${requestPath} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n`);
+  // Bun ignores `Connection: close` here, so the response itself has to say when it is complete.
+  let response = '';
+  for await (const chunk of socket) {
+    response += (chunk as Buffer).toString('latin1');
+    if (isCompleteResponse(response)) break;
+  }
+  return response;
+}
+
+function isCompleteResponse(response: string): boolean {
+  const headerEnd = response.indexOf('\r\n\r\n');
+  if (headerEnd === -1) return false;
+  const length = /^content-length: *(\d+)/im.exec(response.slice(0, headerEnd))?.[1];
+  const body = response.slice(headerEnd + 4);
+  return length === undefined ? body.endsWith('0\r\n\r\n') : body.length >= Number(length);
+}
+
+test('texthooker serves its own files and nothing outside its folder', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'subminer-texthooker-'));
+  const docs = path.join(root, 'docs');
+  fs.mkdirSync(path.join(docs, 'assets'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'docs-private'));
+  fs.writeFileSync(path.join(docs, 'index.html'), '<html><head></head>home</html>');
+  fs.writeFileSync(path.join(docs, 'assets', 'app.js'), 'app-code');
+  fs.writeFileSync(path.join(root, 'secret.txt'), 'top-secret');
+  fs.writeFileSync(path.join(root, 'docs-private', 'secret.txt'), 'top-secret');
+
+  const texthooker = new Texthooker(undefined, () => docs);
+  try {
+    const server = texthooker.start(0);
+    assert.ok(server);
+    if (!server.listening) await once(server, 'listening');
+    const { port } = server.address() as AddressInfo;
+
+    assert.match(await rawGet(port, '/?theme=dark'), /200 OK[\s\S]*home/);
+    assert.match(await rawGet(port, '/assets/app.js'), /200 OK[\s\S]*app-code/);
+    for (const escape of [
+      '/../secret.txt',
+      '/assets/../../secret.txt',
+      '/%2e%2e/secret.txt',
+      '/..%2fsecret.txt',
+      '/../docs-private/secret.txt',
+      `/${encodeURIComponent(path.join(root, 'secret.txt'))}`,
+      '/%zz',
+      '/%00',
+    ]) {
+      const response = await rawGet(port, escape);
+      assert.match(response, /^HTTP\/1\.1 404 /, escape);
+      assert.doesNotMatch(response, /top-secret/, escape);
+    }
+  } finally {
+    texthooker.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
