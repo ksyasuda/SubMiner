@@ -30,6 +30,14 @@
     <main>
       <section id="home">
         <div id="hero"></div>
+        <div id="loading" role="status">
+          <div class="poster"></div>
+          <p>Loading your shows…</p>
+        </div>
+        <div class="row" id="jellyfinDown" role="status" hidden>
+          <p>Can’t reach Jellyfin. Check that the server is running and you’re signed in.</p>
+          <button id="jellyfinRetry">Retry</button>
+        </div>
         <div id="start" hidden>
           <h1>Choose something to watch</h1>
           <div>

@@ -447,6 +447,42 @@ footer progress {
 #home > #jellyfin {
   margin: 24px var(--gutter) 0;
 }
+/* Holds the hero's place. The delay keeps quick starts from flashing it. */
+#loading {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  padding: var(--gutter);
+  background: var(--mantle);
+  animation: loadingIn 0.2s 0.2s backwards;
+}
+#loading .poster {
+  width: 164px;
+  animation: loadingPulse 1.6s ease-in-out infinite alternate;
+}
+#loading p {
+  font-size: 17px;
+}
+@keyframes loadingIn {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes loadingPulse {
+  to {
+    background: var(--mantle);
+  }
+}
+#jellyfinDown {
+  margin: 24px var(--gutter) 0;
+  padding: 10px 10px 10px 16px;
+  border-radius: 8px;
+  background: var(--mantle);
+}
+#jellyfinDown p {
+  margin-right: auto;
+  color: var(--peach);
+}
 #start {
   padding-top: 40px;
 }
@@ -794,7 +830,8 @@ dialog h2 {
   #hero > div {
     gap: 20px;
   }
-  #hero .poster:not(.backdrop) {
+  #hero .poster:not(.backdrop),
+  #loading .poster {
     width: 140px;
   }
   #hero h1 {
@@ -818,5 +855,8 @@ dialog h2 {
 @media (prefers-reduced-motion: reduce) {
   button {
     transition: none;
+  }
+  #loading .poster {
+    animation: none;
   }
 }

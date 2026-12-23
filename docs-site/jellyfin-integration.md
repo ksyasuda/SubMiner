@@ -23,6 +23,8 @@ After you sign in through SubMiner, [Home](/home) shows unfinished videos, next 
 
 Home combines local and Jellyfin series when their titles and premiere years match. The most recent playback takes priority. For **Next Up**, Home checks the series and recently played episodes for a playback date. If either premiere year is missing, you may see both copies. Include the year in the local folder name, such as `Shōgun (2024)`, to distinguish remakes.
 
+If Home says it can't reach Jellyfin, check that the server is running and that you're still signed in, then select **Retry**. Local titles keep working.
+
 To choose which libraries appear on Home, open **Settings > Integrations > Jellyfin > Libraries shown on Home**. Uncheck any libraries you want to hide and select **Save**. This updates Currently Watching, next episodes and suggestions right away. Clear all the checkboxes for local titles only, or use **Reset** and save to include all libraries again. The Jellyfin tab still shows your full library.
 
 To browse the full library, run `subminer app` and choose **Jellyfin**. The tab appears when the integration is enabled and a server URL is set. It loads the web app from that server when you first select it. Server URLs with a path prefix are supported.

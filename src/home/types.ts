@@ -91,7 +91,8 @@ export interface JellyfinCard {
 }
 
 export type HomeUpdate =
-  | { type: 'jellyfinCards'; cards: JellyfinCard[] }
+  // `loading` marks a cleared shelf whose first request is still running.
+  | { type: 'jellyfinCards'; cards: JellyfinCard[]; state: 'loading' | 'ready' | 'failed' }
   | { type: 'watching'; items: WatchingItem[] }
   | { type: 'episodeProgress'; changes: Map<string, EpisodeProgress | null>; reset: boolean }
   | { type: 'discover'; keys: string[] }

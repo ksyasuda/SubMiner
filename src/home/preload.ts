@@ -142,6 +142,8 @@ window.addEventListener('DOMContentLoaded', () => {
   const previous = document.querySelector<HTMLButtonElement>('#previous')!;
   const next = document.querySelector<HTMLButtonElement>('#next')!;
   let watching: WatchingItem[] = [];
+  let libraryLoading = true;
+  let jellyfinLoading = false;
   const watchCards = new Map<string, ReturnType<typeof createWatchCard>>();
   function updateArrows() {
     const end = watchList.scrollWidth - watchList.clientWidth;
@@ -321,7 +323,11 @@ window.addEventListener('DOMContentLoaded', () => {
       watchCards.delete(key);
     }
     byId('watching').hidden = keep.size < 2;
-    byId('start').hidden = keep.size > 0 || candidates.some((key) => remote.has(key));
+    // An empty Home only means something once every source has answered.
+    const empty = !keep.size && !candidates.some((key) => remote.has(key));
+    const loading = libraryLoading || jellyfinLoading;
+    byId('loading').hidden = !empty || !loading;
+    byId('start').hidden = !empty || loading;
     const setup = byId('jellyfin');
     const container = keep.size ? byId('home') : byId('browse').parentElement!;
     if (setup.parentElement !== container) container.append(setup);
@@ -856,6 +862,12 @@ window.addEventListener('DOMContentLoaded', () => {
   byId('youtubeTab').onclick = () => tab('youtube');
   byId('statsTab').onclick = () => tab('stats');
   byId('settingsTab').onclick = () => tab('settings');
+  const jellyfinRetry = document.querySelector<HTMLButtonElement>('#jellyfinRetry')!;
+  jellyfinRetry.onclick = () => {
+    // The next jellyfinCards update reports the outcome.
+    jellyfinRetry.disabled = true;
+    void send('refresh-jellyfin');
+  };
   byId('retry').onclick = () => webTab && tab(webTab);
   byId('foldersButton').onclick = () => {
     const panel = byId('preferences');
@@ -912,6 +924,9 @@ window.addEventListener('DOMContentLoaded', () => {
       localPicks = event.keys;
       combinePicks();
     } else if (event.type === 'jellyfinCards') {
+      jellyfinLoading = event.state === 'loading';
+      byId('jellyfinDown').hidden = event.state !== 'failed';
+      jellyfinRetry.disabled = false;
       const keep = new Set(event.cards.map((card) => card.key));
       for (const key of remote.keys()) {
         if (!keep.has(key)) {
@@ -1040,5 +1055,10 @@ window.addEventListener('DOMContentLoaded', () => {
   }
   void importDismissals()
     .catch(() => notice('Could not import hidden shows. Home will retry next time.'))
-    .finally(() => send('ready'));
+    .finally(async () => {
+      // Saved shows and watch history are sent before this resolves.
+      await send('ready');
+      libraryLoading = false;
+      renderWatching();
+    });
 });

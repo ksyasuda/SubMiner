@@ -59,7 +59,7 @@ test('Jellyfin suggestions survive a failed shelf and resolve series playback on
   assert.equal(await shelves.playable(key), 'pilot');
   assert.equal(shelves.details(key)?.id, 'show');
   available = false;
-  assert.deepEqual(await shelves.load(), []);
+  await assert.rejects(shelves.load(), /unavailable/);
   assert.equal(shelves.details(key), undefined);
   await assert.rejects(shelves.playable(key), /unavailable/);
 });
