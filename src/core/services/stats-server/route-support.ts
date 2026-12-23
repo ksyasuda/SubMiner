@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { extname, resolve, sep } from 'node:path';
+import { extname } from 'node:path';
 import {
   getConfiguredSentenceFieldName,
   getConfiguredTranslationFieldName,
@@ -23,6 +23,7 @@ import type {
 import type { StatsExcludedWord } from '../../../types/stats-wire.js';
 import type { ImmersionTrackerService } from '../immersion-tracker-service.js';
 import { splitSentenceSearchTerms } from '../immersion-tracker/query-lexical.js';
+import { resolveStaticPath } from '../static-path.js';
 
 const statsKnownWordsLogger = createLogger('stats:known-words');
 
@@ -335,21 +336,8 @@ export function buildAnkiNotePreview(
 }
 
 function resolveStatsStaticPath(staticDir: string, requestPath: string): string | null {
-  const normalizedPath = requestPath.replace(/^\/+/, '') || 'index.html';
-  const absoluteStaticDir = resolve(staticDir);
-  let decodedPath: string;
-  try {
-    decodedPath = decodeURIComponent(normalizedPath);
-  } catch {
-    return null;
-  }
-  const absolutePath = resolve(absoluteStaticDir, decodedPath);
-  if (
-    absolutePath !== absoluteStaticDir &&
-    !absolutePath.startsWith(`${absoluteStaticDir}${sep}`)
-  ) {
-    return null;
-  }
+  const absolutePath = resolveStaticPath(staticDir, requestPath);
+  if (!absolutePath) return null;
   if (!existsSync(absolutePath) || !statSync(absolutePath).isFile()) return null;
   return absolutePath;
 }

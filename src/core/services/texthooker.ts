@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
 import { createLogger } from '../../logger';
+import { resolveStaticPath } from './static-path';
 
 const logger = createLogger('main:texthooker');
 
@@ -86,9 +87,23 @@ export function injectTexthookerBootstrapHtml(
   return `${bootstrapStyle}${bootstrapScript}${html}`;
 }
 
+function findBundledTexthookerPath(): string | null {
+  const searchPaths = [
+    path.join(__dirname, '..', '..', '..', 'vendor', 'texthooker-ui', 'docs'),
+    path.join(process.resourcesPath, 'app', 'vendor', 'texthooker-ui', 'docs'),
+  ];
+  for (const candidate of searchPaths) {
+    if (fs.existsSync(path.join(candidate, 'index.html'))) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
 export class Texthooker {
   constructor(
     private readonly getBootstrapSettings?: () => TexthookerBootstrapSettings | undefined,
+    private readonly findTexthookerPath: () => string | null = findBundledTexthookerPath,
   ) {}
 
   private server: http.Server | null = null;
@@ -102,7 +117,7 @@ export class Texthooker {
       return this.server;
     }
 
-    const texthookerPath = this.getTexthookerPath();
+    const texthookerPath = this.findTexthookerPath();
     if (!texthookerPath) {
       logger.error('texthooker-ui not found');
       return null;
@@ -110,7 +125,12 @@ export class Texthooker {
 
     this.server = http.createServer((req, res) => {
       const urlPath = (req.url || '/').split('?')[0] ?? '/';
-      const filePath = path.join(texthookerPath, urlPath === '/' ? 'index.html' : urlPath);
+      const filePath = resolveStaticPath(texthookerPath, urlPath);
+      if (!filePath) {
+        res.writeHead(404);
+        res.end('Not found');
+        return;
+      }
 
       const ext = path.extname(filePath);
       const mimeTypes: Record<string, string> = {
@@ -159,18 +179,5 @@ export class Texthooker {
       this.server.close();
       this.server = null;
     }
-  }
-
-  private getTexthookerPath(): string | null {
-    const searchPaths = [
-      path.join(__dirname, '..', '..', '..', 'vendor', 'texthooker-ui', 'docs'),
-      path.join(process.resourcesPath, 'app', 'vendor', 'texthooker-ui', 'docs'),
-    ];
-    for (const candidate of searchPaths) {
-      if (fs.existsSync(path.join(candidate, 'index.html'))) {
-        return candidate;
-      }
-    }
-    return null;
   }
 }
