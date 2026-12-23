@@ -88,10 +88,21 @@ async function rawGet(port: number, requestPath: string): Promise<string> {
   const socket = net.connect(port, '127.0.0.1');
   await once(socket, 'connect');
   socket.write(`GET ${requestPath} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n`);
-  // Bun keeps the socket open after answering; these small responses fit in one chunk.
-  const [reply] = (await once(socket, 'data')) as [Buffer];
-  socket.destroy();
-  return reply.toString('utf8');
+  // Bun ignores `Connection: close` here, so the response itself has to say when it is complete.
+  let response = '';
+  for await (const chunk of socket) {
+    response += (chunk as Buffer).toString('latin1');
+    if (isCompleteResponse(response)) break;
+  }
+  return response;
+}
+
+function isCompleteResponse(response: string): boolean {
+  const headerEnd = response.indexOf('\r\n\r\n');
+  if (headerEnd === -1) return false;
+  const length = /^content-length: *(\d+)/im.exec(response.slice(0, headerEnd))?.[1];
+  const body = response.slice(headerEnd + 4);
+  return length === undefined ? body.endsWith('0\r\n\r\n') : body.length >= Number(length);
 }
 
 test('texthooker serves its own files and nothing outside its folder', async () => {
