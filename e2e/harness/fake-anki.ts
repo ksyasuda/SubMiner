@@ -45,6 +45,7 @@ export async function startFakeAnki(): Promise<FakeAnki> {
   const models = [FAKE_ANKI_MODEL];
   const requests: AnkiRequest[] = [];
   const addedNotes = new Map<number, Record<string, unknown>>();
+  const noteDecks = new Map<number, unknown>();
   let nextNoteId = 1000;
 
   // AnkiConnect wraps each reply, `multi` entries included, unless that request
@@ -75,6 +76,7 @@ export async function startFakeAnki(): Promise<FakeAnki> {
         const noteId = nextNoteId++;
         const note = isRecord(params.note) ? params.note : {};
         addedNotes.set(noteId, isRecord(note.fields) ? { ...note.fields } : {});
+        noteDecks.set(noteId, note.deckName);
         return noteId;
       }
       case 'updateNoteFields': {
@@ -104,8 +106,15 @@ export async function startFakeAnki(): Promise<FakeAnki> {
       }
       case 'canAddNotesWithErrorDetail':
         return Array.isArray(params.notes) ? params.notes.map(() => ({ canAdd: true })) : [];
-      case 'findNotes':
-        return [];
+      case 'findNotes': {
+        // Only the "are these notes in this deck" lookup matches; other searches find nothing.
+        const lookup = /^"deck:([^"]+)" nid:([\d,]+)$/.exec(String(params.query));
+        if (!lookup) return [];
+        return lookup[2]!
+          .split(',')
+          .map(Number)
+          .filter((id) => noteDecks.get(id) === lookup[1]);
+      }
       case 'storeMediaFile':
         return params.filename ?? null;
       default:
