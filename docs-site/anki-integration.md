@@ -68,6 +68,8 @@ Clients must send notes to the proxy (`http://127.0.0.1:8766` here), not to Anki
 - **Browser Yomitan or other clients.** Set the Anki server to the proxy URL yourself. To leave your main profile alone, create a separate Yomitan profile for SubMiner, set its Anki server (Settings, Anki) to the proxy URL, and make it active while you mine.
 - **Hachidori.** SubMiner routes Hachidori to the proxy while it is active. Keep the proxy on for screenshots and sentence audio.
 
+In a browser, only extensions and pages served from this computer (`localhost` or `127.0.0.1`) can use the proxy. Other websites get a `403`, even if you allowed them in AnkiConnect's `webCorsOriginList`. Point those sites at AnkiConnect directly.
+
 ### Hachidori settings from SubMiner
 
 With the [Hachidori backend](/dictionaries#hachidori-setup), SubMiner fills Hachidori's first Anki template from your `ankiConnect` settings on startup and whenever you open Hachidori Settings:

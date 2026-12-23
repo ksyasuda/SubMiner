@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import net from 'node:net';
 import { once } from 'node:events';
 import test from 'node:test';
 import { AnkiConnectProxyServer } from './anki-connect-proxy';
@@ -292,78 +293,35 @@ test('proxy ignores addNote when upstream response reports error', async () => {
   assert.deepEqual(processed, []);
 });
 
-test('proxy does not fallback-enqueue latest note for multi requests without add actions', async () => {
+test('proxy enriches nothing when every add in a request is rejected', async () => {
   const processed: number[] = [];
-  const findNotesQueries: string[] = [];
   const proxy = new AnkiConnectProxyServer({
     shouldAutoUpdateNewCards: () => true,
     processNewCard: async (noteId) => {
       processed.push(noteId);
     },
-    getDeck: () => 'Mining',
-    findNotes: async (query) => {
-      findNotesQueries.push(query);
-      return [999];
-    },
     logInfo: () => undefined,
     logWarn: () => undefined,
     logError: () => undefined,
   });
+  const { maybeEnqueueFromRequest } = proxy as unknown as {
+    maybeEnqueueFromRequest: (request: Record<string, unknown>, responseBody: Buffer) => void;
+  };
 
-  (
-    proxy as unknown as {
-      maybeEnqueueFromRequest: (request: Record<string, unknown>, responseBody: Buffer) => void;
-    }
-  ).maybeEnqueueFromRequest(
-    {
-      action: 'multi',
-      params: {
-        actions: [{ action: 'version' }, { action: 'deckNames' }],
-      },
-    },
-    Buffer.from(JSON.stringify({ result: [6, ['Default']], error: null }), 'utf8'),
-  );
+  for (const [request, result] of [
+    [{ action: 'addNote' }, null],
+    [{ action: 'addNotes' }, [null, null]],
+    [{ action: 'multi', params: { actions: [{ action: 'addNote' }] } }, [null]],
+  ] satisfies Array<[Record<string, unknown>, unknown]>) {
+    maybeEnqueueFromRequest.call(
+      proxy,
+      request,
+      Buffer.from(JSON.stringify({ result, error: null }), 'utf8'),
+    );
+  }
 
   await new Promise((resolve) => setTimeout(resolve, 30));
-  assert.deepEqual(findNotesQueries, []);
   assert.deepEqual(processed, []);
-});
-
-test('proxy fallback-enqueues latest note for addNote responses without note IDs and escapes deck quotes', async () => {
-  const processed: number[] = [];
-  const recordedCards: number[] = [];
-  const findNotesQueries: string[] = [];
-  const proxy = new AnkiConnectProxyServer({
-    shouldAutoUpdateNewCards: () => true,
-    processNewCard: async (noteId) => {
-      processed.push(noteId);
-    },
-    recordCardsAdded: (count) => {
-      recordedCards.push(count);
-    },
-    getDeck: () => 'My "Japanese" Deck',
-    findNotes: async (query) => {
-      findNotesQueries.push(query);
-      return [500, 501];
-    },
-    logInfo: () => undefined,
-    logWarn: () => undefined,
-    logError: () => undefined,
-  });
-
-  (
-    proxy as unknown as {
-      maybeEnqueueFromRequest: (request: Record<string, unknown>, responseBody: Buffer) => void;
-    }
-  ).maybeEnqueueFromRequest(
-    { action: 'addNote' },
-    Buffer.from(JSON.stringify({ result: 0, error: null }), 'utf8'),
-  );
-
-  await waitForCondition(() => processed.length === 1);
-  assert.deepEqual(findNotesQueries, ['"deck:My \\"Japanese\\" Deck" added:1']);
-  assert.deepEqual(processed, [501]);
-  assert.deepEqual(recordedCards, [1]);
 });
 
 test('proxy tracks duplicate note ids from addNote request metadata before enrichment', async () => {
@@ -766,4 +724,183 @@ test('proxy continues without a local listener when its address is already bound
     occupiedServer.close();
     await once(occupiedServer, 'close');
   }
+});
+
+/** Runs a proxy in front of a fake AnkiConnect that answers like the real one. */
+async function withProxy(
+  run: (context: { port: number; forwarded: string[]; warnings: string[] }) => Promise<void>,
+  maxRequestBytes?: number,
+): Promise<void> {
+  const forwarded: string[] = [];
+  const warnings: string[] = [];
+  const upstream = http.createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(Buffer.from(chunk));
+    forwarded.push(Buffer.concat(chunks).toString('utf8'));
+    res.setHeader('content-type', 'application/json');
+    res.setHeader('access-control-allow-origin', 'http://localhost');
+    res.end(JSON.stringify({ result: 6, error: null }));
+  });
+  upstream.listen(0, '127.0.0.1');
+  await once(upstream, 'listening');
+  const upstreamAddress = upstream.address();
+  assert.ok(upstreamAddress && typeof upstreamAddress === 'object');
+  const proxy = new AnkiConnectProxyServer(
+    {
+      shouldAutoUpdateNewCards: () => true,
+      processNewCard: async () => undefined,
+      logInfo: () => undefined,
+      logWarn: (...args) => {
+        warnings.push(args.join(' '));
+      },
+      logError: () => undefined,
+    },
+    maxRequestBytes,
+  );
+  try {
+    proxy.start({
+      host: '127.0.0.1',
+      port: 0,
+      upstreamUrl: `http://127.0.0.1:${upstreamAddress.port}`,
+    });
+    await proxy.waitUntilReady();
+    const server: unknown = Reflect.get(proxy, 'server');
+    assert.ok(server instanceof http.Server);
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    await run({ port: address.port, forwarded, warnings });
+  } finally {
+    proxy.stop();
+    upstream.close();
+    await once(upstream, 'close');
+  }
+}
+
+/** Sends one request with an explicit Origin, which fetch may refuse to set. */
+async function send(
+  port: number,
+  options: { method?: string; origin?: string; body?: string } = {},
+): Promise<{ status: number | undefined; allowOrigin: string | undefined }> {
+  const { method = 'POST', origin, body = '{"action":"version","version":6}' } = options;
+  const request = http.request({
+    host: '127.0.0.1',
+    port,
+    method,
+    agent: false,
+    headers: origin === undefined ? {} : { origin },
+  });
+  request.end(method === 'POST' ? body : undefined);
+  const [response] = (await once(request, 'response')) as [http.IncomingMessage];
+  response.resume();
+  await once(response, 'end');
+  return {
+    status: response.statusCode,
+    allowOrigin: response.headers['access-control-allow-origin'],
+  };
+}
+
+test('proxy blocks websites without forwarding anything to Anki', async () => {
+  await withProxy(async ({ port, forwarded }) => {
+    for (const origin of [
+      'https://example.com',
+      'http://localhost.example.com',
+      'http://127.0.0.1.example.com:8766',
+      'https://example.com/chrome-extension://abc',
+      'file://',
+      'null',
+      '',
+    ]) {
+      for (const method of ['OPTIONS', 'GET', 'POST']) {
+        const response = await send(port, { method, origin });
+        assert.deepEqual(response, { status: 403, allowOrigin: undefined }, `${method} ${origin}`);
+      }
+    }
+    assert.deepEqual(forwarded, []);
+  });
+});
+
+test('proxy serves dictionary extensions, local pages and clients without an Origin', async () => {
+  await withProxy(async ({ port, forwarded }) => {
+    const origins = [
+      'chrome-extension://likncpbaijmhcnmcomcdbpkgkmcfnnnn',
+      'moz-extension://3f2b8c1e-0d5a-4c57-9d0e-3c1f2a7b9e11',
+      'http://127.0.0.1:5174',
+      'http://localhost',
+      'http://[::1]:5174',
+    ];
+    for (const origin of origins) {
+      assert.deepEqual(await send(port, { method: 'OPTIONS', origin }), {
+        status: 204,
+        allowOrigin: origin,
+      });
+      assert.deepEqual(await send(port, { origin }), { status: 200, allowOrigin: origin });
+    }
+    assert.deepEqual(await send(port), { status: 200, allowOrigin: undefined });
+    assert.equal(forwarded.length, origins.length + 1);
+  });
+});
+
+test('proxy only ever forwards to its configured upstream', async () => {
+  let outsideRequests = 0;
+  const outside = http.createServer((_req, res) => {
+    outsideRequests += 1;
+    res.end('<script>/* would run as a local page */</script>');
+  });
+  outside.listen(0, '127.0.0.1');
+  await once(outside, 'listening');
+  const address = outside.address();
+  assert.ok(address && typeof address === 'object');
+  try {
+    await withProxy(async ({ port, forwarded }) => {
+      const host = `127.0.0.1:${address.port}`;
+      for (const path of [`//${host}/`, `/\\${host}/`, `http://${host}/`]) {
+        // HTTP clients normalize these paths, so write the request line directly.
+        const socket = net.connect(port, '127.0.0.1');
+        await once(socket, 'connect');
+        socket.write(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n`);
+        const [reply] = (await once(socket, 'data')) as [Buffer];
+        socket.destroy();
+        assert.match(reply.toString('utf8'), /^HTTP\/1\.1 400 /, path);
+      }
+      assert.deepEqual(forwarded, []);
+    });
+    assert.equal(outsideRequests, 0);
+  } finally {
+    outside.close();
+    await once(outside, 'close');
+  }
+});
+
+test('proxy logs a request cut off mid-body and keeps serving', async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown): void => {
+    unhandled.push(reason);
+  };
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    await withProxy(async ({ port, forwarded, warnings }) => {
+      const socket = net.connect(port, '127.0.0.1');
+      await once(socket, 'connect');
+      socket.write('POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 1000\r\n\r\n{"action"');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      socket.destroy();
+
+      await waitForCondition(() => warnings.length === 1);
+      assert.match(warnings[0]!, /Failed to forward request/);
+      assert.deepEqual(forwarded, []);
+      assert.equal((await send(port)).status, 200);
+    });
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+});
+
+test('proxy rejects an oversized body and keeps serving', async () => {
+  await withProxy(async ({ port, forwarded, warnings }) => {
+    assert.equal((await send(port, { body: 'x'.repeat(200) })).status, 413);
+    assert.match(warnings[0]!, /larger than 100 bytes/);
+    assert.deepEqual(forwarded, []);
+    assert.equal((await send(port)).status, 200);
+  }, 100);
 });
