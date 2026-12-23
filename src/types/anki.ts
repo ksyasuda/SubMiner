@@ -19,6 +19,8 @@ export interface MediaTimingReviewRequest {
   startTime: number;
   endTime: number;
   noteId?: number;
+  /** The note was already in Anki before this mining, so the review must not offer to delete it. */
+  existingCard?: boolean;
   audioPadding: number;
   maxMediaDuration: number;
   /** Still screenshots only; animated images continue to follow the audio range. */
@@ -53,6 +55,7 @@ export interface MediaTimingReviewOpenPayload {
   previousLines: MediaTimingReviewContextLine[];
   nextLines: MediaTimingReviewContextLine[];
   noteId?: number;
+  existingCard?: boolean;
   originalStartTime: number;
   originalEndTime: number;
   selectionStartTime: number;

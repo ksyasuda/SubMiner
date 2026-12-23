@@ -1,4 +1,5 @@
 import { STATS_MINING_TAG } from '../shared/anki-source';
+import { recentNotesQuery } from './anki-search';
 
 export interface PollingRunnerDeps {
   getDeck: () => string | undefined;
@@ -64,7 +65,7 @@ export class PollingRunner {
     this.pollInFlight = true;
     let holdsUpdateLock = false;
     try {
-      const query = this.deps.getDeck() ? `"deck:${this.deps.getDeck()}" added:1` : 'added:1';
+      const query = recentNotesQuery(this.deps.getDeck());
       // The read runs without the update lock: mining checks that lock and gives up when it is
       // held, so holding it for a routine poll would drop a card mined at the wrong moment.
       const noteIds = await this.deps.findNotes(query, {

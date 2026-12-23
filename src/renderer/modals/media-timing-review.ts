@@ -768,8 +768,9 @@ export function createMediaTimingReviewModal(
     ctx.dom.mediaTimingReviewEditor.classList.add('hidden');
     ctx.dom.mediaTimingReviewCancel.classList.add('hidden');
     ctx.dom.mediaTimingReviewCancelStep.classList.remove('hidden');
-    ctx.dom.mediaTimingReviewCancelMessage.textContent =
-      payload.noteId !== undefined
+    ctx.dom.mediaTimingReviewCancelMessage.textContent = payload.existingCard
+      ? 'Keep editing, keep this card without new media, or use the original timing.'
+      : payload.noteId !== undefined
         ? 'Keep editing, keep this card without media, use its original timing, or delete it.'
         : 'Keep editing, create this card without media, use its original timing, or do not create it.';
     ctx.dom.mediaTimingReviewSkipMedia.textContent =
@@ -924,6 +925,7 @@ export function createMediaTimingReviewModal(
     ctx.dom.mediaTimingReviewKind.dataset.kind = nextPayload.kind;
     ctx.dom.mediaTimingReviewDiscard.textContent =
       nextPayload.noteId !== undefined ? 'Delete card' : "Don't create card";
+    ctx.dom.mediaTimingReviewDiscard.classList.toggle('hidden', nextPayload.existingCard === true);
     setStatus('');
     showEditor();
     framePicker.open(

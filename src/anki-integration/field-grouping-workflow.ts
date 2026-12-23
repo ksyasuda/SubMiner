@@ -48,6 +48,11 @@ export interface FieldGroupingWorkflowDeps {
     deleteNoteInfo: FieldGroupingWorkflowNoteInfo,
     includeGeneratedMedia: boolean,
   ) => Promise<Record<string, string>>;
+  findUnmergedFields: (
+    keepNoteInfo: FieldGroupingWorkflowNoteInfo,
+    sourceNoteInfo: FieldGroupingWorkflowNoteInfo,
+    mergedFields: Record<string, string>,
+  ) => string[];
   extractFields: (fields: Record<string, { value: string }>) => Record<string, string>;
   hasFieldValue: (noteInfo: FieldGroupingWorkflowNoteInfo, preferredFieldName?: string) => boolean;
   addConfiguredTagsToNote: (noteId: number) => Promise<void>;
@@ -154,6 +159,22 @@ export class FieldGroupingWorkflow {
       deleteNoteInfo,
       true,
     );
+
+    if (deleteDuplicate) {
+      const unmergedFields = this.deps.findUnmergedFields(
+        keepNoteInfo,
+        deleteNoteInfo,
+        mergedFields,
+      );
+      if (unmergedFields.length > 0) {
+        const fieldList = unmergedFields.join(', ');
+        this.deps.logInfo('Kept both cards; fields could not be merged:', expression, fieldList);
+        this.deps.showStatusNotification(
+          `Kept both cards for ${expression}: the other card has no matching place for ${fieldList}`,
+        );
+        return;
+      }
+    }
 
     if (Object.keys(mergedFields).length > 0) {
       await this.deps.client.updateNoteFields(keepNoteId, mergedFields);

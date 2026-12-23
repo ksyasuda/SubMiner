@@ -1,4 +1,5 @@
 import { DEFAULT_ANKI_CONNECT_CONFIG } from '../config';
+import { recentNotesQuery } from './anki-search';
 import {
   getConfiguredWordFieldName,
   getPreferredWordValueFromExtractedFields,
@@ -256,7 +257,7 @@ export class CardCreationService {
 
       try {
         const deck = this.deps.getDeck?.() ?? this.deps.getConfig().deck;
-        const query = deck ? `"deck:${deck}" added:1` : 'added:1';
+        const query = recentNotesQuery(deck);
         const noteIds = (await this.deps.client.findNotes(query, {
           maxRetries: 0,
         })) as number[];
@@ -457,7 +458,7 @@ export class CardCreationService {
       this.deps.showOsdNotification('Marking card as audio card...');
       await this.deps.withUpdateProgress('Marking audio card', async () => {
         const deck = this.deps.getDeck?.() ?? this.deps.getConfig().deck;
-        const query = deck ? `"deck:${deck}" added:1` : 'added:1';
+        const query = recentNotesQuery(deck);
         const noteIds = (await this.deps.client.findNotes(query)) as number[];
         if (!noteIds || noteIds.length === 0) {
           this.deps.showOsdNotification('No recently added cards found');

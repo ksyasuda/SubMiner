@@ -14,6 +14,8 @@ function createHarness(
     kikuFieldGrouping?: 'auto' | 'manual' | 'disabled';
     deck?: string;
     noteIds?: number[];
+    /** Which of the tracked duplicates the configured deck contains. */
+    notesInDeck?: number[];
     notesInfo?: NoteInfo[][];
     duplicateNoteId?: number | null;
     trackedDuplicateNoteIds?: number[] | null;
@@ -60,7 +62,7 @@ function createHarness(
     },
     findNotes: async (query, findNotesOptions) => {
       findNotesQueries.push({ query, maxRetries: findNotesOptions?.maxRetries });
-      return notes;
+      return query.includes('nid:') ? (options.notesInDeck ?? []) : notes;
     },
     notesInfo: async (noteIds) => {
       noteInfoRequests.push([...noteIds]);
@@ -261,6 +263,30 @@ test('triggerFieldGroupingForLastAddedCard prefers tracked duplicate note ids be
       expression: 'word-7',
     },
   ]);
+});
+
+test('triggerFieldGroupingForLastAddedCard ignores tracked duplicates outside the configured deck', async () => {
+  const note = { noteId: 7, fields: { Expression: { value: 'word-7' } } };
+  const run = async (notesInDeck: number[]) => {
+    const harness = createHarness({
+      deck: 'Mining',
+      noteIds: [7],
+      notesInDeck,
+      notesInfo: [[note], [note]],
+      trackedDuplicateNoteIds: [12, 40, 25],
+    });
+    await harness.service.triggerFieldGroupingForLastAddedCard();
+    return harness;
+  };
+
+  const someInside = await run([12, 25]);
+  assert.equal(someInside.findNotesQueries[1]?.query, '"deck:Mining" nid:12,40,25');
+  assert.equal(someInside.autoCalls[0]?.originalNoteId, 25);
+
+  const noneInside = await run([]);
+  assert.deepEqual(noneInside.autoCalls, []);
+  assert.deepEqual(noneInside.duplicateRequests, []);
+  assert.ok(noneInside.calls.includes('osd:No duplicate card found'));
 });
 
 test('triggerFieldGroupingForLastAddedCard refreshes the card when configured fields are missing', async () => {

@@ -17,7 +17,8 @@ export interface AnkiConnectProxyServerDeps {
   captureMiningProvenance?: () => PluginMiningProvenance | null;
   onNotesAdded?: (noteIds: number[], provenance: PluginMiningProvenance | null) => void;
   shouldAutoUpdateNewCards: () => boolean;
-  processNewCard: (noteId: number) => Promise<void>;
+  /** `mediaOnly` marks an existing note that the dictionary overwrote. */
+  processNewCard: (noteId: number, options?: { mediaOnly?: boolean }) => Promise<void>;
   recordCardsAdded?: (count: number, noteIds: number[]) => void;
   /** Called once SubMiner is done with an added note: after enrichment, or right away when it is off. */
   onCardsReady?: (noteIds: number[]) => void;
@@ -40,6 +41,7 @@ export class AnkiConnectProxyServer {
   private client: AxiosInstance;
   private pendingNoteIds: number[] = [];
   private pendingNoteIdSet = new Set<number>();
+  private overwrittenNoteIds = new Set<number>();
   private inFlightNoteIds = new Set<number>();
   private processingQueue = false;
   private readyPromise: Promise<void> | null = null;
@@ -129,6 +131,7 @@ export class AnkiConnectProxyServer {
     this.rejectReady = null;
     this.pendingNoteIds = [];
     this.pendingNoteIdSet.clear();
+    this.overwrittenNoteIds.clear();
     this.inFlightNoteIds.clear();
     this.processingQueue = false;
   }
@@ -261,7 +264,7 @@ export class AnkiConnectProxyServer {
       )
         return;
       this.deps.onNotesAdded?.(this.collectSingleResultId(note.id), provenance);
-      this.enqueueNotes(this.collectSingleResultId(note.id), false);
+      this.enqueueNotes(this.collectSingleResultId(note.id), true);
       return;
     }
     if (action !== 'addNote' && action !== 'addNotes' && action !== 'multi') {
@@ -518,7 +521,7 @@ export class AnkiConnectProxyServer {
     });
   }
 
-  private enqueueNotes(noteIds: number[], recordAdded = true): void {
+  private enqueueNotes(noteIds: number[], overwritten = false): void {
     let enqueuedCount = 0;
     const acceptedIds: number[] = [];
     for (const noteId of noteIds) {
@@ -527,6 +530,7 @@ export class AnkiConnectProxyServer {
       }
       this.pendingNoteIds.push(noteId);
       this.pendingNoteIdSet.add(noteId);
+      if (overwritten) this.overwrittenNoteIds.add(noteId);
       acceptedIds.push(noteId);
       enqueuedCount += 1;
     }
@@ -535,7 +539,7 @@ export class AnkiConnectProxyServer {
       return;
     }
 
-    if (recordAdded) this.deps.recordCardsAdded?.(enqueuedCount, acceptedIds);
+    if (!overwritten) this.deps.recordCardsAdded?.(enqueuedCount, acceptedIds);
     this.deps.logInfo(`[anki-proxy] Enqueued ${enqueuedCount} note(s) for enrichment`);
     this.processQueue();
   }
@@ -554,6 +558,7 @@ export class AnkiConnectProxyServer {
             continue;
           }
           this.pendingNoteIdSet.delete(noteId);
+          const mediaOnly = this.overwrittenNoteIds.delete(noteId);
 
           if (!this.deps.shouldAutoUpdateNewCards()) {
             this.deps.onCardsReady?.([noteId]);
@@ -562,7 +567,7 @@ export class AnkiConnectProxyServer {
 
           this.inFlightNoteIds.add(noteId);
           try {
-            await this.deps.processNewCard(noteId);
+            await this.deps.processNewCard(noteId, { mediaOnly });
           } catch (error) {
             this.deps.logWarn(
               `[anki-proxy] Failed to auto-enrich note ${noteId}:`,

@@ -59,6 +59,7 @@ export interface NoteUpdateWorkflowDeps {
     fieldGroupingMode: 'auto' | 'manual' | 'disabled';
     wordCardKind?: WordCardKind;
   };
+  isNoteInConfiguredDeck: (noteId: number) => Promise<boolean>;
   appendKnownWordsFromNoteInfo: (noteInfo: NoteUpdateWorkflowNoteInfo) => void;
   removeKnownWordNote: (noteId: number) => void;
   extractFields: (fields: Record<string, { value: string }>) => Record<string, string>;
@@ -164,6 +165,15 @@ function subtitleContextMatchesSentence(contextText: string, noteSentence: strin
   );
 }
 
+export interface NoteUpdateOptions {
+  skipFieldGrouping?: boolean;
+  /**
+   * For an existing note the dictionary just overwrote: add media and its MiscInfo, but leave
+   * the sentence and card type alone, and never group or delete the note.
+   */
+  mediaOnly?: boolean;
+}
+
 export class NoteUpdateWorkflow {
   constructor(private readonly deps: NoteUpdateWorkflowDeps) {}
 
@@ -192,7 +202,68 @@ export class NoteUpdateWorkflow {
     return null;
   }
 
-  async execute(noteId: number, options?: { skipFieldGrouping?: boolean }): Promise<void> {
+  private async prepareSentenceFields(
+    noteInfo: NoteUpdateWorkflowNoteInfo,
+    fields: Record<string, string>,
+    currentSubtitleText: string | undefined,
+  ): Promise<{ fields: Record<string, string>; errors: string[] }> {
+    const updatedFields: Record<string, string> = {};
+    const errors: string[] = [];
+    const configuredSentenceField =
+      this.deps.getConfig().fields?.sentence ?? DEFAULT_ANKI_CONNECT_CONFIG.fields.sentence;
+    const sentenceField = this.deps.resolveConfiguredFieldName(noteInfo, configuredSentenceField);
+    if (sentenceField && currentSubtitleText) {
+      updatedFields[sentenceField] = this.deps.processSentence(currentSubtitleText, fields);
+      const wordCardKind = resolveWordCardKind(
+        noteInfo,
+        this.deps.getEffectiveSentenceCardConfig(),
+      );
+      if (wordCardKind) {
+        this.deps.setCardTypeFields(updatedFields, Object.keys(noteInfo.fields), wordCardKind);
+      }
+    } else if (currentSubtitleText && configuredSentenceField) {
+      errors.push(`missing sentence field "${configuredSentenceField}"`);
+    }
+    const sentenceFuriganaField = this.deps.resolveConfiguredFieldName(
+      noteInfo,
+      'SentenceFurigana',
+    );
+    const existingSentenceFurigana = sentenceFuriganaField
+      ? noteInfo.fields[sentenceFuriganaField]?.value || ''
+      : '';
+    const sentenceChanged =
+      sentenceField &&
+      currentSubtitleText &&
+      normalizeSubtitleContextText(currentSubtitleText) !==
+        normalizeSubtitleContextText(noteInfo.fields[sentenceField]?.value ?? '');
+    if (sentenceFuriganaField && sentenceChanged) {
+      let furigana: string | null = null;
+      try {
+        furigana =
+          (await this.deps.generateSentenceFurigana?.(currentSubtitleText, fields)) ?? null;
+      } catch (error) {
+        this.deps.logWarn('Failed to regenerate sentence furigana:', error);
+      }
+      // Empty furigana lets card templates fall back to the updated Sentence field.
+      updatedFields[sentenceFuriganaField] = furigana ?? '';
+    } else if (
+      sentenceFuriganaField &&
+      existingSentenceFurigana &&
+      this.deps.processSentenceFurigana
+    ) {
+      const processedSentenceFurigana = this.deps.processSentenceFurigana(
+        existingSentenceFurigana,
+        fields,
+      );
+      if (processedSentenceFurigana !== existingSentenceFurigana) {
+        updatedFields[sentenceFuriganaField] = processedSentenceFurigana;
+      }
+    }
+    return { fields: updatedFields, errors };
+  }
+
+  async execute(noteId: number, options?: NoteUpdateOptions): Promise<void> {
+    const mediaOnly = options?.mediaOnly === true;
     const source = this.deps.captureMediaSource?.();
     const liveContext = this.deps.captureSubtitleMediaContext?.() ?? null;
     const liveText = this.deps.getCurrentSubtitleText();
@@ -214,6 +285,11 @@ export class NoteUpdateWorkflow {
         this.deps.appendKnownWordsFromNoteInfo(noteInfo);
         return;
       }
+      if (!(await this.deps.isNoteInConfiguredDeck(noteId))) {
+        this.deps.logInfo('Skipping card outside the configured deck:', noteId);
+        this.deps.showOsdNotification('Card not updated: it is outside the configured Anki deck');
+        return;
+      }
       const fields = this.deps.extractFields(noteInfo.fields);
       const config = this.deps.getConfig();
 
@@ -229,7 +305,9 @@ export class NoteUpdateWorkflow {
 
       const sentenceCardConfig = this.deps.getEffectiveSentenceCardConfig();
       const shouldRunFieldGrouping =
-        !options?.skipFieldGrouping && sentenceCardConfig.fieldGroupingMode !== 'disabled';
+        !mediaOnly &&
+        !options?.skipFieldGrouping &&
+        sentenceCardConfig.fieldGroupingMode !== 'disabled';
       let duplicateNoteId: number | null = null;
       if (shouldRunFieldGrouping && hasExpressionText) {
         duplicateNoteId = await this.deps.findDuplicateNote(expressionText, noteId, noteInfo);
@@ -257,9 +335,10 @@ export class NoteUpdateWorkflow {
               startTime: mediaTimingContext.startTime,
               endTime: mediaTimingContext.endTime,
               noteId,
+              ...(mediaOnly ? { existingCard: true } : {}),
             })
           : ({ action: 'use-original' } as const);
-        if (timingDecision.action === 'discard') {
+        if (timingDecision.action === 'discard' && !mediaOnly) {
           try {
             await this.deps.client.deleteNotes([noteId]);
           } catch (error) {
@@ -284,58 +363,21 @@ export class NoteUpdateWorkflow {
               ? { screenshotTime: timingDecision.screenshotTime }
               : {}),
           };
-        } else if (timingDecision.action === 'skip-media') {
+        } else if (timingDecision.action === 'skip-media' || timingDecision.action === 'discard') {
           skipMedia = true;
         }
       }
 
       this.deps.appendKnownWordsFromNoteInfo(noteInfo);
 
-      const currentSubtitleText = reviewedSentenceText ?? subtitleMiningContext?.text ?? liveText;
-      if (sentenceField && currentSubtitleText) {
-        const processedSentence = this.deps.processSentence(currentSubtitleText, fields);
-        updatedFields[sentenceField] = processedSentence;
-        const wordCardKind = resolveWordCardKind(noteInfo, sentenceCardConfig);
-        if (wordCardKind) {
-          this.deps.setCardTypeFields(updatedFields, Object.keys(noteInfo.fields), wordCardKind);
-        }
-      } else if (currentSubtitleText && configuredSentenceField) {
-        errors.push(`missing sentence field "${configuredSentenceField}"`);
-      }
-      const sentenceFuriganaField = this.deps.resolveConfiguredFieldName(
-        noteInfo,
-        'SentenceFurigana',
-      );
-      const existingSentenceFurigana = sentenceFuriganaField
-        ? noteInfo.fields[sentenceFuriganaField]?.value || ''
-        : '';
-      const sentenceChanged =
-        sentenceField &&
-        currentSubtitleText &&
-        normalizeSubtitleContextText(currentSubtitleText) !==
-          normalizeSubtitleContextText(noteInfo.fields[sentenceField]?.value ?? '');
-      if (sentenceFuriganaField && sentenceChanged) {
-        let furigana: string | null = null;
-        try {
-          furigana =
-            (await this.deps.generateSentenceFurigana?.(currentSubtitleText, fields)) ?? null;
-        } catch (error) {
-          this.deps.logWarn('Failed to regenerate sentence furigana:', error);
-        }
-        // Empty furigana lets card templates fall back to the updated Sentence field.
-        updatedFields[sentenceFuriganaField] = furigana ?? '';
-      } else if (
-        sentenceFuriganaField &&
-        existingSentenceFurigana &&
-        this.deps.processSentenceFurigana
-      ) {
-        const processedSentenceFurigana = this.deps.processSentenceFurigana(
-          existingSentenceFurigana,
+      if (!mediaOnly) {
+        const sentenceUpdate = await this.prepareSentenceFields(
+          noteInfo,
           fields,
+          reviewedSentenceText ?? subtitleMiningContext?.text ?? liveText,
         );
-        if (processedSentenceFurigana !== existingSentenceFurigana) {
-          updatedFields[sentenceFuriganaField] = processedSentenceFurigana;
-        }
+        Object.assign(updatedFields, sentenceUpdate.fields);
+        errors.push(...sentenceUpdate.errors);
       }
 
       const generateAudio = !skipMedia && config.media?.generateAudio !== false;
@@ -365,7 +407,7 @@ export class NoteUpdateWorkflow {
         Object.assign(updatedFields, media.fields);
         errors.push(...media.errors);
 
-        if (config.fields?.miscInfo) {
+        if (config.fields?.miscInfo && (!mediaOnly || media.filename)) {
           const miscInfo = this.deps.formatMiscInfoPattern(
             media.filename,
             mediaTimingContext?.startTime ?? liveStart,

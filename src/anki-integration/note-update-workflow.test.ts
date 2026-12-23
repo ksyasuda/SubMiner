@@ -67,6 +67,7 @@ function createWorkflowHarness() {
       kikuEnabled: false,
       fieldGroupingMode: 'disabled' as const,
     }),
+    isNoteInConfiguredDeck: async () => true,
     appendKnownWordsFromNoteInfo: (_noteInfo: NoteUpdateWorkflowNoteInfo) => undefined,
     removeKnownWordNote: (_noteId: number) => undefined,
     extractFields: (fields: Record<string, { value: string }>) => {
@@ -845,3 +846,90 @@ test('NoteUpdateWorkflow preserves native furigana formatting when sentence cont
   await harness.workflow.execute(42);
   assert.equal(harness.updates[0]?.fields.SentenceFurigana, undefined);
 });
+
+test('NoteUpdateWorkflow leaves cards outside the configured deck alone', async () => {
+  const { deps, workflow, updates, notifications } = createWorkflowHarness();
+  const statuses: string[] = [];
+  deps.isNoteInConfiguredDeck = async (noteId) => noteId !== 42;
+  deps.showOsdNotification = (message) => {
+    statuses.push(message);
+  };
+  deps.reviewMediaTiming = async () => assert.fail('Must not review a card it will not update');
+  deps.findDuplicateNote = async () => assert.fail('Must not look for duplicates');
+
+  await workflow.execute(42);
+
+  assert.deepEqual(updates, []);
+  assert.deepEqual(notifications, []);
+  assert.deepEqual(statuses, ['Card not updated: it is outside the configured Anki deck']);
+});
+
+for (const action of ['use-original', 'discard'] as const) {
+  test(`NoteUpdateWorkflow only adds media to an overwritten note (review: ${action})`, async () => {
+    const { deps, workflow, updates } = createWorkflowHarness();
+    let reviewedExistingCard: boolean | undefined;
+    deps.client.notesInfo = async () => [
+      {
+        noteId: 42,
+        fields: {
+          Expression: { value: '猫' },
+          Sentence: { value: '猫がいる。' },
+          SentenceFurigana: { value: '猫[ねこ]がいる。' },
+          SentenceAudio: { value: '' },
+          Picture: { value: '' },
+          MiscInfo: { value: 'before' },
+          IsWordAndSentenceCard: { value: '' },
+          IsClickCard: { value: 'x' },
+        },
+      },
+    ];
+    deps.client.deleteNotes = async () => assert.fail('Must not delete an existing note');
+    deps.getConfig = () => ({
+      fields: {
+        sentence: 'Sentence',
+        audio: 'SentenceAudio',
+        image: 'Picture',
+        miscInfo: 'MiscInfo',
+      },
+    });
+    deps.getEffectiveSentenceCardConfig = () => ({
+      sentenceField: 'Sentence',
+      lapisEnabled: false,
+      kikuEnabled: true,
+      fieldGroupingMode: 'auto',
+    });
+    deps.findDuplicateNote = async () => assert.fail('Must not group an existing note');
+    deps.captureSubtitleMediaContext = () => ({
+      source: 'overlay',
+      text: '別の字幕',
+      startTime: 4,
+      endTime: 6,
+    });
+    deps.reviewMediaTiming = async (request) => {
+      reviewedExistingCard = request.existingCard;
+      return { action };
+    };
+    deps.generateAudio = async () => Buffer.from('audio');
+    deps.generateImage = async () => Buffer.from('image');
+    deps.formatMiscInfoPattern = () => 'Show 01';
+
+    await workflow.execute(42, { mediaOnly: true });
+
+    assert.equal(reviewedExistingCard, true);
+    assert.deepEqual(
+      updates,
+      action === 'discard'
+        ? []
+        : [
+            {
+              noteId: 42,
+              fields: {
+                SentenceAudio: '[sound:audio_1.mp3]',
+                Picture: '<img src="image_1.jpg">',
+                MiscInfo: 'Show 01',
+              },
+            },
+          ],
+    );
+  });
+}

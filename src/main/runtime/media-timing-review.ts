@@ -262,6 +262,7 @@ export function buildMediaTimingReviewPayload(
     previousLines: options.contextLines?.previous ?? [],
     nextLines: options.contextLines?.next ?? [],
     ...(request.noteId !== undefined ? { noteId: request.noteId } : {}),
+    ...(request.existingCard ? { existingCard: true } : {}),
     originalStartTime: request.startTime,
     originalEndTime: request.endTime,
     selectionStartTime: paddedStart,

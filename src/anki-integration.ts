@@ -63,12 +63,17 @@ import { applyCardKindFlagFields, resolveWordCardKindSetting } from './anki-inte
 import { KnownWordCacheManager } from './anki-integration/known-word-cache';
 import { PollingRunner } from './anki-integration/polling';
 import type { AnkiConnectProxyServer } from './anki-integration/anki-connect-proxy';
+import { filterNoteIdsByDeck } from './anki-integration/anki-search';
 import { findDuplicateNote as findDuplicateNoteForAnkiIntegration } from './anki-integration/duplicate';
 import { findDuplicateNoteIds as findDuplicateNoteIdsForAnkiIntegration } from './anki-integration/duplicate';
 import { CardCreationService } from './anki-integration/card-creation';
 import { FieldGroupingService } from './anki-integration/field-grouping';
 import { FieldGroupingMergeCollaborator } from './anki-integration/field-grouping-merge';
-import { NoteUpdateWorkflow, type NoteMediaSource } from './anki-integration/note-update-workflow';
+import {
+  NoteUpdateWorkflow,
+  type NoteMediaSource,
+  type NoteUpdateOptions,
+} from './anki-integration/note-update-workflow';
 import { FieldGroupingWorkflow } from './anki-integration/field-grouping-workflow';
 import { resolveAnimatedImageLeadInSeconds } from './anki-integration/animated-image-sync';
 import { AnkiIntegrationRuntime, normalizeAnkiIntegrationConfig } from './anki-integration/runtime';
@@ -540,7 +545,7 @@ export class AnkiIntegration {
       captureMiningProvenance: () => this.miningProvenanceProvider?.() ?? null,
       onNotesAdded: (noteIds, provenance) => this.rememberMiningProvenance(noteIds, provenance),
       shouldAutoUpdateNewCards: () => this.config.behavior?.autoUpdateNewCards !== false,
-      processNewCard: (noteId: number) => this.processNewCard(noteId),
+      processNewCard: (noteId, options) => this.processNewCard(noteId, options),
       recordCardsAdded: (count, noteIds) => {
         this.recordCardsMinedSafely(count, noteIds, 'proxy');
       },
@@ -735,6 +740,12 @@ export class AnkiIntegration {
       getCurrentSubtitleText: () => this.mpvClient.currentSubText,
       getCurrentSubtitleStart: () => this.mpvClient.currentSubStart,
       getEffectiveSentenceCardConfig: () => this.getEffectiveSentenceCardConfig(),
+      isNoteInConfiguredDeck: async (noteId) =>
+        (
+          await filterNoteIdsByDeck([noteId], this.config.deck, (query) =>
+            this.client.findNotes(query),
+          )
+        ).length > 0,
       appendKnownWordsFromNoteInfo: (noteInfo) => this.appendKnownWordsFromNoteInfo(noteInfo),
       removeKnownWordNote: (noteId) => this.removeKnownWordNote(noteId),
       extractFields: (fields) => this.extractFields(fields),
@@ -810,6 +821,12 @@ export class AnkiIntegration {
           keepNoteInfo,
           deleteNoteInfo,
           includeGeneratedMedia,
+        ),
+      findUnmergedFields: (keepNoteInfo, sourceNoteInfo, mergedFields) =>
+        this.fieldGroupingMergeCollaborator.findUnmergedFields(
+          keepNoteInfo,
+          sourceNoteInfo,
+          mergedFields,
         ),
       extractFields: (fields) => this.extractFields(fields),
       hasFieldValue: (noteInfo, preferredFieldName) =>
@@ -1017,10 +1034,7 @@ export class AnkiIntegration {
     this.runtime.stop();
   }
 
-  private async processNewCard(
-    noteId: number,
-    options?: { skipFieldGrouping?: boolean },
-  ): Promise<void> {
+  private async processNewCard(noteId: number, options?: NoteUpdateOptions): Promise<void> {
     await this.noteUpdateWorkflow.execute(noteId, options);
   }
 

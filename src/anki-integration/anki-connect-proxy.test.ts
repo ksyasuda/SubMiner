@@ -506,7 +506,7 @@ test('proxy strips duplicate metadata and captures mining provenance before the 
   }
 });
 
-test('proxy enriches confirmed Hachidori overwrites without counting a new card or forwarding metadata', async () => {
+test('proxy adds only media to confirmed Hachidori overwrites without counting a new card or forwarding metadata', async () => {
   const received: unknown[] = [];
   let upstreamError: string | null = null;
   const upstream = http.createServer(async (req, res) => {
@@ -520,12 +520,12 @@ test('proxy enriches confirmed Hachidori overwrites without counting a new card 
   await once(upstream, 'listening');
   const address = upstream.address();
   assert.ok(address && typeof address === 'object');
-  const processed: number[] = [];
+  const processed: Array<{ id: number; mediaOnly: boolean | undefined }> = [];
   const added: number[] = [];
   const proxy = new AnkiConnectProxyServer({
     shouldAutoUpdateNewCards: () => true,
-    processNewCard: async (id) => {
-      processed.push(id);
+    processNewCard: async (id, options) => {
+      processed.push({ id, mediaOnly: options?.mediaOnly });
     },
     recordCardsAdded: (count) => {
       added.push(count);
@@ -560,7 +560,7 @@ test('proxy enriches confirmed Hachidori overwrites without counting a new card 
       });
     }
     await waitForCondition(() => processed.length > 0);
-    assert.deepEqual(processed, [51]);
+    assert.deepEqual(processed, [{ id: 51, mediaOnly: true }]);
     assert.deepEqual(added, []);
     assert.equal(JSON.stringify(received).includes('subminerEnrich'), false);
   } finally {

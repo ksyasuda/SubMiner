@@ -96,6 +96,7 @@ function createWorkflowHarness() {
         Sentence: 'merged sentence',
       };
     },
+    findUnmergedFields: (): string[] => [],
     extractFields: (fields: Record<string, { value: string }>) => {
       const out: Record<string, string> = {};
       for (const [key, value] of Object.entries(fields)) {
@@ -265,4 +266,50 @@ test('FieldGroupingWorkflow manual keep-new uses new note as merge target and ol
       deleteNoteInfoNoteId: 1,
     },
   ]);
+});
+
+test('FieldGroupingWorkflow changes nothing when deleting would lose content', async () => {
+  const harness = createWorkflowHarness();
+  harness.deps.findUnmergedFields = () => ['SentenceAudio', 'Picture'];
+  harness.deps.client.notesInfo = async (noteIds: number[]) =>
+    noteIds.map((noteId) => ({
+      noteId,
+      fields: { Expression: { value: 'word-2' }, Sentence: { value: `line-${noteId}` } },
+      tags: [`tag-${noteId}`],
+    }));
+  const newNote = { noteId: 2, fields: { Expression: { value: 'word-2' } } };
+
+  await harness.workflow.handleAuto(1, 2, newNote);
+  harness.setManualChoice({
+    keepNoteId: 1,
+    deleteNoteId: 2,
+    deleteDuplicate: true,
+    cancelled: false,
+  });
+  await harness.workflow.handleManual(1, 2, newNote);
+
+  assert.deepEqual(harness.deleted, []);
+  assert.deepEqual(harness.updates, []);
+  assert.deepEqual(harness.addedTags, []);
+  assert.deepEqual(harness.rememberedMerges, []);
+  assert.equal(harness.statuses.length, 2);
+  for (const status of harness.statuses) {
+    assert.match(status, /^Kept both cards for word-2: .*SentenceAudio, Picture$/);
+  }
+});
+
+test('FieldGroupingWorkflow still groups what it can when both cards are kept', async () => {
+  const harness = createWorkflowHarness();
+  harness.deps.findUnmergedFields = () => ['Picture'];
+  harness.setManualChoice({
+    keepNoteId: 1,
+    deleteNoteId: 2,
+    deleteDuplicate: false,
+    cancelled: false,
+  });
+
+  await harness.workflow.handleManual(1, 2, { noteId: 2, fields: {} });
+
+  assert.deepEqual(harness.deleted, []);
+  assert.deepEqual(harness.updates, [{ noteId: 1, fields: { Sentence: 'merged sentence' } }]);
 });

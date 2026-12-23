@@ -46,7 +46,7 @@ When Yomitan or Hachidori adds a note, SubMiner fills the sentence, audio, image
 
 Set `ankiConnect.behavior.autoUpdateNewCards` to `false` to stop automatic filling and update cards by hand with `Ctrl/Cmd+V` instead.
 
-`ankiConnect.deck` limits enrichment and duplicate checks to one deck. If it is empty, SubMiner uses Yomitan's mining deck when it can read it, and otherwise searches all decks.
+`ankiConnect.deck` limits enrichment and duplicate checks to one deck and its subdecks. SubMiner tells you when it leaves a new card alone because it landed in another deck. If the setting is empty, SubMiner uses Yomitan's mining deck when it can read it, and otherwise searches all decks.
 
 ### Proxy mode setup (Yomitan / texthooker) {#proxy-mode-setup-yomitan-texthooker}
 
@@ -185,7 +185,7 @@ During preview, the yellow cursor follows the audio player's position through th
 
 The confirmed range is used as is, with no extra padding. Added lines go into the sentence field. Reset restores the original timing and removes added lines.
 
-When you cancel, you can go back to editing, keep the original timing, create the card without media, or discard it. Discard deletes the Yomitan note or audio card, and skips creation for a sentence card.
+When you cancel, you can go back to editing, keep the original timing, create the card without media, or discard it. Discard deletes the Yomitan note or audio card, and skips creation for a sentence card. It is not offered when you overwrite an existing card.
 
 #### With a controller
 
@@ -287,7 +287,9 @@ For Senren, use the same keys under `isSenren`.
 | `auto`          | Merge into the existing card. With `deleteDuplicateInAuto`, delete the new card |
 | `manual`        | Show both cards, let you choose which to keep and preview the merge             |
 
-Grouping runs when a new note is added while duplicates exist. With Hachidori, that is the popup's **Add anyway** choice. **Overwrite** updates the existing note in place and only gets media.
+Grouping runs when a new note is added while duplicates exist. With Hachidori, that is the popup's **Add anyway** choice. **Overwrite** updates the existing note in place. SubMiner then adds only media and its MiscInfo, and never groups or deletes that note.
+
+SubMiner deletes a card only when the other card holds everything from its sentence, audio, image, and MiscInfo fields. If the note types don't match up, both cards stay unchanged and a notification names the fields that had no place to go.
 
 The manual dialog cancels itself after 90 seconds. Identical entries are not deduplicated. Press `Ctrl/Cmd+G` to run the duplicate check on the last card yourself.
 
