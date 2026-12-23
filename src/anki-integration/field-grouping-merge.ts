@@ -37,11 +37,11 @@ interface FieldGroupingMergeDeps {
  * Splits a field into the parts a merge must preserve: sound tags, media sources and visible
  * text. Grouping rewrites the markup around them, so whole values cannot be compared.
  */
-function extractContentParts(value: string): string[] {
+function extractContentParts(value: string): { media: string[]; text: string[] } {
   const media = [
     ...[...value.matchAll(/\[sound:[^\]]+\]/g)].map((match) => match[0]),
     ...[...value.matchAll(/<[^>]*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>/gi)].map(
-      (match) => `src:${match[1] ?? match[2] ?? match[3]}`,
+      (match) => match[1] ?? match[2] ?? match[3] ?? '',
     ),
   ];
   const text = value
@@ -49,7 +49,17 @@ function extractContentParts(value: string): string[] {
     .replace(/&nbsp;/g, ' ')
     .split(/<[^>]*>|\n/)
     .map((part) => part.trim());
-  return [...media, ...text].filter(Boolean);
+  return { media: media.filter(Boolean), text: text.filter(Boolean) };
+}
+
+/** Media must match exactly; text may sit inside a longer line, but never inside a media name. */
+function containsContent(kept: string, source: string): boolean {
+  const keptParts = extractContentParts(kept);
+  const sourceParts = extractContentParts(source);
+  return (
+    sourceParts.media.every((part) => keptParts.media.includes(part)) &&
+    sourceParts.text.every((part) => keptParts.text.some((keptPart) => keptPart.includes(part)))
+  );
 }
 
 export class FieldGroupingMergeCollaborator {
@@ -246,9 +256,7 @@ export class FieldGroupingMergeCollaborator {
       const kept = keepFieldName
         ? (mergedFields[keepFieldName] ?? keepNoteInfo.fields[keepFieldName]?.value ?? '')
         : '';
-      const keptParts = extractContentParts(kept);
-      const sourceParts = extractContentParts(sourceNoteInfo.fields[sourceFieldName]?.value ?? '');
-      if (sourceParts.some((part) => !keptParts.some((keptPart) => keptPart.includes(part)))) {
+      if (!containsContent(kept, sourceNoteInfo.fields[sourceFieldName]?.value ?? '')) {
         unmerged.add(sourceFieldName);
       }
     }

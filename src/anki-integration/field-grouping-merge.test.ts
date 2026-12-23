@@ -599,6 +599,14 @@ for (const fieldGroupingProvider of ['kiku', 'senren'] as const) {
       ),
       ['Picture'],
     );
+    // A caption that also appears in a kept file name is still lost.
+    assert.deepEqual(
+      await findUnmerged(
+        { Sentence: 'old', Picture: '<img src="old.png">' },
+        { Sentence: 'new', Picture: '<img src="caption.png">caption' },
+      ),
+      ['Picture'],
+    );
   });
 }
 

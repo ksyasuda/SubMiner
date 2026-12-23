@@ -868,6 +868,8 @@ for (const action of ['use-original', 'discard'] as const) {
   test(`NoteUpdateWorkflow only adds media to an overwritten note (review: ${action})`, async () => {
     const { deps, workflow, updates } = createWorkflowHarness();
     let reviewedExistingCard: boolean | undefined;
+    // Recorded rather than thrown: the workflow catches errors from both calls.
+    const forbiddenCalls: string[] = [];
     deps.client.notesInfo = async () => [
       {
         noteId: 42,
@@ -883,7 +885,9 @@ for (const action of ['use-original', 'discard'] as const) {
         },
       },
     ];
-    deps.client.deleteNotes = async () => assert.fail('Must not delete an existing note');
+    deps.client.deleteNotes = async () => {
+      forbiddenCalls.push('deleteNotes');
+    };
     deps.getConfig = () => ({
       fields: {
         sentence: 'Sentence',
@@ -898,7 +902,10 @@ for (const action of ['use-original', 'discard'] as const) {
       kikuEnabled: true,
       fieldGroupingMode: 'auto',
     });
-    deps.findDuplicateNote = async () => assert.fail('Must not group an existing note');
+    deps.findDuplicateNote = async () => {
+      forbiddenCalls.push('findDuplicateNote');
+      return null;
+    };
     deps.captureSubtitleMediaContext = () => ({
       source: 'overlay',
       text: '別の字幕',
@@ -916,6 +923,7 @@ for (const action of ['use-original', 'discard'] as const) {
     await workflow.execute(42, { mediaOnly: true });
 
     assert.equal(reviewedExistingCard, true);
+    assert.deepEqual(forbiddenCalls, []);
     assert.deepEqual(
       updates,
       action === 'discard'

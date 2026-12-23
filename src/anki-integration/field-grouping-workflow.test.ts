@@ -85,13 +85,17 @@ function createWorkflowHarness() {
       deleteNoteId: number,
       keepNoteInfo: NoteInfo,
       deleteNoteInfo: NoteInfo,
+      includeGeneratedMedia: boolean,
     ) => {
-      mergeCalls.push({
-        keepNoteId,
-        deleteNoteId,
-        keepNoteInfoNoteId: keepNoteInfo.noteId,
-        deleteNoteInfoNoteId: deleteNoteInfo.noteId,
-      });
+      // The preview merge without media only feeds the content check.
+      if (includeGeneratedMedia) {
+        mergeCalls.push({
+          keepNoteId,
+          deleteNoteId,
+          keepNoteInfoNoteId: keepNoteInfo.noteId,
+          deleteNoteInfoNoteId: deleteNoteInfo.noteId,
+        });
+      }
       return {
         Sentence: 'merged sentence',
       };
@@ -288,6 +292,7 @@ test('FieldGroupingWorkflow changes nothing when deleting would lose content', a
   });
   await harness.workflow.handleManual(1, 2, newNote);
 
+  assert.deepEqual(harness.mergeCalls, [], 'no media is generated for a blocked merge');
   assert.deepEqual(harness.deleted, []);
   assert.deepEqual(harness.updates, []);
   assert.deepEqual(harness.addedTags, []);

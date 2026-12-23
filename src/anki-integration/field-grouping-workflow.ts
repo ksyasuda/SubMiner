@@ -152,19 +152,19 @@ export class FieldGroupingWorkflow {
       return;
     }
 
-    const mergedFields = await this.deps.computeFieldGroupingMergedFields(
-      keepNoteId,
-      deleteNoteId,
-      keepNoteInfo,
-      deleteNoteInfo,
-      true,
-    );
-
     if (deleteDuplicate) {
+      // Checked before generating media, which uploads files a blocked merge would orphan.
+      // Generated media only fills fields the source leaves empty, so it cannot change the result.
       const unmergedFields = this.deps.findUnmergedFields(
         keepNoteInfo,
         deleteNoteInfo,
-        mergedFields,
+        await this.deps.computeFieldGroupingMergedFields(
+          keepNoteId,
+          deleteNoteId,
+          keepNoteInfo,
+          deleteNoteInfo,
+          false,
+        ),
       );
       if (unmergedFields.length > 0) {
         const fieldList = unmergedFields.join(', ');
@@ -176,6 +176,13 @@ export class FieldGroupingWorkflow {
       }
     }
 
+    const mergedFields = await this.deps.computeFieldGroupingMergedFields(
+      keepNoteId,
+      deleteNoteId,
+      keepNoteInfo,
+      deleteNoteInfo,
+      true,
+    );
     if (Object.keys(mergedFields).length > 0) {
       await this.deps.client.updateNoteFields(keepNoteId, mergedFields);
       await this.deps.addConfiguredTagsToNote(keepNoteId);
