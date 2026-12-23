@@ -1,3 +1,5 @@
+import { deckSearchTerm, escapeAnkiSearchValue } from './anki-search';
+
 export interface NoteField {
   value: string;
 }
@@ -48,49 +50,43 @@ export async function findDuplicateNoteIds(
       .join('|')}`,
   );
 
-  const deckValue = deps.getDeck();
-  const queryPrefixes = deckValue ? [`"deck:${escapeAnkiSearchValue(deckValue)}" `, ''] : [''];
+  // A configured deck is a hard limit: grouping can delete cards, so never look outside it.
+  const deckTerm = deckSearchTerm(deps.getDeck());
+  const scopeToDeck = (term: string): string => (deckTerm ? `${deckTerm} ${term}` : term);
 
   try {
     const noteIds = new Set<number>();
     const executedQueries = new Set<string>();
-    for (const queryPrefix of queryPrefixes) {
-      for (const sourceCandidate of sourceCandidates) {
-        const escapedExpression = escapeAnkiSearchValue(sourceCandidate.value);
-        const queryFieldNames = getDuplicateCandidateFieldNames(sourceCandidate.fieldName);
-        for (const queryFieldName of queryFieldNames) {
-          const escapedFieldName = escapeAnkiSearchValue(queryFieldName);
-          const query = `${queryPrefix}"${escapedFieldName}:${escapedExpression}"`;
-          if (executedQueries.has(query)) continue;
-          executedQueries.add(query);
-          const results = (await deps.findNotes(query)) as number[];
-          deps.logDebug?.(
-            `[duplicate] query(field)="${query}" hits=${Array.isArray(results) ? results.length : 0}`,
-          );
-          for (const noteId of results) {
-            noteIds.add(noteId);
-          }
+    for (const sourceCandidate of sourceCandidates) {
+      const escapedExpression = escapeAnkiSearchValue(sourceCandidate.value);
+      for (const queryFieldName of getDuplicateCandidateFieldNames(sourceCandidate.fieldName)) {
+        const query = scopeToDeck(
+          `"${escapeAnkiSearchValue(queryFieldName)}:${escapedExpression}"`,
+        );
+        if (executedQueries.has(query)) continue;
+        executedQueries.add(query);
+        const results = (await deps.findNotes(query)) as number[];
+        deps.logDebug?.(
+          `[duplicate] query(field)="${query}" hits=${Array.isArray(results) ? results.length : 0}`,
+        );
+        for (const noteId of results) {
+          noteIds.add(noteId);
         }
       }
-      if (noteIds.size > 0) break;
     }
 
     if (noteIds.size === 0) {
-      for (const queryPrefix of queryPrefixes) {
-        for (const sourceCandidate of sourceCandidates) {
-          const escapedExpression = escapeAnkiSearchValue(sourceCandidate.value);
-          const query = `${queryPrefix}"${escapedExpression}"`;
-          if (executedQueries.has(query)) continue;
-          executedQueries.add(query);
-          const results = (await deps.findNotes(query)) as number[];
-          deps.logDebug?.(
-            `[duplicate] query(text)="${query}" hits=${Array.isArray(results) ? results.length : 0}`,
-          );
-          for (const noteId of results) {
-            noteIds.add(noteId);
-          }
+      for (const sourceCandidate of sourceCandidates) {
+        const query = scopeToDeck(`"${escapeAnkiSearchValue(sourceCandidate.value)}"`);
+        if (executedQueries.has(query)) continue;
+        executedQueries.add(query);
+        const results = (await deps.findNotes(query)) as number[];
+        deps.logDebug?.(
+          `[duplicate] query(text)="${query}" hits=${Array.isArray(results) ? results.length : 0}`,
+        );
+        for (const noteId of results) {
+          noteIds.add(noteId);
         }
-        if (noteIds.size > 0) break;
       }
     }
 
@@ -219,11 +215,4 @@ function normalizeDuplicateValue(value: string): string {
     .replace(/([^\s\[\]]+)\[[^\]]*\]/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
-}
-
-function escapeAnkiSearchValue(value: string): string {
-  return value
-    .replace(/\\/g, '\\\\')
-    .replace(/"/g, '\\"')
-    .replace(/([:*?()[\]{}])/g, '\\$1');
 }

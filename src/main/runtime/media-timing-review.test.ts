@@ -51,6 +51,23 @@ describe('buildMediaTimingReviewPayload', () => {
     assert.equal(payload.timelineEndTime, 14.5);
   });
 
+  test('tells the dialog when the card existed before this mining', () => {
+    const request = {
+      kind: 'word',
+      text: '字幕',
+      startTime: 10,
+      endTime: 12,
+      noteId: 42,
+      audioPadding: 0,
+      maxMediaDuration: 30,
+    } as const;
+
+    const build = (existingCard?: boolean) =>
+      buildMediaTimingReviewPayload({ ...request, existingCard }, { reviewId: 'review-1' });
+    assert.equal(build(true).existingCard, true);
+    assert.equal(build().existingCard, undefined);
+  });
+
   test('clamps the padded selection and timeline to media bounds', () => {
     const payload = buildMediaTimingReviewPayload(
       {

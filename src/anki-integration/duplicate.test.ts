@@ -116,42 +116,28 @@ test('findDuplicateNote checks both source expression/word values when both fiel
   assert.ok(seenQueries.some((query) => query.includes('雨')));
 });
 
-test('findDuplicateNote falls back to collection-wide query when deck-scoped query has no matches', async () => {
-  const currentNote: NoteInfo = {
-    noteId: 100,
-    fields: {
-      Expression: { value: '貴様' },
-    },
-  };
-
+test('findDuplicateNote never searches outside the configured deck', async () => {
+  const currentNote: NoteInfo = { noteId: 100, fields: { Expression: { value: '貴様' } } };
   const seenQueries: string[] = [];
-  const duplicateId = await findDuplicateNote('貴様', 100, currentNote, {
-    findNotes: async (query) => {
-      seenQueries.push(query);
-      if (query.includes('deck:Japanese')) {
-        return [];
-      }
-      if (query.includes('"Expression:貴様"') || query.includes('"Word:貴様"')) {
-        return [200];
-      }
-      return [];
-    },
-    notesInfo: async () => [
-      {
-        noteId: 200,
-        fields: {
-          Expression: { value: '貴様' },
-        },
+  const search = (deck: string) =>
+    findDuplicateNote('貴様', 100, currentNote, {
+      findNotes: async (query) => {
+        seenQueries.push(query);
+        return query.includes('deck:') ? [] : [200];
       },
-    ],
-    getDeck: () => 'Japanese::Mining',
-    resolveFieldName: (noteInfo, preferredName) => createFieldResolver(noteInfo, preferredName),
-    logWarn: () => {},
-  });
+      notesInfo: async () => [{ noteId: 200, fields: { Expression: { value: '貴様' } } }],
+      getDeck: () => deck,
+      resolveFieldName: createFieldResolver,
+      logWarn: () => {},
+    });
 
-  assert.equal(duplicateId, 200);
-  assert.ok(seenQueries.some((query) => query.includes('deck:Japanese')));
-  assert.ok(seenQueries.some((query) => !query.includes('deck:Japanese')));
+  assert.equal(await search('Anime [2026]_JP'), null);
+  assert.ok(seenQueries.length > 0);
+  for (const query of seenQueries) {
+    assert.ok(query.startsWith('"deck:Anime [2026]\\_JP" '), query);
+  }
+  // Without a deck there is nothing to limit.
+  assert.equal(await search('  '), 200);
 });
 
 test('findDuplicateNote falls back to plain text query when field queries miss', async () => {

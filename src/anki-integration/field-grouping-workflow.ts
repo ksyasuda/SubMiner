@@ -48,6 +48,11 @@ export interface FieldGroupingWorkflowDeps {
     deleteNoteInfo: FieldGroupingWorkflowNoteInfo,
     includeGeneratedMedia: boolean,
   ) => Promise<Record<string, string>>;
+  findUnmergedFields: (
+    keepNoteInfo: FieldGroupingWorkflowNoteInfo,
+    sourceNoteInfo: FieldGroupingWorkflowNoteInfo,
+    mergedFields: Record<string, string>,
+  ) => string[];
   extractFields: (fields: Record<string, { value: string }>) => Record<string, string>;
   hasFieldValue: (noteInfo: FieldGroupingWorkflowNoteInfo, preferredFieldName?: string) => boolean;
   addConfiguredTagsToNote: (noteId: number) => Promise<void>;
@@ -147,6 +152,30 @@ export class FieldGroupingWorkflow {
       return;
     }
 
+    if (deleteDuplicate) {
+      // Checked before generating media, which uploads files a blocked merge would orphan.
+      // Generated media only fills fields the source leaves empty, so it cannot change the result.
+      const unmergedFields = this.deps.findUnmergedFields(
+        keepNoteInfo,
+        deleteNoteInfo,
+        await this.deps.computeFieldGroupingMergedFields(
+          keepNoteId,
+          deleteNoteId,
+          keepNoteInfo,
+          deleteNoteInfo,
+          false,
+        ),
+      );
+      if (unmergedFields.length > 0) {
+        const fieldList = unmergedFields.join(', ');
+        this.deps.logInfo('Kept both cards; fields could not be merged:', expression, fieldList);
+        this.deps.showStatusNotification(
+          `Kept both cards for ${expression}: the other card has no matching place for ${fieldList}`,
+        );
+        return;
+      }
+    }
+
     const mergedFields = await this.deps.computeFieldGroupingMergedFields(
       keepNoteId,
       deleteNoteId,
@@ -154,7 +183,6 @@ export class FieldGroupingWorkflow {
       deleteNoteInfo,
       true,
     );
-
     if (Object.keys(mergedFields).length > 0) {
       await this.deps.client.updateNoteFields(keepNoteId, mergedFields);
       await this.deps.addConfiguredTagsToNote(keepNoteId);

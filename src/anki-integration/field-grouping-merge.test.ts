@@ -535,3 +535,93 @@ test('computeFieldGroupingMergedFields keeps independent groups for identical se
   );
   assert.equal('ExpressionAudio' in merged, false);
 });
+
+for (const fieldGroupingProvider of ['kiku', 'senren'] as const) {
+  const findUnmerged = async (keep: Record<string, string>, source: Record<string, string>) => {
+    const { collaborator } = createCollaborator({ fieldGroupingProvider });
+    const keepNote = makeNote(1, keep);
+    const sourceNote = makeNote(2, source);
+    const merged = await collaborator.computeFieldGroupingMergedFields(
+      1,
+      2,
+      keepNote,
+      sourceNote,
+      false,
+    );
+    return collaborator.findUnmergedFields(keepNote, sourceNote, merged);
+  };
+
+  test(`findUnmergedFields is empty for a full ${fieldGroupingProvider} merge`, async () => {
+    const fields = (id: string) => ({
+      Expression: '猫',
+      Sentence: `<b>猫</b>が${id}いる。<br>二行目${id}`,
+      SentenceFurigana: `猫[ねこ]が${id}いる。`,
+      SentenceAudio: `[sound:${id}.mp3]`,
+      Picture: `<img src="${id}.png">`,
+      MiscInfo: `Show ${id}`,
+    });
+    assert.deepEqual(await findUnmerged(fields('a'), fields('b')), []);
+    assert.deepEqual(
+      await findUnmerged({ ...fields('a'), Sentence: '', Picture: '' }, fields('b')),
+      [],
+    );
+    // Unmapped extras do not block grouping, and blank fields have nothing to lose.
+    assert.deepEqual(
+      await findUnmerged(
+        { Expression: '猫', Sentence: 'a' },
+        { Expression: '猫', Sentence: 'b', Picture: '<br>', MyNotes: 'mine' },
+      ),
+      [],
+    );
+  });
+
+  test(`findUnmergedFields names what a partial ${fieldGroupingProvider} merge would lose`, async () => {
+    const source = {
+      Expression: '猫',
+      Sentence: '猫がいる。',
+      SentenceAudio: '[sound:new.mp3]',
+      Picture: '<img src="new.png">',
+    };
+    assert.deepEqual(await findUnmerged({ Front: '猫' }, source), [
+      'Sentence',
+      'SentenceAudio',
+      'Picture',
+    ]);
+    assert.deepEqual(await findUnmerged({ Front: '猫', Sentence: 'old' }, source), [
+      'SentenceAudio',
+      'Picture',
+    ]);
+    // Picture merging keeps only images, so other content in that field would vanish.
+    assert.deepEqual(
+      await findUnmerged(
+        { Sentence: 'old', Picture: '<img src="old.png">' },
+        { Sentence: 'new', Picture: '<img src="new.png">caption' },
+      ),
+      ['Picture'],
+    );
+    // A caption that also appears in a kept file name is still lost.
+    assert.deepEqual(
+      await findUnmerged(
+        { Sentence: 'old', Picture: '<img src="old.png">' },
+        { Sentence: 'new', Picture: '<img src="caption.png">caption' },
+      ),
+      ['Picture'],
+    );
+  });
+}
+
+test('findUnmergedFields covers a configured audio field that grouping does not merge', () => {
+  const { collaborator } = createCollaborator({
+    config: { fields: { audio: 'ClipAudio' } },
+  });
+  const keep = makeNote(1, { ClipAudio: '[sound:old.mp3]' });
+
+  assert.deepEqual(
+    collaborator.findUnmergedFields(keep, makeNote(2, { ClipAudio: '[sound:new.mp3]' }), {}),
+    ['ClipAudio'],
+  );
+  assert.deepEqual(
+    collaborator.findUnmergedFields(keep, makeNote(2, { ClipAudio: '[sound:old.mp3]' }), {}),
+    [],
+  );
+});

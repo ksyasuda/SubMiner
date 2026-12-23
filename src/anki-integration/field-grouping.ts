@@ -1,6 +1,7 @@
 import { KikuMergePreviewResponse } from '../types/anki';
 import { createLogger } from '../logger';
 import { getPreferredWordValueFromExtractedFields } from '../anki-field-config';
+import { filterNoteIdsByDeck, recentNotesQuery } from './anki-search';
 
 const log = createLogger('anki').child('integration.field-grouping');
 
@@ -91,8 +92,8 @@ export class FieldGroupingService {
 
     try {
       await this.deps.withUpdateProgress('Grouping duplicate cards', async () => {
-        const deck = this.deps.getDeck ? this.deps.getDeck() : undefined;
-        const query = deck ? `"deck:${deck}" added:1` : 'added:1';
+        const deck = this.deps.getDeck?.();
+        const query = recentNotesQuery(deck);
         const noteIds = await this.deps.findNotes(query);
         if (!noteIds || noteIds.length === 0) {
           this.deps.showOsdNotification('No recently added cards found');
@@ -120,7 +121,11 @@ export class FieldGroupingService {
         const trackedDuplicateNoteIds = this.deps.getTrackedDuplicateNoteIds?.(noteId) ?? null;
         const duplicateNoteId =
           trackedDuplicateNoteIds !== null
-            ? pickMostRecentDuplicateNoteId(trackedDuplicateNoteIds, noteId)
+            ? pickMostRecentDuplicateNoteId(
+                // The dictionary's own duplicate check is not limited to the configured deck.
+                await filterNoteIdsByDeck(trackedDuplicateNoteIds, deck, this.deps.findNotes),
+                noteId,
+              )
             : await this.deps.findDuplicateNote(expressionText, noteId, noteInfoBeforeUpdate);
         if (duplicateNoteId === null) {
           this.deps.showOsdNotification('No duplicate card found');

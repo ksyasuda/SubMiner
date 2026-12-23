@@ -33,6 +33,35 @@ interface FieldGroupingMergeDeps {
   warnFieldParseOnce: (fieldName: string, reason: string, detail?: string) => void;
 }
 
+/**
+ * Splits a field into the parts a merge must preserve: sound tags, media sources and visible
+ * text. Grouping rewrites the markup around them, so whole values cannot be compared.
+ */
+function extractContentParts(value: string): { media: string[]; text: string[] } {
+  const media = [
+    ...[...value.matchAll(/\[sound:[^\]]+\]/g)].map((match) => match[0]),
+    ...[...value.matchAll(/<[^>]*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>/gi)].map(
+      (match) => match[1] ?? match[2] ?? match[3] ?? '',
+    ),
+  ];
+  const text = value
+    .replace(/\[sound:[^\]]+\]/g, '\n')
+    .replace(/&nbsp;/g, ' ')
+    .split(/<[^>]*>|\n/)
+    .map((part) => part.trim());
+  return { media: media.filter(Boolean), text: text.filter(Boolean) };
+}
+
+/** Media must match exactly; text may sit inside a longer line, but never inside a media name. */
+function containsContent(kept: string, source: string): boolean {
+  const keptParts = extractContentParts(kept);
+  const sourceParts = extractContentParts(source);
+  return (
+    sourceParts.media.every((part) => keptParts.media.includes(part)) &&
+    sourceParts.text.every((part) => keptParts.text.some((keptPart) => keptPart.includes(part)))
+  );
+}
+
 export class FieldGroupingMergeCollaborator {
   private readonly strictGroupingFieldDefaults = new Set<string>([
     'picture',
@@ -204,6 +233,34 @@ export class FieldGroupingMergeCollaborator {
     }
 
     return mergedFields;
+  }
+
+  /**
+   * Names the source note's grouped fields whose content the merged note would not contain.
+   * Deleting the source is only safe when this is empty. SentenceFurigana is left out: it is
+   * derived from the sentence, and a Kiku merge clears it on purpose.
+   */
+  findUnmergedFields(
+    keepNoteInfo: FieldGroupingMergeNoteInfo,
+    sourceNoteInfo: FieldGroupingMergeNoteInfo,
+    mergedFields: Record<string, string>,
+  ): string[] {
+    const { audio } = this.deps.getConfig().fields ?? {};
+    const keepFieldNames = Object.keys(keepNoteInfo.fields);
+    const unmerged = new Set<string>();
+    for (const preferredName of [...this.getGroupableFieldNames(), ...(audio ? [audio] : [])]) {
+      if (preferredName === 'SentenceFurigana') continue;
+      const sourceFieldName = this.deps.resolveNoteFieldName(sourceNoteInfo, preferredName);
+      if (!sourceFieldName) continue;
+      const keepFieldName = this.deps.resolveFieldName(keepFieldNames, preferredName);
+      const kept = keepFieldName
+        ? (mergedFields[keepFieldName] ?? keepNoteInfo.fields[keepFieldName]?.value ?? '')
+        : '';
+      if (!containsContent(kept, sourceNoteInfo.fields[sourceFieldName]?.value ?? '')) {
+        unmerged.add(sourceFieldName);
+      }
+    }
+    return [...unmerged];
   }
 
   private getResolvedFieldValue(
