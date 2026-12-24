@@ -28,6 +28,7 @@ function setup(t: TestContext, platform: NodeJS.Platform) {
     };
   const mainWindow = {
     isDestroyed: () => false,
+    isVisible: () => true,
     getTitle: () => 'SubMiner Overlay',
     getBounds: () => ({ x: 0, y: 0, width: 1280, height: 720 }),
     setShape: record('setShape'),

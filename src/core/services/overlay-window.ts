@@ -80,17 +80,25 @@ export function updateOverlayWindowBounds(
   });
 }
 
+/**
+ * On macOS and Windows, moveTop() also shows a hidden window. Raising an overlay before it is meant
+ * to appear would leave an invisible window that takes every click on the screen.
+ */
+function raiseVisibleWindow(window: BrowserWindow): void {
+  if (window.isVisible()) window.moveTop();
+}
+
 export function ensureOverlayWindowLevel(window: BrowserWindow): void {
   if (process.platform === 'darwin') {
     window.setAlwaysOnTop(true, 'screen-saver', 1);
     window.setVisibleOnAllWorkspaces(true, workspaceOptions(true));
     window.setFullScreenable(false);
-    window.moveTop();
+    raiseVisibleWindow(window);
     return;
   }
   if (process.platform === 'win32') {
     window.setAlwaysOnTop(true, 'screen-saver', 1);
-    window.moveTop();
+    raiseVisibleWindow(window);
     return;
   }
   // Linux/X11 overlays start managed and only assert topmost while mpv owns the overlay layer.
@@ -98,7 +106,7 @@ export function ensureOverlayWindowLevel(window: BrowserWindow): void {
   window.setAlwaysOnTop(true, 'screen-saver', 1);
   window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   ensureHyprlandWindowFloatingByTitle({ title: window.getTitle() });
-  window.moveTop();
+  raiseVisibleWindow(window);
 }
 
 export function enforceOverlayLayerOrder(options: {
@@ -110,7 +118,7 @@ export function enforceOverlayLayerOrder(options: {
   if (!options.mainWindow || options.mainWindow.isDestroyed()) return;
 
   options.ensureOverlayWindowLevel(options.mainWindow);
-  options.mainWindow.moveTop();
+  raiseVisibleWindow(options.mainWindow);
 }
 
 export function createOverlayWindow(

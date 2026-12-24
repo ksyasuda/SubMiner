@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ensureOverlayWindowLevel, updateOverlayWindowBounds } from './overlay-window';
+import {
+  enforceOverlayLayerOrder,
+  ensureOverlayWindowLevel,
+  updateOverlayWindowBounds,
+} from './overlay-window';
 import {
   handleOverlayWindowBeforeInputEvent,
   handleOverlayWindowBlurred,
@@ -189,6 +193,7 @@ test('ensureOverlayWindowLevel promotes Linux overlay above fullscreen mpv witho
   try {
     ensureOverlayWindowLevel({
       getTitle: () => 'SubMiner Overlay',
+      isVisible: () => true,
       moveTop: () => calls.push('move-top'),
       setAlwaysOnTop: (flag: boolean, level?: string, relativeLevel?: number) => {
         calls.push(`always-on-top:${flag}:${level ?? 'none'}:${relativeLevel ?? 0}`);
@@ -211,6 +216,49 @@ test('ensureOverlayWindowLevel promotes Linux overlay above fullscreen mpv witho
     'move-top',
   ]);
 });
+
+// moveTop() also shows a hidden window on macOS and Windows. A raised hidden overlay is an
+// invisible window that takes every click on the screen.
+for (const platform of ['darwin', 'win32', 'linux'] as const) {
+  test(`${platform}: raising an overlay never puts a hidden one on screen`, () => {
+    const originalPlatformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { configurable: true, value: platform });
+    let visible = false;
+    let raised = 0;
+    const window = {
+      getTitle: () => 'SubMiner Overlay',
+      isDestroyed: () => false,
+      isVisible: () => visible,
+      moveTop: () => {
+        raised += 1;
+        if (platform !== 'linux') visible = true;
+      },
+      setAlwaysOnTop: () => {},
+      setFullScreenable: () => {},
+      setVisibleOnAllWorkspaces: () => {},
+    } as unknown as Electron.BrowserWindow;
+    const raise = () =>
+      enforceOverlayLayerOrder({
+        visibleOverlayVisible: true,
+        mainWindow: window,
+        ensureOverlayWindowLevel,
+      });
+
+    try {
+      ensureOverlayWindowLevel(window);
+      assert.equal(visible, false);
+      raise();
+      assert.equal(visible, false);
+
+      visible = true;
+      raised = 0;
+      raise();
+      assert.ok(raised > 0);
+    } finally {
+      Object.defineProperty(process, 'platform', originalPlatformDescriptor);
+    }
+  });
+}
 
 test('updateOverlayWindowBounds aligns Linux overlay content bounds to mpv geometry', () => {
   const originalPlatformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform');
