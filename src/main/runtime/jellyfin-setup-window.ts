@@ -1,4 +1,7 @@
-import { normalizeJellyfinRecentServers } from './jellyfin-cli-auth';
+import {
+  JELLYFIN_LOGIN_REPLACED_MESSAGE,
+  normalizeJellyfinRecentServers,
+} from './jellyfin-cli-auth';
 
 type JellyfinSession = {
   serverUrl: string;
@@ -423,7 +426,7 @@ export function createHandleJellyfinSetupSubmissionHandler(deps: {
   getJellyfinClientInfo: () => JellyfinClientInfo;
   saveStoredSession: (
     session: Pick<JellyfinSession, 'serverUrl' | 'accessToken' | 'userId'>,
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   clearStoredSession: () => void;
   patchJellyfinConfig: (session: JellyfinSession) => void;
   persistAuthenticatedSession?: (
@@ -496,11 +499,12 @@ export function createHandleJellyfinSetupSubmissionHandler(deps: {
       if (deps.persistAuthenticatedSession) {
         await deps.persistAuthenticatedSession(session, clientInfo);
       } else {
-        await deps.saveStoredSession({
+        const saved = await deps.saveStoredSession({
           serverUrl: session.serverUrl,
           accessToken: session.accessToken,
           userId: session.userId,
         });
+        if (!saved) throw new Error(JELLYFIN_LOGIN_REPLACED_MESSAGE);
         deps.patchJellyfinConfig(session);
       }
       await deps.restartRemoteSession?.();
@@ -604,7 +608,7 @@ export function createOpenJellyfinSetupWindowHandler<
   getJellyfinClientInfo: () => JellyfinClientInfo;
   saveStoredSession: (
     session: Pick<JellyfinSession, 'serverUrl' | 'accessToken' | 'userId'>,
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   clearStoredSession: () => void;
   patchJellyfinConfig: (session: JellyfinSession) => void;
   persistAuthenticatedSession?: (

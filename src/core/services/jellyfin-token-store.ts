@@ -26,8 +26,11 @@ export interface JellyfinTokenStore {
   /** Decrypts the saved session into memory. Call once at startup, before getSession. */
   loadSession: () => Promise<void>;
   getSession: () => JellyfinStoredSession | null;
-  /** Updates getSession right away; resolves once the session is on disk. */
-  saveSession: (session: JellyfinStoredSession) => Promise<void>;
+  /**
+   * Updates getSession right away and resolves once the session is on disk, with false if a later
+   * save or logout replaced it first.
+   */
+  saveSession: (session: JellyfinStoredSession) => Promise<boolean>;
   clearSession: () => void;
 }
 
@@ -136,18 +139,18 @@ export function createJellyfinTokenStore(
 
     getSession: () => current,
 
-    async saveSession(session: JellyfinStoredSession): Promise<void> {
+    async saveSession(session: JellyfinStoredSession): Promise<boolean> {
       const serverUrl = session.serverUrl?.trim() || undefined;
       const accessToken = session.accessToken.trim();
       const userId = session.userId.trim();
       if (!accessToken || !userId) {
         this.clearSession();
-        return;
+        return false;
       }
       const write = ++latestWrite;
       current = { serverUrl, accessToken, userId };
       const encrypted = await encrypt(JSON.stringify(current));
-      if (write !== latestWrite) return;
+      if (write !== latestWrite) return false;
       try {
         if (!encrypted) {
           logger.warn(
@@ -161,7 +164,7 @@ export function createJellyfinTokenStore(
             },
             updatedAt: Date.now(),
           });
-          return;
+          return true;
         }
         writePayload(filePath, {
           encryptedSession: encrypted.toString('base64'),
@@ -170,6 +173,7 @@ export function createJellyfinTokenStore(
       } catch (error) {
         logger.error('Failed to persist Jellyfin session.', error);
       }
+      return true;
     },
 
     clearSession(): void {

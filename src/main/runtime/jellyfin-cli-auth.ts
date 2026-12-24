@@ -22,6 +22,8 @@ type JellyfinSession = {
 };
 
 const MAX_RECENT_JELLYFIN_SERVERS = 5;
+export const JELLYFIN_LOGIN_REPLACED_MESSAGE =
+  'Jellyfin login was cancelled by a logout or another login.';
 
 export function normalizeJellyfinServerUrl(value: string): string {
   const trimmed = value.trim();
@@ -63,6 +65,7 @@ function isCastingOffOnlyByOldDefault({ jellyfin, startupWarmups }: RawConfig): 
   );
 }
 
+/** Saves the session, then the config. Throws without touching the config if a logout got in first. */
 export async function persistJellyfinAuthSession(deps: {
   session: JellyfinSession;
   clientInfo: JellyfinClientInfo;
@@ -72,7 +75,7 @@ export async function persistJellyfinAuthSession(deps: {
     serverUrl: string;
     accessToken: string;
     userId: string;
-  }) => Promise<void>;
+  }) => Promise<boolean>;
   patchRawConfig: (patch: {
     jellyfin: Partial<{
       enabled: boolean;
@@ -83,11 +86,12 @@ export async function persistJellyfinAuthSession(deps: {
     }>;
   }) => void;
 }): Promise<void> {
-  await deps.saveStoredSession({
+  const saved = await deps.saveStoredSession({
     serverUrl: deps.session.serverUrl,
     accessToken: deps.session.accessToken,
     userId: deps.session.userId,
   });
+  if (!saved) throw new Error(JELLYFIN_LOGIN_REPLACED_MESSAGE);
   deps.patchRawConfig({
     jellyfin: {
       enabled: true,
@@ -121,7 +125,7 @@ export function createHandleJellyfinAuthCommands(deps: {
     serverUrl: string;
     accessToken: string;
     userId: string;
-  }) => Promise<void>;
+  }) => Promise<boolean>;
   clearStoredSession: () => void;
   logInfo: (message: string) => void;
 }) {

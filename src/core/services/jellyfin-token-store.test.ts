@@ -34,7 +34,7 @@ test('a saved session is usable at once, encrypted on disk and restored by a new
   const store = createJellyfinTokenStore(filePath, logger, createStorage('v11'), 'linux');
   const saving = store.saveSession(SESSION);
   assert.deepEqual(store.getSession(), SESSION);
-  await saving;
+  assert.equal(await saving, true);
   assert.equal(fs.readFileSync(filePath, 'utf8').includes('secret'), false);
 
   const reopened = createJellyfinTokenStore(filePath, logger, createStorage('v11'), 'linux');
@@ -61,7 +61,7 @@ test('logging out while a login or load is still in progress wins', async () => 
   const store = createJellyfinTokenStore(filePath, logger, createStorage('v11'), 'linux');
   const saving = store.saveSession(SESSION);
   store.clearSession();
-  await saving;
+  assert.equal(await saving, false);
   assert.equal(store.getSession(), null);
   assert.equal(fs.existsSync(filePath), false);
 
