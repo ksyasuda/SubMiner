@@ -56,6 +56,30 @@ test('without a Linux keyring the session stays a plaintext fallback until one a
   assert.equal(fs.readFileSync(filePath, 'utf8').includes('secret'), false);
 });
 
+test('a failed encryption keeps the saved file and never writes the session as plaintext', async () => {
+  const filePath = createFilePath();
+  await createJellyfinTokenStore(filePath, logger, createStorage('v11'), 'linux').saveSession(
+    SESSION,
+  );
+  const saved = fs.readFileSync(filePath, 'utf8');
+
+  const failing: SecretStorage = {
+    ...createStorage('v11'),
+    encryptStringAsync: async () => {
+      throw new Error('keyring locked');
+    },
+  };
+  const store = createJellyfinTokenStore(filePath, logger, failing, 'linux');
+  const next = { ...SESSION, accessToken: 'newer' };
+  assert.equal(await store.saveSession(next), true);
+  assert.deepEqual(store.getSession(), next);
+  assert.equal(fs.readFileSync(filePath, 'utf8'), saved);
+
+  const saving = store.saveSession(next);
+  store.clearSession();
+  assert.equal(await saving, false);
+});
+
 test('logging out while a login or load is still in progress wins', async () => {
   const filePath = createFilePath();
   const store = createJellyfinTokenStore(filePath, logger, createStorage('v11'), 'linux');

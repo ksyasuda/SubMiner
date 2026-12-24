@@ -28,7 +28,8 @@ export interface JellyfinTokenStore {
   getSession: () => JellyfinStoredSession | null;
   /**
    * Updates getSession right away and resolves once the session is on disk, with false if a later
-   * save or logout replaced it first.
+   * save or logout replaced it first. If encrypting or writing fails, that is logged, the file is
+   * left as it was and the session lasts until the app quits.
    */
   saveSession: (session: JellyfinStoredSession) => Promise<boolean>;
   clearSession: () => void;
@@ -53,16 +54,14 @@ export function createJellyfinTokenStore(
   // Encryption is async, so a write that a later save or clear overtook must not reach disk.
   let latestWrite = 0;
 
-  /** Null when the system cannot protect the session with a key of its own. */
+  /**
+   * Null when the system cannot protect the session with a key of its own. Throws when it can but
+   * encrypting failed, which must not be mistaken for the plaintext fallback.
+   */
   const encrypt = async (value: string): Promise<Buffer | null> => {
-    try {
-      if (!(await storage.isAsyncEncryptionAvailable())) return null;
-      const encrypted = await storage.encryptStringAsync(value);
-      return isEncryptedWithHardcodedKey(encrypted, platform) ? null : encrypted;
-    } catch (error) {
-      logger.warn('Jellyfin session encryption failed.', error);
-      return null;
-    }
+    if (!(await storage.isAsyncEncryptionAvailable())) return null;
+    const encrypted = await storage.encryptStringAsync(value);
+    return isEncryptedWithHardcodedKey(encrypted, platform) ? null : encrypted;
   };
 
   const readSession = async (): Promise<{
@@ -149,9 +148,9 @@ export function createJellyfinTokenStore(
       }
       const write = ++latestWrite;
       current = { serverUrl, accessToken, userId };
-      const encrypted = await encrypt(JSON.stringify(current));
-      if (write !== latestWrite) return false;
       try {
+        const encrypted = await encrypt(JSON.stringify(current));
+        if (write !== latestWrite) return false;
         if (!encrypted) {
           logger.warn(
             'Jellyfin session encryption unavailable; storing session in plaintext fallback.',
@@ -173,7 +172,7 @@ export function createJellyfinTokenStore(
       } catch (error) {
         logger.error('Failed to persist Jellyfin session.', error);
       }
-      return true;
+      return write === latestWrite;
     },
 
     clearSession(): void {
