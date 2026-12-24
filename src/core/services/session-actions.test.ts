@@ -106,3 +106,16 @@ test('dispatchSessionAction runs plugin actions and reports unregistered ones', 
     'osd:Plugin action not available: ai-explain/missing',
   ]);
 });
+
+test('dispatchSessionAction reports a failed clipboard read when queueing a video', async () => {
+  const { deps } = createDeps({
+    appendClipboardVideoToQueue: async () => {
+      throw new Error('clipboard unavailable');
+    },
+  });
+
+  await assert.rejects(
+    dispatchSessionAction({ actionId: 'appendClipboardVideoToQueue' }, deps),
+    /clipboard unavailable/,
+  );
+});
