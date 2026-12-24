@@ -11,6 +11,8 @@ export interface AppUpdateCheckResult {
   available: boolean;
   version: string;
   canUpdate: boolean;
+  /** A newer release exists, but electron-updater declined it, e.g. for this OS version. */
+  declined?: boolean;
 }
 
 export interface ElectronUpdaterLoggerLike {
@@ -251,14 +253,12 @@ export function createElectronAppUpdater(options: {
       configureAutoUpdater(updater, options.log, channel ?? getChannel());
       const result = await updater.checkForUpdates();
       const version = result?.updateInfo?.version ?? options.currentVersion;
-      return {
-        // electron-updater declines a newer release this OS version cannot run.
-        available:
-          result?.isUpdateAvailable !== false &&
-          compareSemverLike(version, options.currentVersion) > 0,
-        version,
-        canUpdate: true,
-      };
+      const isNewer = compareSemverLike(version, options.currentVersion) > 0;
+      if (isNewer && result?.isUpdateAvailable === false) {
+        options.log(`Skipping app update ${version} because this system cannot install it.`);
+        return { available: false, version, canUpdate: true, declined: true };
+      }
+      return { available: isNewer, version, canUpdate: true };
     },
     async downloadUpdate(): Promise<void> {
       if (!options.isPackaged) {

@@ -219,7 +219,9 @@ test('a newer release that electron-updater declines for this OS is not offered'
     log: () => {},
   });
 
-  assert.equal((await appUpdater.checkForUpdates('stable')).available, false);
+  const result = await appUpdater.checkForUpdates('stable');
+  assert.equal(result.available, false);
+  assert.equal(result.declined, true);
 });
 
 test('resolveMacAppBundlePath resolves packaged macOS executable path', () => {

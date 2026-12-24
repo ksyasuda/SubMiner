@@ -37,6 +37,7 @@ type AppUpdateMetadata = {
   available: boolean;
   version: string;
   canUpdate?: boolean;
+  declined?: boolean;
 };
 
 export interface UpdateServiceDeps {
@@ -71,9 +72,11 @@ export interface UpdateServiceDeps {
 
 function getBestLatestVersion(
   currentVersion: string,
-  appUpdate: { available: boolean; version: string },
+  appUpdate: AppUpdateMetadata,
   release: GitHubRelease | null,
 ): { available: boolean; version: string } {
+  // GitHub lists the same release, so without this it would be offered from there instead.
+  if (appUpdate.declined) return { available: false, version: currentVersion };
   const releaseVersion = parseReleaseVersion(release);
   const candidates = [appUpdate.version, releaseVersion].filter(
     (value): value is string => typeof value === 'string' && value.length > 0,
