@@ -141,9 +141,7 @@ const demoAssetVersion = '20260819-1';
       <video controls playsinline preload="metadata" :poster="withBase(`/assets/minecard-poster.jpg?v=${demoAssetVersion}`)">
         <source :src="withBase(`/assets/minecard.webm?v=${demoAssetVersion}`)" type="video/webm" />
         <source :src="withBase(`/assets/minecard.mp4?v=${demoAssetVersion}`)" type="video/mp4" />
-        <a :href="withBase(`/assets/minecard.webm?v=${demoAssetVersion}`)" target="_blank" rel="noreferrer">
-          <img :src="withBase(`/assets/minecard.webp?v=${demoAssetVersion}`)" alt="SubMiner demo Animated fallback" style="width: 100%; height: auto;" />
-        </a>
+        <a :href="withBase(`/assets/minecard.mp4?v=${demoAssetVersion}`)" target="_blank" rel="noreferrer">Open the demo video</a>
       </video>
     </div>
   </section>

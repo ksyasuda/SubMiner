@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DefaultTheme, HeadConfig, TransformContext, UserConfig } from 'vitepress';
 
+const HOMEPAGE = 'https://subminer.moe/';
 const DOCS_HOSTNAME = 'https://docs.subminer.moe';
 const PLAUSIBLE_PROXY_HOSTNAME = 'https://worker.sudacode.com';
 const PLAUSIBLE_SITE_SCRIPT_PATH = '/js/pa-h28Pn9ppgTJRmiSJlyPT6.js';
@@ -77,9 +78,25 @@ function canonicalRouteWithBase(route: string): string {
   return route === '/' ? routeWithBase : routeWithBase.replace(/\/$/, '');
 }
 
-function transformPageHead({ page }: TransformContext): HeadConfig[] {
+// Link previews. The image is always the root copy, so archives share it.
+function socialHead(href: string, title: string, description: string): HeadConfig[] {
+  return [
+    ['meta', { property: 'og:type', content: 'website' }],
+    ['meta', { property: 'og:site_name', content: 'SubMiner Docs' }],
+    ['meta', { property: 'og:url', content: href }],
+    ['meta', { property: 'og:title', content: title }],
+    ['meta', { property: 'og:description', content: description }],
+    ['meta', { property: 'og:image', content: `${DOCS_HOSTNAME}/assets/SubMiner.png` }],
+    ['meta', { property: 'og:image:alt', content: 'SubMiner logo' }],
+    ['meta', { name: 'twitter:card', content: 'summary' }],
+  ];
+}
+
+function transformPageHead({ page, title, description }: TransformContext): HeadConfig[] {
   const href = pageToCanonicalHref(page);
-  const head: HeadConfig[] = href ? [['link', { rel: 'canonical', href }]] : [];
+  const head: HeadConfig[] = href
+    ? [['link', { rel: 'canonical', href }], ...socialHead(href, title, description)]
+    : [];
 
   // Crawlable so links still pass through, but out of the index: ~30 archived copies
   // of every page otherwise soak up the crawl budget the current docs need.
@@ -327,6 +344,7 @@ const config: UserConfig = {
       dark: '/assets/SubMiner.png',
     },
     siteTitle: 'SubMiner Docs',
+    logoLink: HOMEPAGE,
     nav: filterNav(nav),
     sidebar: filterSidebar(sidebar),
     search: {

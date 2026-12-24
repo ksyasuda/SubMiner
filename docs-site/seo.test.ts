@@ -34,6 +34,17 @@ test('docs pages emit stable self-referential canonical URLs', async () => {
   expect(JSON.stringify(rootHead).toLowerCase()).not.toContain('noindex');
 });
 
+test('docs pages describe themselves in link previews', async () => {
+  const head = await docsConfig.transformHead?.(makeTransformContext('usage.md'));
+
+  expect(head).toContainEqual([
+    'meta',
+    { property: 'og:url', content: 'https://docs.subminer.moe/usage' },
+  ]);
+  expect(head).toContainEqual(['meta', { property: 'og:title', content: 'SubMiner' }]);
+  expect(head).toContainEqual(['meta', { property: 'og:description', content: 'SubMiner docs' }]);
+});
+
 function restoreEnv(key: string, value: string | undefined): void {
   if (value === undefined) {
     delete process.env[key];
