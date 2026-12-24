@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog, ipcMain } from 'electron';
+import { BrowserWindow, ipcMain } from 'electron';
 import { createLogger } from '../../logger.js';
 import type { WindowGeometry } from '../../types.js';
 import { IPC_CHANNELS } from '../../shared/ipc/contracts.js';
@@ -11,7 +11,6 @@ import {
   promoteVisibleStatsWindowAboveOverlay,
   resolveStatsWindowOuterBoundsForContent,
   scheduleStatsWindowPostShowReconciles,
-  showStatsNativeConfirmDialog,
   shouldHideStatsWindowForInput,
   shouldPresentStatsWindowAfterLoad,
   STATS_WINDOW_TITLE,
@@ -28,13 +27,10 @@ import {
 let statsWindow: BrowserWindow | null = null;
 let statsWindowGeneration = 0;
 let toggleRegistered = false;
-let nativeDialogLayerRegistered = false;
 const nativeDialogLayerSuspension = createStatsWindowLayerSuspensionState();
 const logger = createLogger('main:stats-window');
 
 export interface StatsWindowOptions {
-  /** Absolute path to the compiled preload-stats.js */
-  preloadPath: string;
   /** Resolve the active stats API base URL */
   getApiBaseUrl: () => Promise<string> | string;
   /** Report server startup failure through the configured notification surface. */
@@ -151,32 +147,6 @@ export async function withStatsWindowLayerSuspendedForNativeDialog<T>(
   }
 }
 
-function confirmStatsNativeDialog(message: unknown): boolean {
-  const dialogMessage =
-    typeof message === 'string' && message.trim().length > 0 ? message : 'Confirm deletion?';
-
-  return showStatsNativeConfirmDialog(statsWindow, dialogMessage, {
-    showWithParent: (parentWindow, options) => dialog.showMessageBoxSync(parentWindow, options),
-    showWithoutParent: (options) => dialog.showMessageBoxSync(options),
-  });
-}
-
-function registerStatsNativeDialogLayerHandlers(): void {
-  if (nativeDialogLayerRegistered) return;
-  nativeDialogLayerRegistered = true;
-
-  ipcMain.on(IPC_CHANNELS.command.statsNativeConfirmDialog, (event, message) => {
-    event.returnValue = confirmStatsNativeDialog(message);
-  });
-  ipcMain.on(IPC_CHANNELS.command.statsNativeDialogOpened, (event) => {
-    suspendStatsWindowLayerForNativeDialog();
-    event.returnValue = true;
-  });
-  ipcMain.on(IPC_CHANNELS.command.statsNativeDialogClosed, () => {
-    restoreStatsWindowLayerAfterNativeDialog();
-  });
-}
-
 /**
  * Toggle the stats overlay window: create on first call, then show/hide.
  * The React app stays mounted across toggles — state is preserved.
@@ -191,12 +161,7 @@ export async function toggleStatsOverlay(options: StatsWindowOptions): Promise<v
         throw error;
       });
     if (generation !== statsWindowGeneration || statsWindow) return;
-    statsWindow = new BrowserWindow(
-      buildStatsWindowOptions({
-        preloadPath: options.preloadPath,
-        bounds: options.resolveBounds(),
-      }),
-    );
+    statsWindow = new BrowserWindow(buildStatsWindowOptions({ bounds: options.resolveBounds() }));
 
     statsWindow.setTitle(STATS_WINDOW_TITLE);
     statsWindow.webContents.on('page-title-updated', (event) => {
@@ -248,7 +213,6 @@ export async function toggleStatsOverlay(options: StatsWindowOptions): Promise<v
  * Call this once during app initialization.
  */
 export function registerStatsOverlayToggle(options: StatsWindowOptions): void {
-  registerStatsNativeDialogLayerHandlers();
   if (toggleRegistered) return;
   toggleRegistered = true;
   ipcMain.on(IPC_CHANNELS.command.toggleStatsOverlay, () => {

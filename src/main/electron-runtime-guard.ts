@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { writeTextFileAtomicallyDurable } from '../shared/fs-utils';
 
-export const SUPPORTED_ELECTRON_MAJOR = 43;
+export const SUPPORTED_ELECTRON_MAJOR = 45;
 const RUNTIME_STATE_FILE_NAME = 'electron-runtime.json';
 
 type ElectronRuntimeState = {

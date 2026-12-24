@@ -10,7 +10,7 @@ export type BuildAnilistSetupUrlDeps = {
 
 export type ConsumeAnilistSetupCallbackUrlDeps = {
   rawUrl: string;
-  saveToken: (token: string) => boolean;
+  saveToken: (token: string) => Promise<boolean>;
   setCachedToken: (token: string) => void;
   setResolvedState: (resolvedAt: number) => void;
   setSetupPageOpened: (opened: boolean) => void;
@@ -65,23 +65,24 @@ export function findAnilistSetupDeepLinkArgvUrl(argv: readonly string[]): string
   return null;
 }
 
+/** Returns whether the URL carried a token. Saving and signing in continue in the background. */
 export function consumeAnilistSetupCallbackUrl(deps: ConsumeAnilistSetupCallbackUrlDeps): boolean {
   const token = extractAnilistAccessTokenFromUrl(deps.rawUrl);
   if (!token) {
     return false;
   }
 
-  if (!deps.saveToken(token)) {
-    deps.setSetupPageOpened(true);
-    return true;
-  }
-
-  const resolvedAt = Date.now();
-  deps.setCachedToken(token);
-  deps.setResolvedState(resolvedAt);
-  deps.setSetupPageOpened(false);
-  deps.onSuccess();
-  deps.closeWindow();
+  void deps.saveToken(token).then((saved) => {
+    if (!saved) {
+      deps.setSetupPageOpened(true);
+      return;
+    }
+    deps.setCachedToken(token);
+    deps.setResolvedState(Date.now());
+    deps.setSetupPageOpened(false);
+    deps.onSuccess();
+    deps.closeWindow();
+  });
   return true;
 }
 

@@ -584,3 +584,30 @@ test('failed migration remains pending and acknowledgement preserves concurrent 
     lastNotifiedVersion: '0.15.0',
   });
 });
+
+for (const source of ['manual', 'automatic'] as const) {
+  test(`${source} check does not offer a release the updater declined, even from GitHub`, async () => {
+    const { deps, calls } = createDeps({
+      checkAppUpdate: async () => ({
+        available: false,
+        version: '0.15.0',
+        canUpdate: true,
+        declined: true,
+      }),
+      fetchLatestStableRelease: async () => ({
+        tag_name: 'v0.15.0',
+        prerelease: false,
+        draft: false,
+        assets: [],
+      }),
+    });
+
+    const result = await createUpdateService(deps).checkForUpdates({ source });
+
+    assert.deepEqual(result, { status: 'up-to-date', version: '0.14.0' });
+    assert.equal(
+      calls.some((call) => /^(available-dialog|notify|manual-install|download)/.test(call)),
+      false,
+    );
+  });
+}

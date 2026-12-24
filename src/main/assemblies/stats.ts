@@ -50,7 +50,7 @@ export interface StatsAssemblyDeps {
   getConfig: () => ResolvedConfig;
   logger: Pick<Logger, 'info' | 'warn' | 'error' | 'debug'>;
   userDataPath: string;
-  /** Compiled main-process directory; the stats bundle, preload and TMDB key sit beside it. */
+  /** Compiled main-process directory; the stats bundle and TMDB key sit beside it. */
   mainDirname: string;
   defaultImmersionDbPath: string;
   anilistRateLimiter: ReturnType<typeof createAnilistRateLimiter>;
@@ -174,7 +174,6 @@ export function createStatsAssembly(deps: StatsAssemblyDeps) {
 
   // One options object serves the overlay's IPC toggle and the session-action toggle.
   const statsOverlayOptions: StatsWindowOptions = {
-    preloadPath: path.join(deps.mainDirname, 'preload-stats.js'),
     getApiBaseUrl: async () => (await ensureStatsServerStarted()).url,
     onStartupError: (error) =>
       deps

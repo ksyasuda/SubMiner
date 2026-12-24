@@ -1,6 +1,7 @@
 import type { BrowserWindow } from 'electron';
 import { BaseWindowTracker, createWindowTracker } from '../../window-trackers';
 import { mergeAiConfig } from '../../ai/config';
+import { hideOverlayWindow } from './overlay-window-flags';
 import {
   AiConfig,
   AnkiConnectConfig,
@@ -107,7 +108,7 @@ export function startOverlayWindowTracker(
     options.releaseOverlayOwner?.();
     if (windowTracker.isTargetWindowMinimized()) {
       for (const window of options.getOverlayWindows()) {
-        window.hide();
+        hideOverlayWindow(window);
       }
       options.syncOverlayShortcuts();
       return;

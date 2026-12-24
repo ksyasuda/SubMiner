@@ -4,7 +4,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { createAnilistTokenStore, type SafeStorageLike } from './anilist-token-store';
+import { createAnilistTokenStore } from './anilist-token-store';
+import type { SecretStorage } from '../secret-storage';
 
 function createTempTokenFile(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subminer-anilist-token-'));
@@ -19,47 +20,50 @@ function createLogger() {
   };
 }
 
-function createStorage(encryptionAvailable: boolean): SafeStorageLike {
+function createStorage(encryptionAvailable: boolean): SecretStorage {
   return {
-    isEncryptionAvailable: () => encryptionAvailable,
-    encryptString: (value: string) => Buffer.from(`enc:${value}`, 'utf-8'),
-    decryptString: (value: Buffer) => {
+    isAsyncEncryptionAvailable: async () => encryptionAvailable,
+    encryptStringAsync: async (value: string) => Buffer.from(`enc:${value}`, 'utf-8'),
+    decryptStringAsync: async (value: Buffer) => {
       const raw = value.toString('utf-8');
-      return raw.startsWith('enc:') ? raw.slice(4) : raw;
+      return { result: raw.startsWith('enc:') ? raw.slice(4) : raw, shouldReEncrypt: false };
     },
   };
 }
 
-function createPassthroughStorage(): SafeStorageLike {
+function createPassthroughStorage(): SecretStorage {
   return {
-    isEncryptionAvailable: () => true,
-    encryptString: (value: string) => Buffer.from(value, 'utf-8'),
-    decryptString: (value: Buffer) => value.toString('utf-8'),
+    isAsyncEncryptionAvailable: async () => true,
+    encryptStringAsync: async (value: string) => Buffer.from(value, 'utf-8'),
+    decryptStringAsync: async (value: Buffer) => ({
+      result: value.toString('utf-8'),
+      shouldReEncrypt: false,
+    }),
   };
 }
 
-function createTransientUnavailableStorage(): SafeStorageLike & {
+function createTransientUnavailableStorage(): SecretStorage & {
   setAvailable: (next: boolean) => void;
 } {
   let available = false;
   return {
-    isEncryptionAvailable: () => available,
-    encryptString: (value: string) => Buffer.from(`enc:${value}`, 'utf-8'),
-    decryptString: (value: Buffer) => {
+    isAsyncEncryptionAvailable: async () => available,
+    encryptStringAsync: async (value: string) => Buffer.from(`enc:${value}`, 'utf-8'),
+    decryptStringAsync: async (value: Buffer) => {
       const raw = value.toString('utf-8');
-      return raw.startsWith('enc:') ? raw.slice(4) : raw;
+      return { result: raw.startsWith('enc:') ? raw.slice(4) : raw, shouldReEncrypt: false };
     },
     getSelectedStorageBackend: () => (available ? 'gnome_libsecret' : 'unknown'),
     setAvailable(next: boolean) {
       available = next;
     },
-  } as SafeStorageLike & { setAvailable: (next: boolean) => void };
+  } as SecretStorage & { setAvailable: (next: boolean) => void };
 }
 
-test('anilist token store saves and loads encrypted token', () => {
+test('anilist token store saves and loads encrypted token', async () => {
   const filePath = createTempTokenFile();
   const store = createAnilistTokenStore(filePath, createLogger(), createStorage(true));
-  assert.equal(store.saveToken('  demo-token  '), true);
+  assert.equal(await store.saveToken('  demo-token  '), true);
 
   const payload = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as {
     encryptedToken?: string;
@@ -67,19 +71,19 @@ test('anilist token store saves and loads encrypted token', () => {
   };
   assert.equal(typeof payload.encryptedToken, 'string');
   assert.equal(payload.plaintextToken, undefined);
-  assert.equal(store.loadToken(), 'demo-token');
+  assert.equal(await store.loadToken(), 'demo-token');
 });
 
-test('anilist token store refuses to persist token when encryption unavailable', () => {
+test('anilist token store refuses to persist token when encryption unavailable', async () => {
   const filePath = createTempTokenFile();
   const store = createAnilistTokenStore(filePath, createLogger(), createStorage(false));
-  assert.equal(store.saveToken('plain-token'), false);
+  assert.equal(await store.saveToken('plain-token'), false);
 
   assert.equal(fs.existsSync(filePath), false);
-  assert.equal(store.loadToken(), null);
+  assert.equal(await store.loadToken(), null);
 });
 
-test('anilist token store retries safeStorage after transient encryption unavailability', () => {
+test('anilist token store retries safeStorage after transient encryption unavailability', async () => {
   const filePath = createTempTokenFile();
   fs.writeFileSync(
     filePath,
@@ -92,15 +96,15 @@ test('anilist token store retries safeStorage after transient encryption unavail
   const storage = createTransientUnavailableStorage();
   const store = createAnilistTokenStore(filePath, createLogger(), storage);
 
-  assert.equal(store.loadToken(), null);
+  assert.equal(await store.loadToken(), null);
   storage.setAvailable(true);
 
-  assert.equal(store.loadToken(), 'stored-token');
-  assert.equal(store.saveToken('new-token'), true);
-  assert.equal(store.loadToken(), 'new-token');
+  assert.equal(await store.loadToken(), 'stored-token');
+  assert.equal(await store.saveToken('new-token'), true);
+  assert.equal(await store.loadToken(), 'new-token');
 });
 
-test('anilist token store migrates legacy plaintext to encrypted', () => {
+test('anilist token store migrates legacy plaintext to encrypted', async () => {
   const filePath = createTempTokenFile();
   fs.writeFileSync(
     filePath,
@@ -109,7 +113,7 @@ test('anilist token store migrates legacy plaintext to encrypted', () => {
   );
 
   const store = createAnilistTokenStore(filePath, createLogger(), createStorage(true));
-  assert.equal(store.loadToken(), 'legacy-token');
+  assert.equal(await store.loadToken(), 'legacy-token');
 
   const payload = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as {
     encryptedToken?: string;
@@ -119,18 +123,41 @@ test('anilist token store migrates legacy plaintext to encrypted', () => {
   assert.equal(payload.plaintextToken, undefined);
 });
 
-test('anilist token store refuses passthrough safeStorage implementation', () => {
+test('anilist token store refuses passthrough safeStorage implementation', async () => {
   const filePath = createTempTokenFile();
   const store = createAnilistTokenStore(filePath, createLogger(), createPassthroughStorage());
-  assert.equal(store.saveToken('demo-token'), false);
-  assert.equal(store.loadToken(), null);
+  assert.equal(await store.saveToken('demo-token'), false);
+  assert.equal(await store.loadToken(), null);
 });
 
-test('anilist token store clears persisted token file', () => {
+test('anilist token store clears persisted token file', async () => {
   const filePath = createTempTokenFile();
   const store = createAnilistTokenStore(filePath, createLogger(), createStorage(true));
-  store.saveToken('to-clear');
+  await store.saveToken('to-clear');
   assert.equal(fs.existsSync(filePath), true);
   store.clearToken();
+  assert.equal(fs.existsSync(filePath), false);
+});
+
+test('anilist token store refuses the hard-coded key Linux falls back to without a keyring', async () => {
+  const filePath = createTempTokenFile();
+  const storage: SecretStorage = {
+    ...createStorage(true),
+    encryptStringAsync: async (value) => Buffer.from(`v10${value}`, 'utf-8'),
+  };
+  const store = createAnilistTokenStore(filePath, createLogger(), storage, 'linux');
+
+  assert.equal(await store.saveToken('demo-token'), false);
+  assert.equal(fs.existsSync(filePath), false);
+});
+
+test('anilist token store does not write a token that was cleared while encrypting', async () => {
+  const filePath = createTempTokenFile();
+  const store = createAnilistTokenStore(filePath, createLogger(), createStorage(true));
+
+  const saving = store.saveToken('late-token');
+  store.clearToken();
+
+  assert.equal(await saving, false);
   assert.equal(fs.existsSync(filePath), false);
 });

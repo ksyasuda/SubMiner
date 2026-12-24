@@ -22,6 +22,8 @@ type JellyfinSession = {
 };
 
 const MAX_RECENT_JELLYFIN_SERVERS = 5;
+export const JELLYFIN_LOGIN_REPLACED_MESSAGE =
+  'Jellyfin login was cancelled by a logout or another login.';
 
 export function normalizeJellyfinServerUrl(value: string): string {
   const trimmed = value.trim();
@@ -63,12 +65,17 @@ function isCastingOffOnlyByOldDefault({ jellyfin, startupWarmups }: RawConfig): 
   );
 }
 
-export function persistJellyfinAuthSession(deps: {
+/** Saves the session, then the config. Throws without touching the config if a logout got in first. */
+export async function persistJellyfinAuthSession(deps: {
   session: JellyfinSession;
   clientInfo: JellyfinClientInfo;
   rawConfig: RawConfig;
   existingRecentServers?: unknown[];
-  saveStoredSession: (session: { serverUrl: string; accessToken: string; userId: string }) => void;
+  saveStoredSession: (session: {
+    serverUrl: string;
+    accessToken: string;
+    userId: string;
+  }) => Promise<boolean>;
   patchRawConfig: (patch: {
     jellyfin: Partial<{
       enabled: boolean;
@@ -78,12 +85,13 @@ export function persistJellyfinAuthSession(deps: {
       castingMode: JellyfinCastingMode;
     }>;
   }) => void;
-}): void {
-  deps.saveStoredSession({
+}): Promise<void> {
+  const saved = await deps.saveStoredSession({
     serverUrl: deps.session.serverUrl,
     accessToken: deps.session.accessToken,
     userId: deps.session.userId,
   });
+  if (!saved) throw new Error(JELLYFIN_LOGIN_REPLACED_MESSAGE);
   deps.patchRawConfig({
     jellyfin: {
       enabled: true,
@@ -113,7 +121,11 @@ export function createHandleJellyfinAuthCommands(deps: {
     password: string,
     clientInfo: JellyfinClientInfo,
   ) => Promise<JellyfinSession>;
-  saveStoredSession: (session: { serverUrl: string; accessToken: string; userId: string }) => void;
+  saveStoredSession: (session: {
+    serverUrl: string;
+    accessToken: string;
+    userId: string;
+  }) => Promise<boolean>;
   clearStoredSession: () => void;
   logInfo: (message: string) => void;
 }) {
@@ -144,7 +156,7 @@ export function createHandleJellyfinAuthCommands(deps: {
       password,
       params.clientInfo,
     );
-    persistJellyfinAuthSession({
+    await persistJellyfinAuthSession({
       session,
       clientInfo: params.clientInfo,
       rawConfig: deps.getRawConfig(),

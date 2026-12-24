@@ -10,11 +10,11 @@ export type PrimarySubtitle = {
 
 export function createUpdateLastCardFromClipboardHandler<TAnki>(deps: {
   getAnkiIntegration: () => TAnki;
-  readClipboardText: () => string;
+  readClipboardText: () => Promise<string>;
   showMpvOsd: (text: string) => void;
   updateLastCardFromClipboardCore: (options: {
     ankiIntegration: TAnki;
-    readClipboardText: () => string;
+    readClipboardText: () => Promise<string>;
     showMpvOsd: (text: string) => void;
   }) => Promise<void>;
 }) {

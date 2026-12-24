@@ -41,7 +41,7 @@ electronTest(
     await writeFile(join(dir, 'index.html'), html);
     await writeFile(
       join(dir, 'clipboard.cjs'),
-      'const { clipboard, contextBridge } = require("electron"); contextBridge.exposeInMainWorld("copyTestSelection", text => clipboard.writeText(text));',
+      'const { contextBridge, ipcRenderer } = require("electron"); contextBridge.exposeInMainWorld("copyTestSelection", text => ipcRenderer.invoke("copy-test-selection", text));',
     );
     await build({
       entryPoints: [resolve('src/core/services/overlay-window-input.ts')],
@@ -53,11 +53,12 @@ electronTest(
     await writeFile(
       join(dir, 'run.cjs'),
       `
-const { app, BrowserWindow, clipboard } = require('electron');
+const { app, BrowserWindow, clipboard, ipcMain } = require('electron');
 const assert = require('node:assert/strict');
 const { handleOverlayWindowBeforeInputEvent } = require('./input.cjs');
 app.setPath('userData', ${JSON.stringify(join(dir, 'user-data'))});
 app.whenReady().then(async () => {
+  ipcMain.handle('copy-test-selection', (_event, text) => clipboard.writeText(text));
   const window = new BrowserWindow({ width: 900, height: 700, show: false, webPreferences: { preload: ${JSON.stringify(join(dir, 'clipboard.cjs'))}, sandbox: false } });
   window.webContents.on('console-message', (_event, details) => {
     if (details.level === 'error') console.error(details.message);
@@ -82,9 +83,9 @@ app.whenReady().then(async () => {
   assert.equal(await run('checks.clickCue()'), 0);
   assert.equal(await run('checks.updatePlayback()'), 0);
   assert.deepEqual(await run('checks.selected()'), expected);
-  const previousClipboard = clipboard.readText();
+  const previousClipboard = await clipboard.readText();
   try {
-    clipboard.writeText('sentinel');
+    await clipboard.writeText('sentinel');
     window.show(); app.focus({ steal: true }); window.focus(); window.webContents.focus();
     await new Promise(resolve => setTimeout(resolve, 100));
     await run('checks.clear()');
@@ -115,12 +116,12 @@ app.whenReady().then(async () => {
     await new Promise(resolve => setTimeout(resolve, 100));
     assert.equal(intercepted, 0);
     assert.equal(await run('checks.fallbackCopies()'), 0);
-    assert.equal(clipboard.readText() === expected.text, true, 'Keyboard copies the selected excerpt');
-    clipboard.writeText('sentinel');
+    assert.equal(await clipboard.readText() === expected.text, true, 'Keyboard copies the selected excerpt');
+    await clipboard.writeText('sentinel');
     await run('checks.clickCopy()');
     await new Promise(resolve => setTimeout(resolve, 100));
-    assert.equal(clipboard.readText() === expected.text, true, 'Button copies the selected excerpt');
-  } finally { clipboard.writeText(previousClipboard); }
+    assert.equal(await clipboard.readText() === expected.text, true, 'Button copies the selected excerpt');
+  } finally { await clipboard.writeText(previousClipboard); }
   await run('document.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true}))');
   assert.equal(await run('checks.selected()'), null);
   assert.equal(await run('checks.buttonVisible()'), false);

@@ -79,6 +79,7 @@ export interface IpcServiceDeps {
   getSubtitleSidebarSnapshot?: () => Promise<SubtitleSidebarSnapshot>;
   getSubtitleSidebarPlaybackState?: () => SubtitleSidebarPlaybackState;
   getSubtitleSidebarOpen?: () => boolean;
+  copySubtitleSidebarSelection?: (text: string) => Promise<void>;
   getPlaybackPaused: () => boolean | null | Promise<boolean | null>;
   getSubtitlePosition: () => unknown;
   getSubtitleStyle: () => unknown;
@@ -352,6 +353,7 @@ export interface IpcDepsRuntimeOptions {
   getSubtitleSidebarSnapshot?: () => Promise<SubtitleSidebarSnapshot>;
   getSubtitleSidebarPlaybackState?: () => SubtitleSidebarPlaybackState;
   getSubtitleSidebarOpen?: () => boolean;
+  copySubtitleSidebarSelection?: (text: string) => Promise<void>;
   getPlaybackPaused: () => boolean | null | Promise<boolean | null>;
   getSubtitlePosition: () => unknown;
   getSubtitleStyle: () => unknown;
@@ -434,6 +436,7 @@ export function createIpcDepsRuntime(options: IpcDepsRuntimeOptions): IpcService
     getSubtitleSidebarSnapshot: options.getSubtitleSidebarSnapshot,
     getSubtitleSidebarPlaybackState: options.getSubtitleSidebarPlaybackState,
     getSubtitleSidebarOpen: options.getSubtitleSidebarOpen ?? (() => false),
+    copySubtitleSidebarSelection: options.copySubtitleSidebarSelection,
     getPlaybackPaused: options.getPlaybackPaused,
     getSubtitlePosition: options.getSubtitlePosition,
     getSubtitleStyle: options.getSubtitleStyle,
@@ -711,6 +714,15 @@ export function registerIpcHandlers(deps: IpcServiceDeps, ipc: IpcMainRegistrar 
 
   ipc.handle(IPC_CHANNELS.request.getSubtitleSidebarOpen, () => {
     return deps.getSubtitleSidebarOpen?.() ?? false;
+  });
+
+  // Electron 44 removed the clipboard module from renderers, so the sidebar copies through main.
+  ipc.handle(IPC_CHANNELS.request.copySubtitleSidebarSelection, async (_event, text: unknown) => {
+    if (typeof text !== 'string') throw new TypeError('Subtitle selection must be text.');
+    if (!deps.copySubtitleSidebarSelection) {
+      throw new Error('Subtitle sidebar copying is unavailable.');
+    }
+    await deps.copySubtitleSidebarSelection(text);
   });
 
   ipc.handle(IPC_CHANNELS.request.getPlaybackPaused, () => {

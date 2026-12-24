@@ -13,7 +13,7 @@ Read when: changing renderer calls, preload APIs, session bindings or socket rou
 | --- | --- | --- |
 | Overlay renderer | Electron IPC through [preload](../../src/preload.ts) | [IPC service](../../src/core/services/ipc.ts) and [Anki and Jimaku](../../src/core/services/anki-jimaku-ipc.ts) |
 | Settings and sync windows | Window-specific preload bridges | [Settings](../../src/main/runtime/config-settings-ipc.ts) and [sync handlers](../../src/main/runtime/sync-ui-ipc-handlers.ts) |
-| Stats dashboard | [HTTP contract](../../src/types/stats-http-contract.ts) | [Stats server](./stats-storage-and-sync.md). Native window functions stay in [stats preload](../../src/preload-stats.ts). |
+| Stats dashboard | [HTTP contract](../../src/types/stats-http-contract.ts) | [Stats server](./stats-storage-and-sync.md). |
 | Launcher or plugin targeting the app | App control socket carrying CLI arguments | [CLI runtime](../../src/main/cli-runtime.ts) |
 | Player | mpv JSON IPC socket carrying commands and property events | [Playback assembly](../../src/main/assemblies/playback.ts) |
 

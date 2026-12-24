@@ -1856,7 +1856,11 @@ const { runAndApplyStartupState } = composeHeadlessStartupHandlers<
         });
         return () => server.close();
       },
-      onReady: () => startup.runAppReady(),
+      onReady: async () => {
+        // Everything that reads the Jellyfin login does so synchronously.
+        await jellyfinTokenStore.loadSession();
+        await startup.runAppReady();
+      },
       onWillQuitCleanup: () => onWillQuitCleanupHandler(),
       shouldRestoreWindowsOnActivate: () => shouldRestoreWindowsOnActivateHandler(),
       restoreWindowsOnActivate: () => restoreWindowsOnActivateHandler(),

@@ -80,7 +80,7 @@ First-run setup can download FFmpeg, install the `subminer` command, and create 
 
 ### macOS {#macos}
 
-Requires macOS 12 (Monterey) or later. The release DMG is built for Apple Silicon. On an Intel Mac, build [from source](#from-source).
+Requires macOS 13 (Ventura) or later. The release DMG is built for Apple Silicon. On an Intel Mac, build [from source](#from-source).
 
 1. **Install mpv** with Homebrew:
 

@@ -201,6 +201,29 @@ test('app updater installs a custom HTTP executor before native checks', async (
   assert.equal(differentialDownloadDuringCheck, true);
 });
 
+test('a newer release that electron-updater declines for this OS is not offered', async () => {
+  const appUpdater = createElectronAppUpdater({
+    currentVersion: '0.14.0',
+    isPackaged: true,
+    updater: {
+      autoDownload: true,
+      allowPrerelease: false,
+      allowDowngrade: false,
+      checkForUpdates: async () => ({
+        isUpdateAvailable: false,
+        updateInfo: { version: '0.15.0' },
+      }),
+      downloadUpdate: async () => [],
+      quitAndInstall: () => {},
+    },
+    log: () => {},
+  });
+
+  const result = await appUpdater.checkForUpdates('stable');
+  assert.equal(result.available, false);
+  assert.equal(result.declined, true);
+});
+
 test('resolveMacAppBundlePath resolves packaged macOS executable path', () => {
   assert.equal(
     resolveMacAppBundlePath('/Applications/SubMiner.app/Contents/MacOS/SubMiner'),

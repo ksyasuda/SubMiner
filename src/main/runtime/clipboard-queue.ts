@@ -8,21 +8,20 @@ type MpvClientLike = {
 
 export type AppendClipboardVideoToQueueRuntimeDeps = {
   getMpvClient: () => MpvClientLike | null;
-  readClipboardText: () => string;
+  readClipboardText: () => Promise<string>;
   showMpvOsd: (text: string) => void;
   sendMpvCommand: (command: (string | number)[]) => void;
 };
 
-export function appendClipboardVideoToQueueRuntime(deps: AppendClipboardVideoToQueueRuntimeDeps): {
-  ok: boolean;
-  message: string;
-} {
+export async function appendClipboardVideoToQueueRuntime(
+  deps: AppendClipboardVideoToQueueRuntimeDeps,
+): Promise<{ ok: boolean; message: string }> {
   const mpvClient = deps.getMpvClient();
   if (!mpvClient || !mpvClient.connected) {
     return { ok: false, message: 'MPV is not connected.' };
   }
 
-  const clipboardText = deps.readClipboardText();
+  const clipboardText = await deps.readClipboardText();
   const parsedPath = parseClipboardVideoPath(clipboardText);
   if (!parsedPath) {
     deps.showMpvOsd('Clipboard does not contain a supported video path.');

@@ -136,6 +136,7 @@ test('runtime guard allows a patch downgrade while preserving minor downgrade pr
     const result = enforceElectronRuntimeGuard({
       electronVersion: '43.7.2',
       userDataPath,
+      supportedElectronMajor: 43,
     });
 
     assert.equal(result.ok, true);
@@ -148,6 +149,7 @@ test('runtime guard allows a patch downgrade while preserving minor downgrade pr
     const minorDowngrade = enforceElectronRuntimeGuard({
       electronVersion: '43.6.99',
       userDataPath,
+      supportedElectronMajor: 43,
     });
     assert.equal(minorDowngrade.ok, false);
     if (minorDowngrade.ok) return;

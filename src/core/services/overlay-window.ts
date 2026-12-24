@@ -203,8 +203,6 @@ export function createOverlayWindow(
     });
   });
 
-  window.hide();
-
   window.on('closed', () => {
     options.onWindowClosed(kind, window);
   });

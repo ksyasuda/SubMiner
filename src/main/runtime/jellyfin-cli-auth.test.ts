@@ -12,7 +12,10 @@ test('jellyfin auth handler processes logout', async () => {
   const handleAuth = createHandleJellyfinAuthCommands({
     getRawConfig: () => ({}),
     patchRawConfig: () => calls.push('patch'),
-    saveStoredSession: () => calls.push('save'),
+    saveStoredSession: async () => {
+      calls.push('save');
+      return true;
+    },
     clearStoredSession: () => calls.push('clear'),
     authenticateWithPassword: async () => {
       throw new Error('should not authenticate');
@@ -53,9 +56,10 @@ test('jellyfin auth handler processes login', async () => {
       patchPayload = patch;
       calls.push('patch');
     },
-    saveStoredSession: (session) => {
+    saveStoredSession: async (session) => {
       storedSession = session;
       calls.push('save');
+      return true;
     },
     clearStoredSession: () => calls.push('clear'),
     authenticateWithPassword: async () => ({
@@ -106,11 +110,11 @@ test('jellyfin auth handler processes login', async () => {
   assert.ok(calls.some((entry) => entry.includes('Jellyfin login succeeded')));
 });
 
-test('persistJellyfinAuthSession stores session config and recent servers', () => {
+test('persistJellyfinAuthSession stores session config and recent servers', async () => {
   let patchPayload: unknown = null;
   let storedSession: unknown = null;
 
-  persistJellyfinAuthSession({
+  await persistJellyfinAuthSession({
     session: {
       serverUrl: 'http://localhost:8096',
       username: 'alice',
@@ -129,8 +133,9 @@ test('persistJellyfinAuthSession stores session config and recent servers', () =
       '',
       'http://another.example:8096',
     ],
-    saveStoredSession: (session) => {
+    saveStoredSession: async (session) => {
       storedSession = session;
+      return true;
     },
     patchRawConfig: (patch) => {
       patchPayload = patch;
@@ -156,7 +161,7 @@ test('persistJellyfinAuthSession stores session config and recent servers', () =
   });
 });
 
-test('a first sign-in turns casting on unless the user had already turned it off', () => {
+test('a first sign-in turns casting on unless the user had already turned it off', async () => {
   // The Jellyfin settings v0.23.0 wrote into every new config.
   const generated = {
     enabled: false,
@@ -204,9 +209,9 @@ test('a first sign-in turns casting on unless the user had already turned it off
       const configDir = path.join(dir, name);
       fs.mkdirSync(configDir);
       fs.writeFileSync(path.join(configDir, 'config.jsonc'), JSON.stringify(config));
-      const signIn = () => {
+      const signIn = async () => {
         const service = new ConfigService(configDir);
-        persistJellyfinAuthSession({
+        await persistJellyfinAuthSession({
           session: {
             serverUrl: 'http://localhost:8096',
             username: 'alice',
@@ -215,13 +220,13 @@ test('a first sign-in turns casting on unless the user had already turned it off
           },
           clientInfo: { deviceId: 'd1', clientName: 'SubMiner', clientVersion: '1.0' },
           rawConfig: service.getRawConfig(),
-          saveStoredSession: () => {},
+          saveStoredSession: async () => true,
           patchRawConfig: (patch) => service.patchRawConfig(patch),
         });
         return new ConfigService(configDir).getConfig().jellyfin.castingMode;
       };
-      assert.equal(signIn(), expected, name);
-      assert.equal(signIn(), expected, `${name}, signing in again`);
+      assert.equal(await signIn(), expected, name);
+      assert.equal(await signIn(), expected, `${name}, signing in again`);
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -232,7 +237,7 @@ test('jellyfin auth handler no-ops when no auth command', async () => {
   const handleAuth = createHandleJellyfinAuthCommands({
     getRawConfig: () => ({}),
     patchRawConfig: () => {},
-    saveStoredSession: () => {},
+    saveStoredSession: async () => true,
     clearStoredSession: () => {},
     authenticateWithPassword: async () => ({
       serverUrl: '',
@@ -263,4 +268,22 @@ test('jellyfin auth handler no-ops when no auth command', async () => {
   });
 
   assert.equal(handled, false);
+});
+
+test('a login overtaken by a logout leaves the config alone', async () => {
+  await assert.rejects(
+    persistJellyfinAuthSession({
+      session: {
+        serverUrl: 'http://media',
+        username: 'alice',
+        accessToken: 'token',
+        userId: 'uid',
+      },
+      clientInfo: { deviceId: 'd1', clientName: 'SubMiner', clientVersion: '1.0' },
+      rawConfig: {},
+      saveStoredSession: async () => false,
+      patchRawConfig: () => assert.fail('config was patched after the logout'),
+    }),
+    /cancelled by a logout/,
+  );
 });

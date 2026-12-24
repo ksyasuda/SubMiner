@@ -177,6 +177,12 @@ app
       });
       request.on('end', () => {
         const message = JSON.parse(body);
+        response.setHeader('Content-Type', 'application/json');
+        // Hachidori's background card index can refresh while setup is being checked.
+        if (message.action === 'findNotes') {
+          response.end(JSON.stringify({ result: [], error: null }));
+          return;
+        }
         assert.equal(message.action, 'multi');
         const result = message.params.actions.map(({ action }) => ({
           result:
@@ -187,7 +193,6 @@ app
                 : fields,
           error: null,
         }));
-        response.setHeader('Content-Type', 'application/json');
         response.end(JSON.stringify({ result, error: null }));
       });
     });

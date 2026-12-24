@@ -147,9 +147,10 @@ test('createHandleJellyfinSetupSubmissionHandler applies successful login', asyn
       clientVersion: '1.0',
       deviceId: 'did',
     }),
-    saveStoredSession: (session) => {
+    saveStoredSession: async (session) => {
       savedSession = session;
       calls.push('save');
+      return true;
     },
     clearStoredSession: () => calls.push('clear'),
     patchJellyfinConfig: (session) => {
@@ -205,7 +206,10 @@ test('createHandleJellyfinSetupSubmissionHandler reports failure to OSD', async 
       clientVersion: '1.0',
       deviceId: 'did',
     }),
-    saveStoredSession: () => calls.push('save'),
+    saveStoredSession: async () => {
+      calls.push('save');
+      return true;
+    },
     clearStoredSession: () => calls.push('clear'),
     patchJellyfinConfig: () => calls.push('patch'),
     logInfo: () => calls.push('info'),
@@ -235,7 +239,10 @@ test('createHandleJellyfinSetupSubmissionHandler reports logout failure inline',
       clientVersion: '1.0',
       deviceId: 'did',
     }),
-    saveStoredSession: () => calls.push('save'),
+    saveStoredSession: async () => {
+      calls.push('save');
+      return true;
+    },
     clearStoredSession: () => {
       throw new Error('logout failed');
     },
@@ -282,7 +289,10 @@ test('createHandleJellyfinSetupSubmissionHandler ignores concurrent login submis
       clientVersion: '1.0',
       deviceId: 'did',
     }),
-    saveStoredSession: () => calls.push('save'),
+    saveStoredSession: async () => {
+      calls.push('save');
+      return true;
+    },
     clearStoredSession: () => calls.push('clear'),
     patchJellyfinConfig: () => calls.push('patch'),
     logInfo: () => calls.push('info'),
@@ -336,7 +346,10 @@ test('createHandleJellyfinSetupSubmissionHandler handles logout and done', async
       clientVersion: '1.0',
       deviceId: 'did',
     }),
-    saveStoredSession: () => calls.push('save'),
+    saveStoredSession: async () => {
+      calls.push('save');
+      return true;
+    },
     clearStoredSession: () => calls.push('clear'),
     patchJellyfinConfig: () => calls.push('patch'),
     stopRemoteSession: () => calls.push('stop-remote'),
@@ -460,7 +473,10 @@ function makeOpenDeps(
       clientVersion: '1.0',
       deviceId: 'did',
     }),
-    saveStoredSession: () => calls.push('save'),
+    saveStoredSession: async () => {
+      calls.push('save');
+      return true;
+    },
     clearStoredSession: () => calls.push('clear'),
     patchJellyfinConfig: () => calls.push('patch'),
     logInfo: () => calls.push('info'),
@@ -569,4 +585,41 @@ test('createOpenJellyfinSetupWindowHandler handles ipc bridge submissions', asyn
   hooks.closed?.();
   assert.ok(calls.includes('unregister-ipc'));
   assert.ok(calls.includes('clear-window'));
+});
+
+test('a setup login overtaken by a logout is reported as failed, not as signed in', async () => {
+  const calls: string[] = [];
+  let finishSave = (_saved: boolean): void => {};
+  const handler = createHandleJellyfinSetupSubmissionHandler({
+    parseSubmissionUrl: (rawUrl) => parseJellyfinSetupSubmissionUrl(rawUrl),
+    authenticateWithPassword: async () => ({
+      serverUrl: 'http://localhost',
+      username: 'a',
+      accessToken: 'token',
+      userId: 'uid',
+    }),
+    getJellyfinClientInfo: () => ({ clientName: 'SubMiner', clientVersion: '1.0', deviceId: 'd' }),
+    saveStoredSession: () => new Promise<boolean>((resolve) => (finishSave = resolve)),
+    clearStoredSession: () => calls.push('clear'),
+    patchJellyfinConfig: () => calls.push('patch'),
+    restartRemoteSession: () => void calls.push('restart'),
+    logInfo: () => calls.push('info'),
+    logError: () => calls.push('error'),
+    showMpvOsd: (message) => calls.push(`osd:${message}`),
+    closeSetupWindow: () => calls.push('close'),
+    reloadSetupWindow: (state) => calls.push(`reload:${state?.statusKind}`),
+  });
+
+  const handled = handler(
+    'subminer://jellyfin-setup?action=login&server=http%3A%2F%2Flocalhost&username=a&password=b',
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls, []);
+  finishSave(false);
+  await handled;
+  assert.deepEqual(calls, [
+    'error',
+    'osd:Jellyfin login failed: Jellyfin login was cancelled by a logout or another login.',
+    'reload:error',
+  ]);
 });

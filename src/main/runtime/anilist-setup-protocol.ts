@@ -3,14 +3,14 @@ import type { NotificationType, OverlayNotificationPayload } from '../../types/n
 export type ConsumeAnilistSetupTokenDeps = {
   consumeAnilistSetupCallbackUrl: (input: {
     rawUrl: string;
-    saveToken: (token: string) => boolean;
+    saveToken: (token: string) => Promise<boolean>;
     setCachedToken: (token: string) => void;
     setResolvedState: (resolvedAt: number) => void;
     setSetupPageOpened: (opened: boolean) => void;
     onSuccess: () => void;
     closeWindow: () => void;
   }) => boolean;
-  saveToken: (token: string) => boolean;
+  saveToken: (token: string) => Promise<boolean>;
   setCachedToken: (token: string) => void;
   setResolvedState: (resolvedAt: number) => void;
   setSetupPageOpened: (opened: boolean) => void;

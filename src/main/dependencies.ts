@@ -66,6 +66,7 @@ export interface MainIpcRuntimeServiceDepsParams {
   getSubtitleSidebarSnapshot?: IpcDepsRuntimeOptions['getSubtitleSidebarSnapshot'];
   getSubtitleSidebarPlaybackState?: IpcDepsRuntimeOptions['getSubtitleSidebarPlaybackState'];
   getSubtitleSidebarOpen?: IpcDepsRuntimeOptions['getSubtitleSidebarOpen'];
+  copySubtitleSidebarSelection?: IpcDepsRuntimeOptions['copySubtitleSidebarSelection'];
   getPlaybackPaused: IpcDepsRuntimeOptions['getPlaybackPaused'];
   focusMainWindow?: IpcDepsRuntimeOptions['focusMainWindow'];
   activatePlaybackWindowForOverlayInteraction?: IpcDepsRuntimeOptions['activatePlaybackWindowForOverlayInteraction'];
@@ -251,6 +252,7 @@ export function createMainIpcRuntimeServiceDeps(
     getSubtitleSidebarSnapshot: params.getSubtitleSidebarSnapshot,
     getSubtitleSidebarPlaybackState: params.getSubtitleSidebarPlaybackState,
     getSubtitleSidebarOpen: params.getSubtitleSidebarOpen,
+    copySubtitleSidebarSelection: params.copySubtitleSidebarSelection,
     getPlaybackPaused: params.getPlaybackPaused,
     getSubtitlePosition: params.getSubtitlePosition,
     getSubtitleStyle: params.getSubtitleStyle,

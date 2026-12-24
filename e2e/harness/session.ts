@@ -202,7 +202,8 @@ async function openPage(cdpPort: number, urlPart: string): Promise<CdpPage> {
   );
   const page = await connectCdpPage(target);
   // A target is listed before its document exists; callers expect a usable DOM.
-  await page.waitFor(`document.readyState === "complete"`, {
+  // The about:blank placeholder it starts with already counts as complete.
+  await page.waitFor(`location.href !== "about:blank" && document.readyState === "complete"`, {
     description: `"${urlPart}" document to load`,
   });
   return page;
