@@ -13,7 +13,6 @@ const REQUIRED_APP_FILES = [
   'dist/preload.js',
   'dist/preload-settings.js',
   'dist/preload-syncui.js',
-  'dist/preload-stats.js',
   'dist/preload-jellyfin-setup.js',
   'dist/preload-youtube-browser.js',
   'dist/fonts/MPLUS1[wght].ttf',
