@@ -2,7 +2,7 @@ import type { BrowserWindow } from 'electron';
 import { BaseWindowTracker } from '../../window-trackers';
 import { WindowGeometry } from '../../types';
 import { applyOverlayClickThrough } from './overlay-click-through';
-import { OVERLAY_WINDOW_CONTENT_READY_FLAG } from './overlay-window-flags';
+import { hideOverlayWindow, OVERLAY_WINDOW_CONTENT_READY_FLAG } from './overlay-window-flags';
 import { watchWindowsOverlayVisibility } from './overlay-visibility-diagnostics';
 import { workspaceOptions } from './macos-dock';
 
@@ -101,7 +101,7 @@ function applyVisibleOverlayVisibility(args: {
       clearPendingWindowsOverlayReveal(mainWindow);
       setOverlayWindowOpacity(mainWindow, 0);
     }
-    mainWindow.hide();
+    hideOverlayWindow(mainWindow);
     args.syncOverlayShortcuts();
     return;
   }
@@ -113,7 +113,7 @@ function applyVisibleOverlayVisibility(args: {
     }
     applyOverlayClickThrough(mainWindow, args.isWindowsPlatform);
     releaseOverlayWindowLevel(mainWindow);
-    mainWindow.hide();
+    hideOverlayWindow(mainWindow);
     args.syncOverlayShortcuts();
     return;
   }
@@ -190,7 +190,7 @@ function applyVisibleOverlayVisibility(args: {
     if (shouldReleaseMacOSOverlayLevel) {
       releaseOverlayWindowLevel(mainWindow);
       if (wasVisible) {
-        mainWindow.hide();
+        hideOverlayWindow(mainWindow);
       }
       return false;
     }
@@ -202,7 +202,7 @@ function applyVisibleOverlayVisibility(args: {
     } else if (shouldReleaseNonNativeOverlayLevel) {
       releaseOverlayWindowLevel(mainWindow);
       if (args.hideNonNativeOverlayWhenTargetUnfocused && wasVisible) {
-        mainWindow.hide();
+        hideOverlayWindow(mainWindow);
       }
     } else if (!forceMousePassthrough || args.isMacOSPlatform) {
       args.ensureOverlayWindowLevel(mainWindow);
@@ -336,7 +336,7 @@ function applyVisibleOverlayVisibility(args: {
       clearPendingWindowsOverlayReveal(mainWindow);
       setOverlayWindowOpacity(mainWindow, 0);
     }
-    mainWindow.hide();
+    hideOverlayWindow(mainWindow);
     args.syncOverlayShortcuts();
     return;
   }
@@ -349,7 +349,7 @@ function applyVisibleOverlayVisibility(args: {
     ) {
       clearPendingWindowsOverlayReveal(mainWindow);
       setOverlayWindowOpacity(mainWindow, 0);
-      mainWindow.hide();
+      hideOverlayWindow(mainWindow);
       args.syncOverlayShortcuts();
       return;
     }
@@ -386,14 +386,14 @@ function applyVisibleOverlayVisibility(args: {
         clearPendingWindowsOverlayReveal(mainWindow);
         setOverlayWindowOpacity(mainWindow, 0);
       }
-      mainWindow.hide();
+      hideOverlayWindow(mainWindow);
       args.syncOverlayShortcuts();
       return;
     }
     args.setTrackerNotReadyWarningShown(false);
     applyOverlayClickThrough(mainWindow, args.isWindowsPlatform);
     releaseOverlayWindowLevel(mainWindow);
-    mainWindow.hide();
+    hideOverlayWindow(mainWindow);
     args.syncOverlayShortcuts();
     return;
   }
@@ -445,7 +445,7 @@ function applyVisibleOverlayVisibility(args: {
     clearPendingWindowsOverlayReveal(mainWindow);
     setOverlayWindowOpacity(mainWindow, 0);
   }
-  mainWindow.hide();
+  hideOverlayWindow(mainWindow);
   args.syncOverlayShortcuts();
 }
 

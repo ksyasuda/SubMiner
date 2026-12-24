@@ -833,3 +833,15 @@ test('macOS explicit hide resets loading OSD suppression before retry', () => {
 
   assert.deepEqual(h.state.osd, [LOADING_OSD, LOADING_OSD]);
 });
+
+// Electron 45 never paints a window hidden before its first show on Linux and Windows, so
+// ready-to-show, which the overlay waits for, would never fire.
+for (const platform of ['linux', 'windows'] as const) {
+  test(`${platform}: an overlay still waiting for its first paint is never hidden`, () => {
+    const h = createHarness({ platform, contentReady: false });
+    assert.equal(h.run().hid, false);
+    assert.equal(h.run({ visibleOverlayVisible: false }).hid, false);
+    assert.equal(h.run({ modalActive: true }).hid, false);
+    assert.equal(h.run({ suspendVisibleOverlay: true }).hid, false);
+  });
+}
