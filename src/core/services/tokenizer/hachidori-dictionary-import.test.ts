@@ -36,6 +36,7 @@ function hachidoriDeps(host: Record<string, unknown> | null) {
       ...createDeps(runScript, { createYomitanExtensionWindow: async () => settingsWindow }),
       getYomitanExt: () => ({
         id: 'hachi',
+        dynamicId: 'hachi',
         name: 'Hachidori',
         version: '1',
         path: '',

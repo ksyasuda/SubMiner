@@ -147,7 +147,7 @@ test('createHandleJellyfinSetupSubmissionHandler applies successful login', asyn
       clientVersion: '1.0',
       deviceId: 'did',
     }),
-    saveStoredSession: (session) => {
+    saveStoredSession: async (session) => {
       savedSession = session;
       calls.push('save');
     },
@@ -205,7 +205,9 @@ test('createHandleJellyfinSetupSubmissionHandler reports failure to OSD', async 
       clientVersion: '1.0',
       deviceId: 'did',
     }),
-    saveStoredSession: () => calls.push('save'),
+    saveStoredSession: async () => {
+      calls.push('save');
+    },
     clearStoredSession: () => calls.push('clear'),
     patchJellyfinConfig: () => calls.push('patch'),
     logInfo: () => calls.push('info'),
@@ -235,7 +237,9 @@ test('createHandleJellyfinSetupSubmissionHandler reports logout failure inline',
       clientVersion: '1.0',
       deviceId: 'did',
     }),
-    saveStoredSession: () => calls.push('save'),
+    saveStoredSession: async () => {
+      calls.push('save');
+    },
     clearStoredSession: () => {
       throw new Error('logout failed');
     },
@@ -282,7 +286,9 @@ test('createHandleJellyfinSetupSubmissionHandler ignores concurrent login submis
       clientVersion: '1.0',
       deviceId: 'did',
     }),
-    saveStoredSession: () => calls.push('save'),
+    saveStoredSession: async () => {
+      calls.push('save');
+    },
     clearStoredSession: () => calls.push('clear'),
     patchJellyfinConfig: () => calls.push('patch'),
     logInfo: () => calls.push('info'),
@@ -336,7 +342,9 @@ test('createHandleJellyfinSetupSubmissionHandler handles logout and done', async
       clientVersion: '1.0',
       deviceId: 'did',
     }),
-    saveStoredSession: () => calls.push('save'),
+    saveStoredSession: async () => {
+      calls.push('save');
+    },
     clearStoredSession: () => calls.push('clear'),
     patchJellyfinConfig: () => calls.push('patch'),
     stopRemoteSession: () => calls.push('stop-remote'),
@@ -460,7 +468,9 @@ function makeOpenDeps(
       clientVersion: '1.0',
       deviceId: 'did',
     }),
-    saveStoredSession: () => calls.push('save'),
+    saveStoredSession: async () => {
+      calls.push('save');
+    },
     clearStoredSession: () => calls.push('clear'),
     patchJellyfinConfig: () => calls.push('patch'),
     logInfo: () => calls.push('info'),

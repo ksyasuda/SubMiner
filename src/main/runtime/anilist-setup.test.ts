@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import {
   buildAnilistSetupFallbackHtml,
@@ -83,14 +84,14 @@ test('findAnilistSetupDeepLinkArgvUrl returns null when missing', () => {
   assert.equal(rawUrl, null);
 });
 
-test('consumeAnilistSetupCallbackUrl persists token and closes window for callback URL', () => {
+test('consumeAnilistSetupCallbackUrl persists token and closes window for callback URL', async () => {
   const originalDateNow = Date.now;
   const events: string[] = [];
   try {
     Date.now = () => 120_000;
     const handled = consumeAnilistSetupCallbackUrl({
       rawUrl: 'https://anilist.subminer.moe/#access_token=saved-token',
-      saveToken: (value: string) => {
+      saveToken: async (value: string) => {
         events.push(`save:${value}`);
         return true;
       },
@@ -103,6 +104,7 @@ test('consumeAnilistSetupCallbackUrl persists token and closes window for callba
     });
 
     assert.equal(handled, true);
+    await setImmediate();
     assert.deepEqual(events, [
       'save:saved-token',
       'cache:saved-token',
@@ -116,11 +118,11 @@ test('consumeAnilistSetupCallbackUrl persists token and closes window for callba
   }
 });
 
-test('consumeAnilistSetupCallbackUrl keeps setup open when token persistence fails', () => {
+test('consumeAnilistSetupCallbackUrl keeps setup open when token persistence fails', async () => {
   const events: string[] = [];
   const handled = consumeAnilistSetupCallbackUrl({
     rawUrl: 'subminer://anilist-setup?access_token=saved-token',
-    saveToken: (value: string) => {
+    saveToken: async (value: string) => {
       events.push(`save:${value}`);
       return false;
     },
@@ -132,6 +134,7 @@ test('consumeAnilistSetupCallbackUrl keeps setup open when token persistence fai
   });
 
   assert.equal(handled, true);
+  await setImmediate();
   assert.deepEqual(events, ['save:saved-token', 'opened:true']);
 });
 
@@ -139,7 +142,7 @@ test('consumeAnilistSetupCallbackUrl ignores non-callback URLs', () => {
   const events: string[] = [];
   const handled = consumeAnilistSetupCallbackUrl({
     rawUrl: 'https://anilist.co/settings/developer',
-    saveToken: () => {
+    saveToken: async () => {
       events.push('save');
       return true;
     },

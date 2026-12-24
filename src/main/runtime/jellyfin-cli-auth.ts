@@ -63,12 +63,16 @@ function isCastingOffOnlyByOldDefault({ jellyfin, startupWarmups }: RawConfig): 
   );
 }
 
-export function persistJellyfinAuthSession(deps: {
+export async function persistJellyfinAuthSession(deps: {
   session: JellyfinSession;
   clientInfo: JellyfinClientInfo;
   rawConfig: RawConfig;
   existingRecentServers?: unknown[];
-  saveStoredSession: (session: { serverUrl: string; accessToken: string; userId: string }) => void;
+  saveStoredSession: (session: {
+    serverUrl: string;
+    accessToken: string;
+    userId: string;
+  }) => Promise<void>;
   patchRawConfig: (patch: {
     jellyfin: Partial<{
       enabled: boolean;
@@ -78,8 +82,8 @@ export function persistJellyfinAuthSession(deps: {
       castingMode: JellyfinCastingMode;
     }>;
   }) => void;
-}): void {
-  deps.saveStoredSession({
+}): Promise<void> {
+  await deps.saveStoredSession({
     serverUrl: deps.session.serverUrl,
     accessToken: deps.session.accessToken,
     userId: deps.session.userId,
@@ -113,7 +117,11 @@ export function createHandleJellyfinAuthCommands(deps: {
     password: string,
     clientInfo: JellyfinClientInfo,
   ) => Promise<JellyfinSession>;
-  saveStoredSession: (session: { serverUrl: string; accessToken: string; userId: string }) => void;
+  saveStoredSession: (session: {
+    serverUrl: string;
+    accessToken: string;
+    userId: string;
+  }) => Promise<void>;
   clearStoredSession: () => void;
   logInfo: (message: string) => void;
 }) {
@@ -144,7 +152,7 @@ export function createHandleJellyfinAuthCommands(deps: {
       password,
       params.clientInfo,
     );
-    persistJellyfinAuthSession({
+    await persistJellyfinAuthSession({
       session,
       clientInfo: params.clientInfo,
       rawConfig: deps.getRawConfig(),

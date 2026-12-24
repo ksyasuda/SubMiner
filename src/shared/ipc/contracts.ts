@@ -62,6 +62,7 @@ export const IPC_CHANNELS = {
     getSubtitleSidebarSnapshot: 'get-subtitle-sidebar-snapshot',
     getSubtitleSidebarPlaybackState: 'get-subtitle-sidebar-playback-state',
     getSubtitleSidebarOpen: 'get-subtitle-sidebar-open',
+    copySubtitleSidebarSelection: 'subtitle-sidebar:copy-selection',
     getPlaybackPaused: 'get-playback-paused',
     getSubtitlePosition: 'get-subtitle-position',
     getSubtitleStyle: 'get-subtitle-style',

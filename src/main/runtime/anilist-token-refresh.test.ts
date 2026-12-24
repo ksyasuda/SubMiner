@@ -13,8 +13,8 @@ test('refresh handler marks state not_checked when tracking disabled', async () 
     setCachedAccessToken: (token) => {
       cached = token;
     },
-    saveStoredToken: () => {},
-    loadStoredToken: () => '',
+    saveStoredToken: async () => {},
+    loadStoredToken: async () => '',
     setClientSecretState: (state) => {
       states.push({ status: state.status, source: state.source });
     },
@@ -43,8 +43,8 @@ test('refresh handler uses literal config token and stores it', async () => {
     setCachedAccessToken: (token) => {
       cached = token;
     },
-    saveStoredToken: (token) => saves.push(token),
-    loadStoredToken: () => '',
+    saveStoredToken: async (token) => saves.push(token),
+    loadStoredToken: async () => '',
     setClientSecretState: () => {},
     getAnilistSetupPageOpened: () => false,
     setAnilistSetupPageOpened: () => {},
@@ -65,8 +65,8 @@ test('refresh handler prefers cached token when not forced', async () => {
     isAnilistTrackingEnabled: () => true,
     getCachedAccessToken: () => 'cached-token',
     setCachedAccessToken: () => {},
-    saveStoredToken: () => {},
-    loadStoredToken: () => {
+    saveStoredToken: async () => {},
+    loadStoredToken: async () => {
       loadCalls += 1;
       return 'stored-token';
     },
@@ -94,8 +94,8 @@ test('refresh handler falls back to stored token without opening setup', async (
     setCachedAccessToken: (token) => {
       cached = token;
     },
-    saveStoredToken: () => {},
-    loadStoredToken: () => '  stored-token  ',
+    saveStoredToken: async () => {},
+    loadStoredToken: async () => '  stored-token  ',
     setClientSecretState: (state) => {
       states.push({ status: state.status, source: state.source });
     },
@@ -128,8 +128,8 @@ test('refresh handler opens setup when missing token and prompting allowed', asy
     setCachedAccessToken: (token) => {
       cached = token;
     },
-    saveStoredToken: () => {},
-    loadStoredToken: () => '',
+    saveStoredToken: async () => {},
+    loadStoredToken: async () => '',
     setClientSecretState: () => {},
     getAnilistSetupPageOpened: () => opened,
     setAnilistSetupPageOpened: (next) => {
@@ -159,8 +159,8 @@ test('refresh handler skips setup open when missing token and prompting disabled
     setCachedAccessToken: (token) => {
       cached = token;
     },
-    saveStoredToken: () => {},
-    loadStoredToken: () => '',
+    saveStoredToken: async () => {},
+    loadStoredToken: async () => '',
     setClientSecretState: (state) => {
       states.push({ status: state.status, source: state.source, message: state.message });
     },

@@ -16,7 +16,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-import { clipboard, contextBridge, ipcRenderer, IpcRendererEvent, webUtils } from 'electron';
+import { contextBridge, ipcRenderer, IpcRendererEvent, webUtils } from 'electron';
 import { resolveOverlayLayerFromArgv } from './preload-args';
 import { createIpcListenerFactories } from './preload-ipc-listeners';
 import type { UnforwardedMpvKeyReport } from './types/session-bindings';
@@ -311,10 +311,8 @@ const electronAPI: ElectronAPI = {
     ipcRenderer.invoke(IPC_CHANNELS.request.getSubtitleSidebarSnapshot),
   getSubtitleSidebarPlaybackState: () =>
     ipcRenderer.invoke(IPC_CHANNELS.request.getSubtitleSidebarPlaybackState),
-  copySubtitleSidebarSelection: async (text: unknown) => {
-    if (typeof text !== 'string') throw new TypeError('Subtitle selection must be text.');
-    clipboard.writeText(text);
-  },
+  copySubtitleSidebarSelection: (text: string): Promise<void> =>
+    ipcRenderer.invoke(IPC_CHANNELS.request.copySubtitleSidebarSelection, text),
   getPlaybackPaused: (): Promise<boolean | null> =>
     ipcRenderer.invoke(IPC_CHANNELS.request.getPlaybackPaused),
 

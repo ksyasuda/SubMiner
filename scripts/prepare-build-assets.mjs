@@ -54,7 +54,7 @@ function fallbackToMacosSource(helperName) {
 // explicit target, swiftc stamps the build machine's OS version as the binary's
 // minimum and the helper fails to load on older systems (#213). The arch stays
 // the host's, matching the single-arch app electron-builder packages here.
-const MACOS_HELPER_DEPLOYMENT_TARGET = '12.0';
+const MACOS_HELPER_DEPLOYMENT_TARGET = '13.0';
 
 function macosHelperTarget() {
   return `${os.arch() === 'x64' ? 'x86_64' : 'arm64'}-apple-macos${MACOS_HELPER_DEPLOYMENT_TARGET}`;

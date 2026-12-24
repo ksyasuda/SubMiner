@@ -146,12 +146,12 @@ function getCurrentSecondarySubTextForSentenceCard(
 
 export async function updateLastCardFromClipboard(deps: {
   ankiIntegration: AnkiIntegrationLike | null;
-  readClipboardText: () => string;
+  readClipboardText: () => Promise<string>;
   showMpvOsd: (text: string) => void;
 }): Promise<void> {
   const anki = requireAnkiIntegration(deps.ankiIntegration, deps.showMpvOsd);
   if (!anki) return;
-  await anki.updateLastAddedFromClipboard(deps.readClipboardText());
+  await anki.updateLastAddedFromClipboard(await deps.readClipboardText());
 }
 
 export async function triggerFieldGrouping(deps: {

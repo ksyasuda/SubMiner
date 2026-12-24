@@ -423,10 +423,13 @@ export function createHandleJellyfinSetupSubmissionHandler(deps: {
   getJellyfinClientInfo: () => JellyfinClientInfo;
   saveStoredSession: (
     session: Pick<JellyfinSession, 'serverUrl' | 'accessToken' | 'userId'>,
-  ) => void;
+  ) => Promise<void>;
   clearStoredSession: () => void;
   patchJellyfinConfig: (session: JellyfinSession) => void;
-  persistAuthenticatedSession?: (session: JellyfinSession, clientInfo: JellyfinClientInfo) => void;
+  persistAuthenticatedSession?: (
+    session: JellyfinSession,
+    clientInfo: JellyfinClientInfo,
+  ) => Promise<void>;
   restartRemoteSession?: () => Promise<void> | void;
   stopRemoteSession?: () => void;
   logInfo: (message: string) => void;
@@ -491,9 +494,9 @@ export function createHandleJellyfinSetupSubmissionHandler(deps: {
         clientInfo,
       );
       if (deps.persistAuthenticatedSession) {
-        deps.persistAuthenticatedSession(session, clientInfo);
+        await deps.persistAuthenticatedSession(session, clientInfo);
       } else {
-        deps.saveStoredSession({
+        await deps.saveStoredSession({
           serverUrl: session.serverUrl,
           accessToken: session.accessToken,
           userId: session.userId,
@@ -601,10 +604,13 @@ export function createOpenJellyfinSetupWindowHandler<
   getJellyfinClientInfo: () => JellyfinClientInfo;
   saveStoredSession: (
     session: Pick<JellyfinSession, 'serverUrl' | 'accessToken' | 'userId'>,
-  ) => void;
+  ) => Promise<void>;
   clearStoredSession: () => void;
   patchJellyfinConfig: (session: JellyfinSession) => void;
-  persistAuthenticatedSession?: (session: JellyfinSession, clientInfo: JellyfinClientInfo) => void;
+  persistAuthenticatedSession?: (
+    session: JellyfinSession,
+    clientInfo: JellyfinClientInfo,
+  ) => Promise<void>;
   restartRemoteSession?: () => Promise<void> | void;
   stopRemoteSession?: () => void;
   logInfo: (message: string) => void;
@@ -644,9 +650,7 @@ export function createOpenJellyfinSetupWindowHandler<
       saveStoredSession: (session) => deps.saveStoredSession(session),
       clearStoredSession: () => deps.clearStoredSession(),
       patchJellyfinConfig: (session) => deps.patchJellyfinConfig(session),
-      persistAuthenticatedSession: deps.persistAuthenticatedSession
-        ? (session, clientInfo) => deps.persistAuthenticatedSession?.(session, clientInfo)
-        : undefined,
+      persistAuthenticatedSession: deps.persistAuthenticatedSession,
       restartRemoteSession: deps.restartRemoteSession
         ? () => deps.restartRemoteSession?.()
         : undefined,

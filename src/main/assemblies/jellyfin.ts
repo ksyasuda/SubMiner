@@ -152,7 +152,7 @@ export function createJellyfinAssembly(deps: JellyfinAssemblyDeps) {
   } = composeJellyfinRuntimeHandlers({
     getResolvedJellyfinConfigMainDeps: {
       getResolvedConfig: () => configService.getConfig(),
-      loadStoredSession: () => jellyfinTokenStore.loadSession(),
+      loadStoredSession: () => jellyfinTokenStore.getSession(),
       getEnv: (name) => process.env[name],
     },
     getJellyfinClientInfoMainDeps: {
@@ -452,7 +452,7 @@ export function createJellyfinAssembly(deps: JellyfinAssemblyDeps) {
       },
       encodeURIComponent: (value) => encodeURIComponent(value),
       defaultServerUrl: DEFAULT_CONFIG.jellyfin.serverUrl || 'http://127.0.0.1:8096',
-      hasStoredSession: () => Boolean(jellyfinTokenStore.loadSession()),
+      hasStoredSession: () => Boolean(jellyfinTokenStore.getSession()),
     },
   });
 

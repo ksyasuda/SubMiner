@@ -19,8 +19,8 @@ export function createRefreshAnilistClientSecretStateHandler<
   isAnilistTrackingEnabled: (config: TConfig) => boolean;
   getCachedAccessToken: () => string | null;
   setCachedAccessToken: (token: string | null) => void;
-  saveStoredToken: (token: string) => void;
-  loadStoredToken: () => string | null | undefined;
+  saveStoredToken: (token: string) => Promise<unknown>;
+  loadStoredToken: () => Promise<string | null | undefined>;
   setClientSecretState: (state: AnilistSecretResolutionState) => void;
   getAnilistSetupPageOpened: () => boolean;
   setAnilistSetupPageOpened: (opened: boolean) => void;
@@ -49,7 +49,7 @@ export function createRefreshAnilistClientSecretStateHandler<
     const rawAccessToken = resolved.anilist.accessToken.trim();
     if (rawAccessToken.length > 0) {
       if (options?.force || rawAccessToken !== deps.getCachedAccessToken()) {
-        deps.saveStoredToken(rawAccessToken);
+        await deps.saveStoredToken(rawAccessToken);
       }
       deps.setCachedAccessToken(rawAccessToken);
       deps.setClientSecretState({
@@ -68,7 +68,7 @@ export function createRefreshAnilistClientSecretStateHandler<
       return cachedAccessToken;
     }
 
-    const storedToken = deps.loadStoredToken()?.trim() ?? '';
+    const storedToken = (await deps.loadStoredToken())?.trim() ?? '';
     if (storedToken.length > 0) {
       deps.setCachedAccessToken(storedToken);
       deps.setClientSecretState({

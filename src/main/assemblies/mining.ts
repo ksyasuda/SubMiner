@@ -85,7 +85,7 @@ export interface MiningAssemblyDeps {
     'getCachedMediaPathForCurrentPlayback' | 'shouldRequireMediaCacheForCurrentPlayback'
   >;
   /** Electron's clipboard, injected so the assembly loads under `bun test`. */
-  clipboard: { readText: () => string; writeText: (text: string) => void };
+  clipboard: { readText: () => Promise<string>; writeText: (text: string) => Promise<void> };
   getOverlayNotifications: () => Pick<
     ReturnType<typeof createOverlayNotificationsRuntime>,
     'showConfiguredStatusNotification' | 'showConfiguredPlaybackFeedback'
@@ -307,16 +307,22 @@ export function createMiningAssembly(deps: MiningAssemblyDeps) {
     mineSentenceCardCore,
   });
 
+  const writeClipboardText = (text: string): void => {
+    deps.clipboard.writeText(text).catch((error) => {
+      logger.error('Failed to write to the clipboard:', error);
+    });
+  };
+
   const copySubtitleCount = createHandleMultiCopyDigitHandler({
     getSubtitleTimingTracker: () => appState.subtitleTimingTracker,
-    writeClipboardText: (text) => deps.clipboard.writeText(text),
+    writeClipboardText,
     showMpvOsd: showPlaybackFeedback,
     handleMultiCopyDigitCore,
   });
 
   const copyCurrentSubtitle = createCopyCurrentSubtitleHandler({
     getSubtitleTimingTracker: () => appState.subtitleTimingTracker,
-    writeClipboardText: (text) => deps.clipboard.writeText(text),
+    writeClipboardText,
     showMpvOsd: showStatus,
     copyCurrentSubtitleCore,
   });
@@ -350,6 +356,7 @@ export function createMiningAssembly(deps: MiningAssemblyDeps) {
     | 'getMediaTimingReviewFrame'
     | 'getMediaTimingReviewWaveform'
     | 'stopMediaTimingReviewPreview'
+    | 'copySubtitleSidebarSelection'
     | 'resolveMediaTimingReview'
   > = {
     // Overlay lookups carry no cue context of their own; fall back to snapshotting the
@@ -366,6 +373,7 @@ export function createMiningAssembly(deps: MiningAssemblyDeps) {
     getMediaTimingReviewWaveform: (request) => mediaTimingReviewRuntime.getWaveform(request),
     stopMediaTimingReviewPreview: (reviewId) => mediaTimingReviewRuntime.stopPreview(reviewId),
     resolveMediaTimingReview: (request) => mediaTimingReviewRuntime.resolveReview(request),
+    copySubtitleSidebarSelection: (text) => deps.clipboard.writeText(text),
   };
 
   const cli: CliSlice<

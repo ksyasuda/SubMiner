@@ -30,6 +30,7 @@ export interface ElectronAutoUpdaterLike {
   off?: (event: 'error', listener: (error: unknown) => void) => unknown;
   removeListener?: (event: 'error', listener: (error: unknown) => void) => unknown;
   checkForUpdates: () => Promise<{
+    isUpdateAvailable?: boolean;
     updateInfo?: {
       version?: string;
     };
@@ -251,7 +252,10 @@ export function createElectronAppUpdater(options: {
       const result = await updater.checkForUpdates();
       const version = result?.updateInfo?.version ?? options.currentVersion;
       return {
-        available: compareSemverLike(version, options.currentVersion) > 0,
+        // electron-updater declines a newer release this OS version cannot run.
+        available:
+          result?.isUpdateAvailable !== false &&
+          compareSemverLike(version, options.currentVersion) > 0,
         version,
         canUpdate: true,
       };

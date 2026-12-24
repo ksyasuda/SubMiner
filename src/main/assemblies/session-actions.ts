@@ -65,7 +65,7 @@ export interface SessionActionsAssemblyDeps {
   plugins: { host: Pick<PluginsAssembly['host'], 'runAction'> };
   toggleVisibleOverlay: () => void;
   triggerSubsyncFromConfig: () => Promise<void>;
-  readClipboardText: () => string;
+  readClipboardText: () => Promise<string>;
   /** Raw mpv OSD, bypassing the configured notification type. */
   showMpvOsd: (text: string) => void;
   /** Renderer-issued mpv commands; playback sanitizes subtitle seeks. */
@@ -142,8 +142,8 @@ export function createSessionActionsAssembly(deps: SessionActionsAssemblyDeps) {
         overlayManager.broadcastToOverlayWindows(IPC_CHANNELS.event.subtitleSidebarToggle),
       toggleNotificationHistory: () =>
         deps.getOverlayNotifications().toggleNotificationHistoryPanel(),
-      appendClipboardVideoToQueue: () => {
-        appendClipboardVideoToQueue();
+      appendClipboardVideoToQueue: async () => {
+        await appendClipboardVideoToQueue();
       },
       markLastCardAsAudioCard: () => mining.markLastCardAsAudioCard(),
       markActiveVideoWatched: () => deps.stats.markActiveVideoWatched(),

@@ -1,8 +1,7 @@
 import * as fs from 'fs';
 import electron from 'electron';
 import { ensureDirForFile } from '../../shared/fs-utils';
-
-const { safeStorage } = electron;
+import { isEncryptedWithHardcodedKey, type SecretStorage } from './secret-storage';
 
 interface PersistedSessionPayload {
   encryptedSession?: string;
@@ -24,8 +23,11 @@ export interface JellyfinStoredSession {
 }
 
 export interface JellyfinTokenStore {
-  loadSession: () => JellyfinStoredSession | null;
-  saveSession: (session: JellyfinStoredSession) => void;
+  /** Decrypts the saved session into memory. Call once at startup, before getSession. */
+  loadSession: () => Promise<void>;
+  getSession: () => JellyfinStoredSession | null;
+  /** Updates getSession right away; resolves once the session is on disk. */
+  saveSession: (session: JellyfinStoredSession) => Promise<void>;
   clearSession: () => void;
 }
 
@@ -41,65 +43,100 @@ export function createJellyfinTokenStore(
     warn: (message: string, details?: unknown) => void;
     error: (message: string, details?: unknown) => void;
   },
+  storage: SecretStorage = electron.safeStorage,
+  platform: NodeJS.Platform = process.platform,
 ): JellyfinTokenStore {
-  return {
-    loadSession(): JellyfinStoredSession | null {
-      if (!fs.existsSync(filePath)) {
-        return null;
-      }
-      try {
-        const raw = fs.readFileSync(filePath, 'utf-8');
-        const parsed = JSON.parse(raw) as PersistedSessionPayload;
+  let current: JellyfinStoredSession | null = null;
+  // Encryption is async, so a write that a later save or clear overtook must not reach disk.
+  let latestWrite = 0;
 
-        if (typeof parsed.encryptedSession === 'string' && parsed.encryptedSession.length > 0) {
-          const encrypted = Buffer.from(parsed.encryptedSession, 'base64');
-          if (!safeStorage.isEncryptionAvailable()) {
-            logger.warn('Jellyfin session encryption is not available on this system.');
-            return null;
-          }
-          const decrypted = safeStorage.decryptString(encrypted).trim();
-          const session = JSON.parse(decrypted) as Partial<JellyfinStoredSession>;
-          const accessToken =
-            typeof session.accessToken === 'string' ? session.accessToken.trim() : '';
-          const userId = typeof session.userId === 'string' ? session.userId.trim() : '';
-          if (!accessToken || !userId) return null;
-          if (session.serverUrl != null && typeof session.serverUrl !== 'string') return null;
-          return { accessToken, userId, serverUrl: session.serverUrl?.trim() || undefined };
-        }
-
-        if (parsed.plaintextSession && typeof parsed.plaintextSession === 'object') {
-          const accessToken =
-            typeof parsed.plaintextSession.accessToken === 'string'
-              ? parsed.plaintextSession.accessToken.trim()
-              : '';
-          const userId =
-            typeof parsed.plaintextSession.userId === 'string'
-              ? parsed.plaintextSession.userId.trim()
-              : '';
-          if (accessToken && userId) {
-            const { serverUrl } = parsed.plaintextSession;
-            if (serverUrl != null && typeof serverUrl !== 'string') return null;
-            const session = { accessToken, userId, serverUrl: serverUrl?.trim() || undefined };
-            this.saveSession(session);
-            return session;
-          }
-        }
-
-        if (
-          (typeof parsed.encryptedToken === 'string' && parsed.encryptedToken.length > 0) ||
-          (typeof parsed.plaintextToken === 'string' && parsed.plaintextToken.trim().length > 0)
-        ) {
-          logger.warn(
-            'Ignoring legacy Jellyfin token-only store payload because userId is missing.',
-          );
-        }
-      } catch (error) {
-        logger.error('Failed to read Jellyfin session store.', error);
-      }
+  /** Null when the system cannot protect the session with a key of its own. */
+  const encrypt = async (value: string): Promise<Buffer | null> => {
+    try {
+      if (!(await storage.isAsyncEncryptionAvailable())) return null;
+      const encrypted = await storage.encryptStringAsync(value);
+      return isEncryptedWithHardcodedKey(encrypted, platform) ? null : encrypted;
+    } catch (error) {
+      logger.warn('Jellyfin session encryption failed.', error);
       return null;
+    }
+  };
+
+  const readSession = async (): Promise<{
+    session: JellyfinStoredSession;
+    isPlaintext: boolean;
+  } | null> => {
+    if (!fs.existsSync(filePath)) {
+      return null;
+    }
+    try {
+      const raw = fs.readFileSync(filePath, 'utf-8');
+      const parsed = JSON.parse(raw) as PersistedSessionPayload;
+
+      if (typeof parsed.encryptedSession === 'string' && parsed.encryptedSession.length > 0) {
+        const encrypted = Buffer.from(parsed.encryptedSession, 'base64');
+        if (!(await storage.isAsyncEncryptionAvailable())) {
+          logger.warn('Jellyfin session encryption is not available on this system.');
+          return null;
+        }
+        const { result } = await storage.decryptStringAsync(encrypted);
+        const session = JSON.parse(result) as Partial<JellyfinStoredSession>;
+        const accessToken =
+          typeof session.accessToken === 'string' ? session.accessToken.trim() : '';
+        const userId = typeof session.userId === 'string' ? session.userId.trim() : '';
+        if (!accessToken || !userId) return null;
+        if (session.serverUrl != null && typeof session.serverUrl !== 'string') return null;
+        return {
+          session: { accessToken, userId, serverUrl: session.serverUrl?.trim() || undefined },
+          isPlaintext: false,
+        };
+      }
+
+      if (parsed.plaintextSession && typeof parsed.plaintextSession === 'object') {
+        const accessToken =
+          typeof parsed.plaintextSession.accessToken === 'string'
+            ? parsed.plaintextSession.accessToken.trim()
+            : '';
+        const userId =
+          typeof parsed.plaintextSession.userId === 'string'
+            ? parsed.plaintextSession.userId.trim()
+            : '';
+        if (accessToken && userId) {
+          const { serverUrl } = parsed.plaintextSession;
+          if (serverUrl != null && typeof serverUrl !== 'string') return null;
+          return {
+            session: { accessToken, userId, serverUrl: serverUrl?.trim() || undefined },
+            isPlaintext: true,
+          };
+        }
+      }
+
+      if (
+        (typeof parsed.encryptedToken === 'string' && parsed.encryptedToken.length > 0) ||
+        (typeof parsed.plaintextToken === 'string' && parsed.plaintextToken.trim().length > 0)
+      ) {
+        logger.warn('Ignoring legacy Jellyfin token-only store payload because userId is missing.');
+      }
+    } catch (error) {
+      logger.error('Failed to read Jellyfin session store.', error);
+    }
+    return null;
+  };
+
+  return {
+    async loadSession(): Promise<void> {
+      const write = latestWrite;
+      const loaded = await readSession();
+      // A login or logout during the load wins.
+      if (write !== latestWrite) return;
+      current = loaded?.session ?? null;
+      // Encrypts the plaintext fallback once the system can protect it.
+      if (loaded?.isPlaintext) await this.saveSession(loaded.session);
     },
 
-    saveSession(session: JellyfinStoredSession): void {
+    getSession: () => current,
+
+    async saveSession(session: JellyfinStoredSession): Promise<void> {
       const serverUrl = session.serverUrl?.trim() || undefined;
       const accessToken = session.accessToken.trim();
       const userId = session.userId.trim();
@@ -107,8 +144,12 @@ export function createJellyfinTokenStore(
         this.clearSession();
         return;
       }
+      const write = ++latestWrite;
+      current = { serverUrl, accessToken, userId };
+      const encrypted = await encrypt(JSON.stringify(current));
+      if (write !== latestWrite) return;
       try {
-        if (!safeStorage.isEncryptionAvailable()) {
+        if (!encrypted) {
           logger.warn(
             'Jellyfin session encryption unavailable; storing session in plaintext fallback.',
           );
@@ -122,9 +163,6 @@ export function createJellyfinTokenStore(
           });
           return;
         }
-        const encrypted = safeStorage.encryptString(
-          JSON.stringify({ serverUrl, accessToken, userId }),
-        );
         writePayload(filePath, {
           encryptedSession: encrypted.toString('base64'),
           updatedAt: Date.now(),
@@ -135,6 +173,8 @@ export function createJellyfinTokenStore(
     },
 
     clearSession(): void {
+      latestWrite++;
+      current = null;
       if (!fs.existsSync(filePath)) return;
       try {
         fs.unlinkSync(filePath);

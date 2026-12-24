@@ -5,21 +5,21 @@ import os from 'node:os';
 import path from 'node:path';
 import { appendClipboardVideoToQueueRuntime } from './clipboard-queue';
 
-test('appendClipboardVideoToQueueRuntime returns disconnected when mpv unavailable', () => {
-  const result = appendClipboardVideoToQueueRuntime({
+test('appendClipboardVideoToQueueRuntime returns disconnected when mpv unavailable', async () => {
+  const result = await appendClipboardVideoToQueueRuntime({
     getMpvClient: () => null,
-    readClipboardText: () => '',
+    readClipboardText: async () => '',
     showMpvOsd: () => {},
     sendMpvCommand: () => {},
   });
   assert.deepEqual(result, { ok: false, message: 'MPV is not connected.' });
 });
 
-test('appendClipboardVideoToQueueRuntime rejects unsupported clipboard path', () => {
+test('appendClipboardVideoToQueueRuntime rejects unsupported clipboard path', async () => {
   const osdMessages: string[] = [];
-  const result = appendClipboardVideoToQueueRuntime({
+  const result = await appendClipboardVideoToQueueRuntime({
     getMpvClient: () => ({ connected: true }),
-    readClipboardText: () => 'not a media path',
+    readClipboardText: async () => 'not a media path',
     showMpvOsd: (text) => osdMessages.push(text),
     sendMpvCommand: () => {},
   });
@@ -27,16 +27,16 @@ test('appendClipboardVideoToQueueRuntime rejects unsupported clipboard path', ()
   assert.equal(osdMessages[0], 'Clipboard does not contain a supported video path.');
 });
 
-test('appendClipboardVideoToQueueRuntime queues readable media file', () => {
+test('appendClipboardVideoToQueueRuntime queues readable media file', async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'clipboard-queue-'));
   const tempPath = path.join(tempDir, 'clipboard-queue-test-video.mkv');
   fs.writeFileSync(tempPath, 'stub');
 
   const commands: Array<(string | number)[]> = [];
   const osdMessages: string[] = [];
-  const result = appendClipboardVideoToQueueRuntime({
+  const result = await appendClipboardVideoToQueueRuntime({
     getMpvClient: () => ({ connected: true }),
-    readClipboardText: () => tempPath,
+    readClipboardText: async () => tempPath,
     showMpvOsd: (text) => osdMessages.push(text),
     sendMpvCommand: (command) => commands.push(command),
   });

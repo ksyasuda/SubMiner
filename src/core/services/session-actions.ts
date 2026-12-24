@@ -14,7 +14,7 @@ export interface SessionActionExecutorDeps {
   toggleSecondarySub: () => void;
   toggleSubtitleSidebar: () => void;
   toggleNotificationHistory: () => void;
-  appendClipboardVideoToQueue: () => void;
+  appendClipboardVideoToQueue: () => void | Promise<void>;
   markLastCardAsAudioCard: () => Promise<void>;
   markActiveVideoWatched: () => Promise<boolean>;
   openRuntimeOptionsPalette: () => void;
@@ -88,7 +88,7 @@ export async function dispatchSessionAction(
       deps.toggleNotificationHistory();
       return;
     case 'appendClipboardVideoToQueue':
-      deps.appendClipboardVideoToQueue();
+      await deps.appendClipboardVideoToQueue();
       return;
     case 'markAudioCard':
       await deps.markLastCardAsAudioCard();

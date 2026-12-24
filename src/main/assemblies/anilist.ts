@@ -265,9 +265,7 @@ export function createAnilistAssembly(deps: AnilistAssemblyDeps) {
       setCachedAccessToken: (token) => {
         anilistCachedAccessToken = token;
       },
-      saveStoredToken: (token) => {
-        anilistTokenStore.saveToken(token);
-      },
+      saveStoredToken: (token) => anilistTokenStore.saveToken(token),
       loadStoredToken: () => anilistTokenStore.loadToken(),
       setClientSecretState: (state) => {
         anilistStateRuntime.setClientSecretState(state);

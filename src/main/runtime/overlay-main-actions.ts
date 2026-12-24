@@ -24,18 +24,18 @@ export function createHandleOverlayModalClosedHandler(deps: {
 }
 
 export function createAppendClipboardVideoToQueueHandler(deps: {
-  appendClipboardVideoToQueueRuntime: (options: AppendClipboardVideoToQueueRuntimeDeps) => {
+  appendClipboardVideoToQueueRuntime: (options: AppendClipboardVideoToQueueRuntimeDeps) => Promise<{
     ok: boolean;
     message: string;
-  };
+  }>;
   getMpvClient: () => AppendClipboardVideoToQueueRuntimeDeps['getMpvClient'] extends () => infer T
     ? T
     : never;
-  readClipboardText: () => string;
+  readClipboardText: () => Promise<string>;
   showMpvOsd: (text: string) => void;
   sendMpvCommand: (command: (string | number)[]) => void;
 }) {
-  return (): { ok: boolean; message: string } => {
+  return (): Promise<{ ok: boolean; message: string }> => {
     return deps.appendClipboardVideoToQueueRuntime({
       getMpvClient: () => deps.getMpvClient(),
       readClipboardText: deps.readClipboardText,

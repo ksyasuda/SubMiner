@@ -1011,3 +1011,25 @@ test('registerIpcHandlers validates playlist browser mutation payloads before fo
     assert.deepEqual(forwarded, valid ? [args] : [], label);
   }
 });
+
+test('subtitle sidebar copy passes exact text to the clipboard owner and rejects non-text', async () => {
+  const { registrar, handlers } = createFakeIpcRegistrar();
+  const copied: string[] = [];
+  registerIpcHandlers(
+    createRegisterIpcDeps({
+      copySubtitleSidebarSelection: async (text) => {
+        copied.push(text);
+      },
+    }),
+    registrar,
+  );
+  const copy = handlers.handle.get(IPC_CHANNELS.request.copySubtitleSidebarSelection);
+  assert.ok(copy);
+
+  const text = '最初の台詞\n二行目\n\n同じ台詞';
+  await copy({}, text);
+  for (const value of [null, undefined, 42, { text }, ['台詞']]) {
+    await assert.rejects(async () => copy({}, value), /Subtitle selection must be text/);
+  }
+  assert.deepEqual(copied, [text]);
+});

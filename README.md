@@ -67,7 +67,7 @@ Track watch time, vocabulary growth, and mined cards in the [local dashboard](ht
 
 - **Playback** needs mpv. Release packages include the launcher runtime.
 - **Linux** supports Hyprland, Sway, and X11. On other Wayland desktops use Xwayland. X11 and Xwayland need `xdotool` and `xwininfo`. The AppImage needs FUSE 2.
-- **macOS** requires 12 Monterey or later. The published DMG targets Apple Silicon.
+- **macOS** requires 13 Ventura or later. The published DMG targets Apple Silicon.
 - **Windows** requires Windows 10 or later.
 - **Mining** needs Anki with AnkiConnect. Install FFmpeg for sentence audio, screenshots, and embedded subtitle extraction.
 
@@ -106,7 +106,7 @@ The AppImage includes the runtime for the optional `subminer` command.
 <details>
 <summary><b>macOS (DMG)</b></summary>
 
-On Apple Silicon running macOS 12 or later, get the latest DMG from the [macOS installation guide](https://docs.subminer.moe/installation#macos) and drag `SubMiner.app` into `/Applications`.
+On Apple Silicon running macOS 13 or later, get the latest DMG from the [macOS installation guide](https://docs.subminer.moe/installation#macos) and drag `SubMiner.app` into `/Applications`.
 
 Then enable SubMiner under **System Settings > Privacy & Security > Accessibility** (named **Device Control and Data Access** on macOS 27) so the overlay can track the mpv window. Without it, SubMiner falls back to a basic window lookup that cannot tell when mpv is minimized. If macOS blocks the first launch, right-click the app and choose **Open**.
 
