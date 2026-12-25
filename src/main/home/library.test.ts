@@ -8,7 +8,7 @@ import { publishStats } from '../../core/services/immersion-tracker/library-cata
 import { catalogVersion } from '../../core/services/immersion-tracker/library-schema';
 import { ensureSchema } from '../../core/services/immersion-tracker/storage';
 import { upsertCoverArt } from '../../core/services/immersion-tracker/query-maintenance';
-import { createLibrary } from './library';
+import { createLibrary } from './library-test-support';
 import { readNfo } from './sidecars';
 import { libraryDescription } from '../../shared/library-media';
 import type { FileRow } from './library-store';

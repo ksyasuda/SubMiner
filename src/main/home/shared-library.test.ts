@@ -13,7 +13,7 @@ import { Hono } from 'hono';
 import { registerStatsCoverRoutes } from '../../core/services/stats-cover-routes';
 import { createDbSnapshot } from '../../core/services/stats-sync/shared';
 import type { Show } from '../../home/types';
-import { createLibrary } from './library';
+import { createLibrary } from './library-test-support';
 import { openLibraryStore } from './library-store';
 
 test('Home interrupts local maintenance before opening and writing the shared catalog', async () => {

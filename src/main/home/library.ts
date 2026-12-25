@@ -39,6 +39,8 @@ type LibraryDeps = {
   download?: typeof downloadCoverImage;
   legacyPath?: string;
   beforeWrite?: () => void;
+  // False skips live folder updates, leaving explicit scans as the only refresh.
+  watchFolders?: boolean;
 };
 
 function category(row: FileRow, format?: string | null) {
@@ -205,6 +207,7 @@ export function createLibrary(dbPath: string, deps: LibraryDeps) {
   }
   const recursive = process.platform === 'win32' || process.platform === 'darwin';
   function observe(dir: string, root: string) {
+    if (deps.watchFolders === false) return;
     if (recursive && dir !== root) return;
     if (watchers.has(dir)) return;
     function failed() {
