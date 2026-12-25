@@ -129,6 +129,23 @@ button,
   -webkit-backdrop-filter: blur(12px) saturate(1.2);
 }
 
+/* The full menu needs about 1160px next to the sidebar, so keep the menu button
+   until then. VitePress would switch at 768px. */
+@media (min-width: 768px) and (max-width: 1179px) {
+  .VPNav .VPNavBar .VPNavBarMenu,
+  .VPNav .VPNavBar .VPNavBarExtra {
+    display: none;
+  }
+
+  .VPNav .VPNavBar .VPNavBarHamburger {
+    display: flex;
+  }
+
+  .VPNav > .VPNavScreen {
+    display: block;
+  }
+}
+
 /* === Sidebar === */
 .VPSidebar .VPSidebarItem .text {
   font-family: var(--tui-font-mono);

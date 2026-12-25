@@ -1,12 +1,13 @@
 ---
 layout: home
+markdownStyles: false
 
 title: Set up Yomitan and Anki in mpv
 description: Set up Yomitan in mpv, look up Japanese subtitles, and mine Anki cards with audio and screenshots. Find guides for Windows, macOS, and Linux.
 
 hero:
   name: SubMiner
-  text: Learn Japanese in mpv
+  text: Make your first Anki card
   tagline: Look up Japanese subtitles with Yomitan and make Anki cards with audio and screenshots from the scene.
   platforms: Windows · macOS · Linux
   image:
@@ -20,7 +21,8 @@ hero:
       text: Your first card
       link: /first-card
 
-features:
+# Rendered below "How it fits together"; VitePress always puts `features` first.
+guides:
   - icon:
       src: /assets/library.svg
       alt: Video library icon
@@ -88,6 +90,7 @@ features:
 
 <script setup>
 import { withBase } from 'vitepress';
+import { VPFeatures } from 'vitepress/theme';
 
 const demoAssetVersion = '20260819-1';
 </script>
@@ -96,36 +99,46 @@ const demoAssetVersion = '20260819-1';
   <section class="workflow-section">
     <h2>How it fits together</h2>
     <div class="workflow-steps">
-      <div class="workflow-step" style="animation-delay: 0ms">
+      <a class="workflow-step" :href="withBase('/usage')" style="animation-delay: 0ms">
         <div class="step-number">01</div>
         <div class="step-title">Start</div>
         <div class="step-desc">Open a video with Japanese subtitles in mpv.</div>
-      </div>
+        <div class="step-link">Play a video <span class="vpi-arrow-right" aria-hidden="true" /></div>
+      </a>
       <div class="workflow-connector" aria-hidden="true"></div>
-      <div class="workflow-step" style="animation-delay: 60ms">
+      <a class="workflow-step" :href="withBase('/mpv-yomitan')" style="animation-delay: 60ms">
         <div class="step-number">02</div>
         <div class="step-title">Lookup</div>
         <div class="step-desc">Hover a word to see its reading and definition.</div>
-      </div>
+        <div class="step-link">Set up lookups <span class="vpi-arrow-right" aria-hidden="true" /></div>
+      </a>
       <div class="workflow-connector" aria-hidden="true"></div>
-      <div class="workflow-step" style="animation-delay: 120ms">
+      <a class="workflow-step" :href="withBase('/mining-workflow')" style="animation-delay: 120ms">
         <div class="step-number">03</div>
         <div class="step-title">Mine</div>
         <div class="step-desc">Add the word from the popup or mine the whole line as a sentence card.</div>
-      </div>
+        <div class="step-link">Make cards <span class="vpi-arrow-right" aria-hidden="true" /></div>
+      </a>
       <div class="workflow-connector" aria-hidden="true"></div>
-      <div class="workflow-step" style="animation-delay: 180ms">
+      <a class="workflow-step" :href="withBase('/anki-integration')" style="animation-delay: 180ms">
         <div class="step-number">04</div>
         <div class="step-title">Enrich</div>
         <div class="step-desc">SubMiner fills in the audio clip, the sentence, and a screenshot from that moment.</div>
-      </div>
+        <div class="step-link">Fill in cards <span class="vpi-arrow-right" aria-hidden="true" /></div>
+      </a>
       <div class="workflow-connector" aria-hidden="true"></div>
-      <div class="workflow-step" style="animation-delay: 240ms">
+      <a class="workflow-step" :href="withBase('/immersion-tracking')" style="animation-delay: 240ms">
         <div class="step-number">05</div>
         <div class="step-title">Track</div>
         <div class="step-desc">Review past sessions and word trends, and mine anything you missed the first time.</div>
-      </div>
+        <div class="step-link">See your stats <span class="vpi-arrow-right" aria-hidden="true" /></div>
+      </a>
     </div>
+  </section>
+
+  <section class="guides-section">
+    <h2>Guides by feature</h2>
+    <VPFeatures :features="$frontmatter.guides" />
   </section>
 
   <section class="demo-section">
@@ -138,7 +151,7 @@ const demoAssetVersion = '20260819-1';
         <span class="demo-window__dot"></span>
         <span class="demo-window__title">subminer -- playback</span>
       </div>
-      <video controls playsinline preload="metadata" :poster="withBase(`/assets/minecard-poster.jpg?v=${demoAssetVersion}`)">
+      <video controls playsinline preload="none" :poster="withBase(`/assets/minecard-poster.jpg?v=${demoAssetVersion}`)">
         <source :src="withBase(`/assets/minecard.webm?v=${demoAssetVersion}`)" type="video/webm" />
         <source :src="withBase(`/assets/minecard.mp4?v=${demoAssetVersion}`)" type="video/mp4" />
         <a :href="withBase(`/assets/minecard.mp4?v=${demoAssetVersion}`)" target="_blank" rel="noreferrer">Open the demo video</a>
@@ -148,16 +161,19 @@ const demoAssetVersion = '20260819-1';
 </div>
 
 <style>
+.VPHome .VPHero .text {
+  line-height: 1.3;
+}
+
 .landing-shell {
-  max-width: 1120px;
+  max-width: 1280px;
   margin: 0 auto;
-  padding: 0.5rem 1rem 4rem;
+  padding: 0.5rem 24px 4rem;
 }
 
 .landing-shell,
 .landing-shell .step-title,
-.landing-shell h1,
-.landing-shell h2 {
+.landing-shell section > h2 {
   font-family: var(--tui-font-mono);
 }
 
@@ -175,23 +191,34 @@ const demoAssetVersion = '20260819-1';
   letter-spacing: -0.01em;
 }
 
+@media (min-width: 640px) {
+  .landing-shell {
+    padding-inline: 48px;
+  }
+}
+
+@media (min-width: 960px) {
+  .landing-shell {
+    padding-inline: 64px;
+  }
+}
+
 /* === Workflow === */
 .workflow-section {
   margin: 2.4rem auto 0;
   padding: 0;
 }
 
-.workflow-section h2,
-.demo-section h2 {
+.landing-shell section > h2 {
   font-size: 1.45rem;
   font-weight: 600;
+  line-height: 1.35;
   letter-spacing: -0.01em;
   margin-bottom: 1rem;
   padding-bottom: 4px;
 }
 
-.workflow-section h2::after,
-.demo-section h2::after {
+.landing-shell section > h2::after {
   content: '';
   display: block;
   margin-top: 6px;
@@ -216,6 +243,9 @@ const demoAssetVersion = '20260819-1';
 
 .workflow-step {
   flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   padding: 1.2rem 1.25rem;
   background: var(--vp-c-bg-soft);
   animation: step-enter 400ms ease-out both;
@@ -225,6 +255,11 @@ const demoAssetVersion = '20260819-1';
 
 .workflow-step:hover {
   background: var(--tui-step-hover-bg);
+}
+
+.workflow-step:focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: -2px;
 }
 
 .workflow-step:hover .step-number {
@@ -264,6 +299,32 @@ const demoAssetVersion = '20260819-1';
   font-size: 0.85rem;
   color: var(--vp-c-text-2);
   line-height: 1.5;
+}
+
+.workflow-step .step-link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 0.75rem;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--vp-c-brand-1);
+}
+
+.workflow-step:hover .step-link {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* === Guides === */
+.guides-section {
+  margin-top: 3rem;
+}
+
+.guides-section .VPFeatures {
+  padding: 0;
+  font-family: var(--tui-font-body);
 }
 
 @keyframes step-enter {
