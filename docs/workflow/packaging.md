@@ -59,7 +59,7 @@ checksums, patches or license files blocks publication.
 
 - Both release workflows publish `subminer` for POSIX systems and `subminer.cmd`
   for Windows. Both locate a packaged app and use its private Bun runtime.
-  The current corresponding-source archive is `bun-v1.3.5-source.tar.gz`.
+  The current corresponding-source archive is `bun-v1.4.5-source.tar.gz`.
 - After stable publication the [AUR job](../../.github/workflows/release.yml)
   downloads the three assets directly by tag and uses `AUR_SSH_PRIVATE_KEY`.
   Failed downloads and SSH operations retry, then warn and skip. Check the

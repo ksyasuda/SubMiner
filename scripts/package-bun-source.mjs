@@ -120,23 +120,26 @@ export function parseSourceManifest(value) {
   return { ...value, version, bunRevision, archiveName, sources };
 }
 
-export function parseRegisteredRepositories(cmakeText) {
-  const registrations = new Map();
-  const uncommented = cmakeText.replace(/#[^\n]*/g, '');
-  for (const match of uncommented.matchAll(/register_repository\(([\s\S]*?)\)/g)) {
-    const body = match[1];
-    const name = /\bNAME\s+([^\s#)]+)/.exec(body)?.[1];
-    const repository = /\bREPOSITORY\s+([^\s#)]+)/.exec(body)?.[1];
-    const reference = /\b(COMMIT|TAG)\s+(?:#[^\n]*\n\s*)?([^\s#)]+)/.exec(body);
-    if (name && repository && reference) {
-      registrations.set(name, {
-        repository,
-        kind: reference[1].toLowerCase(),
-        reference: reference[2],
-      });
-    }
+/**
+ * Reads the pin out of one of Bun's `scripts/build/deps/*.ts` modules. Returns null for modules
+ * that fetch no GitHub archive, such as in-tree SQLite, WebKit and the Node.js headers.
+ */
+export function parseDependencyPin(moduleText) {
+  const code = moduleText.replace(/^\s*\/\/.*$/gm, '');
+  if (!/\bkind:\s*"github-archive"/.test(code)) return null;
+  const name = /^ {2}name:\s*"([^"]+)"/m.exec(code)?.[1];
+  const repository = /\brepo:\s*"([^"]+)"/.exec(code)?.[1];
+  const revision = /\bconst \w+_COMMIT = "([a-f0-9]{40})"/.exec(code)?.[1];
+  if (!name || !repository || !revision) {
+    throw new Error(`Unable to read the pin of Bun dependency ${name ?? repository ?? 'unknown'}.`);
   }
-  return registrations;
+  const patchList = /^ {2}patches:\s*\[([^\]]*)\]/m.exec(code)?.[1];
+  if (patchList === undefined && /^ {2}patches:/m.test(code)) {
+    throw new Error(`Unable to read the patches of Bun dependency ${name}.`);
+  }
+  const patches = [...(patchList ?? '').matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+  for (const patch of patches) assertSafeRelativePath(patch, `Bun dependency ${name}`);
+  return { name, repository, revision, patches };
 }
 
 export function validateRuntimeAlignment(manifest, packageJson, runtimeManifest) {
@@ -158,27 +161,27 @@ export function validateRuntimeAlignment(manifest, packageJson, runtimeManifest)
   }
 }
 
-export function validateBunPins(manifest, cmakeTexts, setupWebKitText) {
-  const actual = new Map();
-  for (const cmakeText of cmakeTexts) {
-    for (const [name, registration] of parseRegisteredRepositories(cmakeText)) {
-      if (actual.has(name)) throw new Error(`Bun registers ${name} more than once.`);
-      actual.set(name, registration);
-    }
+/** Checks the manifest against Bun's own pins and returns those pins by dependency name. */
+export function validateBunPins(manifest, dependencyModules, webKitModule) {
+  const pins = new Map();
+  for (const moduleText of dependencyModules) {
+    const pin = parseDependencyPin(moduleText);
+    if (!pin) continue;
+    if (pins.has(pin.name)) throw new Error(`Bun registers ${pin.name} more than once.`);
+    pins.set(pin.name, pin);
   }
   const expected = new Map(
     manifest.sources
       .filter((source) => source.destination.startsWith('bun/vendor/') && source.name !== 'WebKit')
       .map((source) => [source.name, source]),
   );
-  for (const [name, registration] of actual) {
+  for (const [name, pin] of pins) {
     const source = expected.get(name);
     if (!source) throw new Error(`Source manifest omits Bun dependency ${name}.`);
-    if (source.repository !== registration.repository) {
+    if (source.repository !== pin.repository) {
       throw new Error(`Source manifest repository mismatch for ${name}.`);
     }
-    const expectedReference = source.upstreamReference ?? source.revision;
-    if (expectedReference !== registration.reference) {
+    if (source.revision !== pin.revision) {
       throw new Error(`Source manifest revision mismatch for ${name}.`);
     }
     expected.delete(name);
@@ -189,11 +192,22 @@ export function validateBunPins(manifest, cmakeTexts, setupWebKitText) {
     );
   }
 
-  const webKitPin = /set\(WEBKIT_VERSION\s+([a-f0-9]{40})\)/.exec(setupWebKitText)?.[1];
+  const webKitPin = /\bWEBKIT_VERSION = "([a-f0-9]{40})"/.exec(webKitModule)?.[1];
   const webKit = manifest.sources.find((source) => source.name === 'WebKit');
   if (!webKitPin || !webKit || webKit.revision !== webKitPin) {
-    throw new Error('Source manifest WebKit revision does not match SetupWebKit.cmake.');
+    throw new Error("Source manifest WebKit revision does not match Bun's webkit.ts.");
   }
+  return pins;
+}
+
+/**
+ * Bun's build deletes and refetches a vendored dependency whose `.ref` stamp differs from this
+ * value. Mirrors computeSourceIdentity in Bun's scripts/build/fetch-cli.ts.
+ */
+export function computeSourceIdentity(revision, patchContents) {
+  const hash = createHash('sha256').update(revision);
+  for (const content of patchContents) hash.update('\0').update(content.replaceAll('\r\n', '\n'));
+  return hash.digest('hex').slice(0, 16);
 }
 
 async function sha256File(filePath) {
@@ -280,34 +294,26 @@ async function materializeGitSparse(source, root, cacheDir) {
   await fs.rename(checkout, path.join(root, source.destination));
 }
 
-async function applyBunDependencyPatches(root, manifest) {
+async function applyBunDependencyPatches(root, pins) {
   const bunRoot = path.join(root, 'bun');
-  for (const source of manifest.sources) {
-    if (!source.destination.startsWith('bun/vendor/') || source.name === 'WebKit') continue;
-    const destination = path.join(root, source.destination);
-    const patchDirectory = path.join(bunRoot, 'patches', source.name);
-    let entries = [];
-    try {
-      entries = await fs.readdir(patchDirectory, { withFileTypes: true });
-    } catch (error) {
-      if (!isRecord(error) || error.code !== 'ENOENT') throw error;
-    }
-    for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
-      const patchPath = path.join(patchDirectory, entry.name);
-      if (entry.isFile() && entry.name.endsWith('.patch')) {
+  for (const pin of pins.values()) {
+    const destination = path.join(bunRoot, 'vendor', pin.name);
+    const patchContents = [];
+    for (const patch of pin.patches) {
+      const patchPath = path.join(bunRoot, patch);
+      patchContents.push(await fs.readFile(patchPath, 'utf8'));
+      if (patch.endsWith('.patch')) {
         await run(
           'git',
           ['apply', '--ignore-whitespace', '--ignore-space-change', '--no-index', patchPath],
           { cwd: destination },
         );
-      } else if (entry.isFile()) {
-        await fs.copyFile(patchPath, path.join(destination, entry.name));
+      } else {
+        await fs.copyFile(patchPath, path.join(destination, path.basename(patch)));
       }
     }
-    const cmakeReference = source.upstreamReference
-      ? `refs/tags/${source.upstreamReference}`
-      : source.revision;
-    await fs.writeFile(path.join(destination, '.ref'), `${cmakeReference}\n`);
+    const identity = computeSourceIdentity(pin.revision, patchContents);
+    await fs.writeFile(path.join(destination, '.ref'), `${identity}\n`);
   }
 }
 
@@ -334,26 +340,27 @@ function rebuildReadme(manifest) {
   const tinycc = manifest.sources.find((source) => source.name === 'tinycc');
   return `# Bun ${manifest.version} corresponding source and rebuild materials
 
-This archive matches the official Bun ${manifest.version} binaries whose \`bun --revision\` output names commit \`${manifest.bunRevision}\`. The GitHub release tag points to \`${manifest.releaseTagCommit}\`, one later commit, so this package intentionally uses the binary revision.
+This archive matches the official Bun ${manifest.version} binaries whose \`bun --revision\` output names commit \`${manifest.bunRevision}\`, which is also the commit of the \`${manifest.releaseTag}\` tag.
 
-The archive includes Bun's complete source tree, Bun's build scripts and dependency patches, every external repository registered by Bun's CMake build at its exact pin, and Oven's WebKit fork at \`${webKit.revision}\`. Large WebKit test-only trees are excluded. The JavaScriptCore, WTF, WebCore, build-tool, configuration, and resource trees used to build the library are included. TinyCC is \`${tinycc.revision}\`.
+The archive includes Bun's complete source tree, Bun's build scripts and dependency patches, every external repository pinned in \`bun/scripts/build/deps\` at its exact commit, and Oven's WebKit fork at \`${webKit.revision}\`. Large WebKit test-only trees and the webkit.org website source are excluded. The JavaScriptCore, WTF, WebCore, build-tool, configuration, and resource trees used to build the library are included. TinyCC is \`${tinycc.revision}\`.
 
 ## Rebuild with modified JavaScriptCore
 
-Install the prerequisites recorded in \`bun/.buildkite/Dockerfile\`, \`bun/scripts/bootstrap.sh\`, and the WebKit platform build scripts. Bun ${manifest.version} used LLVM 19.1.7, CMake 3.30.5 in its Linux build image, and Bun 1.1.38 as the bootstrap runtime. Its Rust input was nightly and was not pinned to a dated toolchain in the release source.
+Install the prerequisites in \`bun/docs/project/contributing.mdx\` and the WebKit platform build scripts. \`bun/scripts/build/ci-images/spec.ts\` pins the versions Bun's CI uses: LLVM 23.1.1, CMake 3.30.5 and Bun 1.4.4 as the bootstrap runtime. \`bun/rust-toolchain.toml\` pins Rust nightly-2026-09-15.
 
 From this archive root on Linux or macOS:
 
 \`\`\`sh
 cd bun
+export GIT_SHA=${manifest.bunRevision}
 bun install --frozen-lockfile
 bun run jsc:build
-bun run build:release:local -- -DVERSION=${manifest.version} -DREVISION=${manifest.bunRevision}
+bun run build:release:local
 \`\`\`
 
-The first command uses the bootstrap Bun. \`jsc:build\` builds the included \`vendor/WebKit\` checkout into \`vendor/WebKit/WebKitBuild/Release\`. \`build:release:local\` links Bun against that local JavaScriptCore build. The explicit version and revision replace metadata that Bun normally reads from its Git checkout. The included \`vendor/*/.ref\` files prevent Bun's CMake rules from replacing the packaged dependency sources, and this package has already applied the files under \`bun/patches/<dependency>/\` in the same order as \`bun/cmake/scripts/GitClone.cmake\`.
+The first command uses the bootstrap Bun. \`jsc:build\` builds the included \`vendor/WebKit\` checkout, and \`build:release:local\` links Bun against that JavaScriptCore build. Both write to \`build/release-local\`. \`GIT_SHA\` replaces the revision that Bun normally reads from its Git checkout. The included \`vendor/*/.ref\` files prevent Bun's build from replacing the packaged dependency sources, and this package has already applied each dependency's patches in the order that \`bun/scripts/build/deps\` lists them.
 
-The archive vendors the source repositories that Bun's CMake build links into the executable. It preserves Bun's \`bun.lock\` files and lol-html's \`Cargo.lock\`, but it does not vendor npm packages, crates.io packages used to build lol-html, compilers, SDKs, or other build tools. The rebuild therefore needs network access for those pinned package-manager inputs. License notices embedded in those downloaded packages are outside the collected \`THIRD-PARTY-LICENSES\` directory's scope.
+The archive vendors the source repositories that Bun's build links into the executable. It preserves Bun's \`bun.lock\` and \`Cargo.lock\` files, but it does not vendor npm packages, crates.io packages, the Node.js headers, compilers, SDKs, or other build tools. The rebuild therefore needs network access for those pinned inputs. License notices embedded in those downloaded packages are outside the collected \`THIRD-PARTY-LICENSES\` directory's scope.
 
 Windows uses the prerequisites in \`bun/docs/project/building-windows.mdx\` and WebKit's \`windows-release.ps1\`. The local-JavaScriptCore path above has not been verified on Windows.
 
@@ -424,20 +431,21 @@ export async function packageBunSource({
   try {
     const bun = manifest.sources.find((source) => source.name === 'bun');
     await materializeArchive(bun, root, cacheDir, fetchImpl);
-    const cmakeFiles = (await fs.readdir(path.join(root, 'bun', 'cmake', 'targets')))
-      .filter((name) => name.endsWith('.cmake'))
-      .map((name) => fs.readFile(path.join(root, 'bun', 'cmake', 'targets', name), 'utf8'));
-    validateBunPins(
+    const depsDirectory = path.join(root, 'bun', 'scripts', 'build', 'deps');
+    const dependencyModules = (await fs.readdir(depsDirectory))
+      .filter((name) => name.endsWith('.ts'))
+      .map((name) => fs.readFile(path.join(depsDirectory, name), 'utf8'));
+    const pins = validateBunPins(
       manifest,
-      await Promise.all(cmakeFiles),
-      await fs.readFile(path.join(root, 'bun', 'cmake', 'tools', 'SetupWebKit.cmake'), 'utf8'),
+      await Promise.all(dependencyModules),
+      await fs.readFile(path.join(depsDirectory, 'webkit.ts'), 'utf8'),
     );
 
     for (const source of manifest.sources.filter((entry) => entry.name !== 'bun')) {
       if (source.transport === 'git-sparse') await materializeGitSparse(source, root, cacheDir);
       else await materializeArchive(source, root, cacheDir, fetchImpl);
     }
-    await applyBunDependencyPatches(root, manifest);
+    await applyBunDependencyPatches(root, pins);
     await validateAndCollectLicenses(root, manifest);
     await fs.writeFile(
       path.join(root, 'SOURCE-INVENTORY.json'),

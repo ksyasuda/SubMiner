@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "description": "In-repo VitePress documentation site for SubMiner",
-  "packageManager": "bun@1.3.5",
+  "packageManager": "bun@1.4.5",
   "scripts": {
     "docs:dev": "VITE_EXTRA_EXTENSIONS=jsonc vitepress dev --host 0.0.0.0 --port 5173 --strictPort",
     "docs:build": "VITE_EXTRA_EXTENSIONS=jsonc vitepress build",

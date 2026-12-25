@@ -360,4 +360,4 @@ Download [`subminer.cmd`](https://github.com/ksyasuda/SubMiner/releases/latest/d
 
 ## Bundled Bun runtime {#bundled-bun-runtime}
 
-The `subminer` command runs on a copy of [Bun](https://bun.sh) 1.3.5 that ships inside the app, so you do not need to install Bun. Bun is MIT licensed and statically links JavaScriptCore (LGPL 2.0) and TinyCC (LGPL 2.1). License texts and a `SOURCE.md` ship in the app under `resources/bun/licenses`, and each GitHub release includes `bun-v1.3.5-source.tar.gz` with the matching sources.
+The `subminer` command runs on a copy of [Bun](https://bun.sh) 1.4.5 that ships inside the app, so you do not need to install Bun. Bun is MIT licensed and statically links JavaScriptCore (LGPL 2.0) and TinyCC (LGPL 2.1). License texts and a `SOURCE.md` ship in the app under `resources/bun/licenses`, and each GitHub release includes `bun-v1.4.5-source.tar.gz` with the matching sources.

@@ -521,7 +521,7 @@ test('writePrereleaseNotesForVersion writes cumulative beta notes without mutati
         prereleaseNotes,
         /Both launcher downloads use Bun included with the SubMiner app/,
       );
-      assert.match(prereleaseNotes, /Bun corresponding source: `bun-v1\.3\.5-source\.tar\.gz`/);
+      assert.match(prereleaseNotes, /Bun corresponding source: `bun-v1\.4\.5-source\.tar\.gz`/);
       assert.match(prereleaseNotes, /statically links JavaScriptCore \(LGPL 2\.0\)/);
     },
   );
