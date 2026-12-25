@@ -7,14 +7,23 @@ import {
   DEFAULT_MANIFEST_PATH,
   DEFAULT_PACKAGE_JSON_PATH,
   DEFAULT_RUNTIME_MANIFEST_PATH,
+  computeSourceIdentity,
   downloadArchive,
-  parseRegisteredRepositories,
+  parseDependencyPin,
   parseSourceManifest,
   validateBunPins,
   validateRuntimeAlignment,
 } from './package-bun-source.mjs';
 
 const projectRoot = path.resolve(import.meta.dir, '..');
+
+function dependencyModule(name: string, repository: string, revision: string): string {
+  return `const PIN_COMMIT = "${revision}";
+export const dependency = {
+  name: "${name}",
+  source: () => ({ kind: "github-archive", repo: "${repository}", commit: PIN_COMMIT }),
+`;
+}
 
 describe('Bun corresponding-source manifest', () => {
   test('removes partial downloads when placing a valid archive fails', async () => {
@@ -42,32 +51,52 @@ describe('Bun corresponding-source manifest', () => {
     }
   });
 
-  test('parses commit and tag registrations from Bun CMake', () => {
-    const registrations = parseRegisteredRepositories(`
-      register_repository(
-        NAME tinycc
-        REPOSITORY oven-sh/tinycc
-        COMMIT
-          # A comment between the field and its value is valid CMake.
-          29985a3b59898861442fa3b43f663fc1af2591d7
-      )
-      register_repository(
-        NAME brotli
-        REPOSITORY google/brotli
-        TAG v1.1.0
-      )
-    `);
+  test('parses GitHub archive pins and ordered patches from Bun dependency modules', () => {
+    const pin = parseDependencyPin(`
+const TINYCC_COMMIT = "05f0fafaa3be31e31d7b4b5c17dc60f62c991171";
 
-    expect(registrations.get('tinycc')).toEqual({
+export const tinycc: Dependency = {
+  name: "tinycc",
+  source: () => ({
+    kind: "github-archive",
+    repo: "oven-sh/tinycc",
+    commit: TINYCC_COMMIT,
+  }),
+  patches: [
+    "patches/tinycc/tcc.h.patch",
+    // A comment with a ] bracket and a "quoted" word.
+    "patches/tinycc/overlay.c",
+  ],
+};
+`);
+
+    expect(pin).toEqual({
+      name: 'tinycc',
       repository: 'oven-sh/tinycc',
-      kind: 'commit',
-      reference: '29985a3b59898861442fa3b43f663fc1af2591d7',
+      revision: '05f0fafaa3be31e31d7b4b5c17dc60f62c991171',
+      patches: ['patches/tinycc/tcc.h.patch', 'patches/tinycc/overlay.c'],
     });
-    expect(registrations.get('brotli')).toEqual({
-      repository: 'google/brotli',
-      kind: 'tag',
-      reference: 'v1.1.0',
-    });
+  });
+
+  test('ignores modules without a GitHub archive and rejects unreadable pins', () => {
+    expect(
+      parseDependencyPin('source: () => ({ kind: "in-tree", path: "src/sqlite" })'),
+    ).toBeNull();
+    expect(() =>
+      parseDependencyPin('  name: "zlib",\n  source: { kind: "github-archive", repo: "a/b" }'),
+    ).toThrow('Unable to read the pin of Bun dependency zlib');
+    expect(() =>
+      parseDependencyPin(
+        `${dependencyModule('zlib', 'a/b', 'a'.repeat(40))}  patches: cfg => cfg.x64,\n`,
+      ),
+    ).toThrow('Unable to read the patches of Bun dependency zlib');
+  });
+
+  test('source identity covers the revision and LF-normalized patches in order', () => {
+    const revision = 'a'.repeat(40);
+    const expected = createHash('sha256').update(`${revision}\0one\n\0two`).digest('hex');
+    expect(computeSourceIdentity(revision, ['one\r\n', 'two'])).toBe(expected.slice(0, 16));
+    expect(computeSourceIdentity(revision, ['two', 'one\n'])).not.toBe(expected.slice(0, 16));
   });
 
   test('default manifest paths resolve to aligned checked-in manifests', async () => {
@@ -98,16 +127,17 @@ describe('Bun corresponding-source manifest', () => {
       correspondingSourceAsset: manifest.archiveName,
     };
 
+    const packageManager = `bun@${manifest.version}`;
     expect(() =>
-      validateRuntimeAlignment(manifest, { packageManager: 'bun@1.3.5' }, runtimeManifest),
+      validateRuntimeAlignment(manifest, { packageManager }, runtimeManifest),
     ).not.toThrow();
     expect(() =>
-      validateRuntimeAlignment(manifest, { packageManager: 'bun@1.3.6' }, runtimeManifest),
-    ).toThrow('package.json must pin bun@1.3.5');
+      validateRuntimeAlignment(manifest, { packageManager: 'bun@0.0.0' }, runtimeManifest),
+    ).toThrow(`package.json must pin ${packageManager}`);
     expect(() =>
       validateRuntimeAlignment(
         manifest,
-        { packageManager: 'bun@1.3.5' },
+        { packageManager },
         {
           ...runtimeManifest,
           correspondingSourceAsset: 'stale.tar.gz',
@@ -116,39 +146,36 @@ describe('Bun corresponding-source manifest', () => {
     ).toThrow('correspondingSourceAsset does not match');
   });
 
-  test('rejects drift in CMake dependency and WebKit pins', async () => {
+  test('rejects drift in Bun dependency and WebKit pins', async () => {
     const manifest = parseSourceManifest(
       JSON.parse(
         await fs.readFile(path.join(projectRoot, 'packaging/bun/bun-source-manifest.json'), 'utf8'),
       ),
     );
-    const registrations = manifest.sources
+    const modules = manifest.sources
       .filter((source) => source.destination.startsWith('bun/vendor/') && source.name !== 'WebKit')
-      .map(
-        (source) => `register_repository(
-          NAME ${source.name}
-          REPOSITORY ${source.repository}
-          ${source.upstreamReference ? 'TAG' : 'COMMIT'} ${source.upstreamReference ?? source.revision}
-        )`,
-      )
-      .join('\n');
+      .map((source) => dependencyModule(source.name, source.repository, source.revision));
+    const webKit = manifest.sources.find((source) => source.name === 'WebKit');
+    const webKitModule = (revision?: string) =>
+      `export const WEBKIT_VERSION = "${revision ?? 'missing'}";`;
 
+    expect(() => validateBunPins(manifest, modules, webKitModule(webKit?.revision))).not.toThrow();
     expect(() =>
       validateBunPins(
         manifest,
-        [registrations],
-        'set(WEBKIT_VERSION 6d0f3aac0b817cc01a846b3754b21271adedac12)',
-      ),
-    ).not.toThrow();
-    expect(() =>
-      validateBunPins(
-        manifest,
-        [registrations.replace('29985a3b59898861442fa3b43f663fc1af2591d7', '0'.repeat(40))],
-        'set(WEBKIT_VERSION 6d0f3aac0b817cc01a846b3754b21271adedac12)',
+        modules.map((module) =>
+          module.includes('name: "tinycc"')
+            ? module.replace(/[a-f0-9]{40}/, '0'.repeat(40))
+            : module,
+        ),
+        webKitModule(webKit?.revision),
       ),
     ).toThrow('revision mismatch for tinycc');
     expect(() =>
-      validateBunPins(manifest, [registrations], `set(WEBKIT_VERSION ${'0'.repeat(40)})`),
-    ).toThrow('WebKit revision does not match');
+      validateBunPins(manifest, modules.slice(1), webKitModule(webKit?.revision)),
+    ).toThrow('unregistered Bun dependencies');
+    expect(() => validateBunPins(manifest, modules, webKitModule('0'.repeat(40)))).toThrow(
+      'WebKit revision does not match',
+    );
   });
 });

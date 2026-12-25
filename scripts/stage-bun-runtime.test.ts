@@ -63,7 +63,7 @@ test('normalizeTarget maps each supported electron-builder target without using 
 
 test('tracked runtime manifest covers every supported target at the packageManager version', async () => {
   const config = await loadRuntimeConfig();
-  assert.equal(config.version, '1.3.5');
+  assert.equal(config.version, '1.4.5');
   for (const [platform, arch] of [
     ['linux', 'x64'],
     ['linux', 'arm64'],
@@ -75,7 +75,7 @@ test('tracked runtime manifest covers every supported target at the packageManag
     assert.match(artifact.sha256, /^[a-f0-9]{64}$/);
     assert.equal(
       artifact.url,
-      `https://github.com/oven-sh/bun/releases/download/bun-v1.3.5/${artifact.file}`,
+      `https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/${artifact.file}`,
     );
   }
 });

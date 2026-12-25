@@ -13,7 +13,7 @@ import { Hono } from 'hono';
 import { registerStatsCoverRoutes } from '../../core/services/stats-cover-routes';
 import { createDbSnapshot } from '../../core/services/stats-sync/shared';
 import type { Show } from '../../home/types';
-import { createLibrary } from './library-test-support';
+import { createLibrary } from './library';
 import { openLibraryStore } from './library-store';
 
 test('Home interrupts local maintenance before opening and writing the shared catalog', async () => {
@@ -200,7 +200,14 @@ test('one catalog survives tracking being disabled, separate Stats connections, 
   }
   let show: Show | undefined;
   let idle: () => void;
+  let scanning = false;
+  // macOS can report files created just before the watcher opened, which starts a
+  // rescan at any point here. Edits are rejected while a scan is running.
+  const scanFinished = async () => {
+    while (scanning) await delay(10);
+  };
   const run = async (action: () => void) => {
+    await scanFinished();
     const ready = new Promise<void>((resolve) => {
       idle = resolve;
     });
@@ -211,7 +218,9 @@ test('one catalog survives tracking being disabled, separate Stats connections, 
   const home = createLibrary(dbPath, {
     emit(event) {
       if (event.type === 'shows') show = event.shows[0];
-      if (event.type === 'status' && !event.status.pending && !event.status.scanning) idle();
+      if (event.type !== 'status') return;
+      scanning = event.status.scanning;
+      if (!event.status.pending && !scanning) idle();
     },
     tmdb: {
       async search() {
@@ -272,6 +281,7 @@ test('one catalog survives tracking being disabled, separate Stats connections, 
     }
     assert.notEqual(ids[0], ids[1]);
     const beforeTitles = tracker.getLibraryVersion();
+    await scanFinished();
     await home.linkEpisodes('test show', 2, 33, 4);
     assert.equal((await tracker.getAnimeEpisodes(ids[1]!))[0]?.episodeTitle, 'Episode from TMDB');
     assert.equal((await tracker.getAnimeEpisodes(ids[0]!))[0]?.episodeTitle, null);
