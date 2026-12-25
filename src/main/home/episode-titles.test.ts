@@ -12,7 +12,7 @@ import {
   missingSeasons,
   type EpisodeClient,
 } from './episode-titles';
-import { createLibrary } from './library-test-support';
+import { createLibrary } from './library';
 
 const result = {
   tmdbType: 'tv' as const,
