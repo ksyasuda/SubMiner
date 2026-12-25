@@ -40,7 +40,7 @@ Before shipping packaging changes, check each platform's installed app
 for startup and mpv tracking, dictionary lookup and stroke orders, settings/sync UI,
 stats persistence, sentence mining with AnkiConnect, and updating from the prior
 release. Preserve Electron locales, graphics fallbacks, codecs, dictionaries,
-license notices, updater metadata, blockmaps, and the macOS updater ZIP. Trim
+license notices, updater metadata, and the macOS updater ZIP. Trim
 files before signing and generating updater hashes, never from a signed app.
 
 ## Launcher and source archives
@@ -68,14 +68,15 @@ checksums, patches or license files blocks publication.
 
 ## Platform updates
 
-Publish updater metadata (`latest*.yml`) and blockmaps (`*.blockmap`) with
-both channels. Test prereleases with `updates.channel` set to `"prerelease"`
-on an isolated installation. Stable checks skip beta and RC tags.
+Publish updater metadata (`latest*.yml`) with both channels. Do not publish
+blockmaps (`*.blockmap`): the app disables differential downloads, so nothing
+reads them. Test prereleases with `updates.channel` set to `"prerelease"` on an
+isolated installation. Stable checks skip beta and RC tags.
 
 | Platform | Artifacts and transport |
 | --- | --- |
-| macOS | Squirrel uses `latest-mac.yml`, `SubMiner-<version>-mac.zip` and its blockmap. The DMG remains the installer. Metadata and full ZIP downloads go through `/usr/bin/curl`. |
-| Windows | NSIS needs `latest.yml`, the installer and its blockmap. Keep `SubMiner-<version>-win.zip` as the portable fallback. Updater HTTP uses main-process fetch. |
+| macOS | Squirrel uses `latest-mac.yml` and `SubMiner-<version>-mac.zip`. The DMG remains the installer. Metadata and full ZIP downloads go through `/usr/bin/curl`. |
+| Windows | NSIS needs `latest.yml` and the installer. Keep `SubMiner-<version>-win.zip` as the portable fallback. Updater HTTP uses main-process fetch. |
 | Linux | GitHub release metadata and downloads use `/usr/bin/curl`. |
 
 These transport choices avoid crashes in Electron networking. Keep the unqualified

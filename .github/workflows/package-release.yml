@@ -86,7 +86,6 @@ jobs:
           path: |
             dist/release/*.AppImage
             dist/release/latest*.yml
-            dist/release/*.blockmap
           if-no-files-found: error
 
   build-macos:
@@ -169,7 +168,6 @@ jobs:
             dist/release/*.dmg
             dist/release/*.zip
             dist/release/latest*.yml
-            dist/release/*.blockmap
           if-no-files-found: error
 
   build-windows:
@@ -234,5 +232,4 @@ jobs:
             dist/release/*.exe
             dist/release/*.zip
             dist/release/latest*.yml
-            dist/release/*.blockmap
           if-no-files-found: error
