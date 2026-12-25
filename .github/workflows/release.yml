@@ -107,7 +107,7 @@ jobs:
       - name: Generate checksums
         run: |
           shopt -s nullglob
-          files=(dist/release/*.AppImage dist/release/*.dmg dist/release/*.exe dist/release/*.zip dist/release/*.tar.gz dist/release/latest*.yml dist/release/*.blockmap dist/launcher/subminer dist/launcher/subminer.cmd)
+          files=(dist/release/*.AppImage dist/release/*.dmg dist/release/*.exe dist/release/*.zip dist/release/*.tar.gz dist/release/latest*.yml dist/launcher/subminer dist/launcher/subminer.cmd)
           if [ "${#files[@]}" -eq 0 ]; then
             echo "No release artifacts found for checksum generation."
             exit 1
@@ -170,7 +170,6 @@ jobs:
             dist/release/*.tar.gz
             dist/release/*.tar.gz.sha256
             dist/release/latest*.yml
-            dist/release/*.blockmap
             dist/release/SHA256SUMS.txt
             dist/launcher/subminer
             dist/launcher/subminer.cmd
