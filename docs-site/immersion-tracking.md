@@ -119,6 +119,8 @@ Words are counted as dictionary words, so a word's conjugations count once. Name
 
 Searches the primary subtitle lines and titles in your history. **Search by headword** is on by default, so `知らない` also finds inflected forms. Turn it off for exact text matching. Secondary subtitles are not searched.
 
+![Stats Search](/screenshots/stats-search.png)
+
 ## Mining from the dashboard
 
 Search results and the Vocabulary word panel can create cards from past lines, as long as the source video file is still available. Lines from a stream, such as Jellyfin or YouTube, have no file to cut clips from, so they say so instead of offering mining. Lines you can mine are listed first. The word panel counts how many of a word's lines this affects, and the word table marks words with only streamed lines as **Stream only**.
