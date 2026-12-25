@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { randomInt } from 'node:crypto';
 import { once } from 'node:events';
 import { stopProcess, type EnvDelta } from './process';
 
@@ -26,11 +27,14 @@ export async function startDisplay(): Promise<E2eDisplay> {
 }
 
 async function startXvfb(): Promise<E2eDisplay> {
-  // -displayfd makes Xvfb pick a free display number and write it to fd 3 once
-  // it accepts connections, so there is no port guessing and no startup sleep.
+  // Left to choose, Xvfb can take over a Wayland compositor's live :0 or :1 and
+  // delete its socket on exit, which breaks every X11 app on the desktop. A high
+  // number stays clear of those. -displayfd still reports on fd 3 once Xvfb
+  // accepts connections, so there is no startup sleep.
   const child = spawn(
     'Xvfb',
     [
+      `:${100 + randomInt(50_000)}`,
       '-displayfd',
       '3',
       '-screen',
