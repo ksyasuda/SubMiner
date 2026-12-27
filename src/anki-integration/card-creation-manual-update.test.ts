@@ -51,9 +51,7 @@ function createManualUpdateService(overrides: Partial<CardCreationDeps> = {}): {
           overwriteAudio: false,
           overwriteImage: false,
         },
-        ai: false,
       }) as AnkiConnectConfig,
-    getAiConfig: () => ({}),
     getTimingTracker: () =>
       ({
         findTiming: (text: string) => (text === '字幕' ? { startTime: 12, endTime: 14 } : null),
@@ -184,7 +182,6 @@ test('manual clipboard mining treats a zero media duration cap as unlimited', as
             maxMediaDuration: scenario.maxMediaDuration,
           },
           behavior: {},
-          ai: false,
         }) as AnkiConnectConfig,
       mediaGenerator: {
         generateAudio: async (_path, start, end, padding) => {
@@ -225,7 +222,6 @@ test('manual clipboard word-card update uses configured fields with Lapis and Ki
           overwriteAudio: false,
           overwriteImage: false,
         },
-        ai: false,
       }) as AnkiConnectConfig,
     client: {
       addNote: async () => 0,
@@ -284,7 +280,6 @@ test('audio-card action keeps Lapis and Kiku sentence fields', async () => {
           maxMediaDuration: 30,
         },
         behavior: {},
-        ai: false,
       }) as AnkiConnectConfig,
     getMpvClient: () =>
       ({
@@ -355,7 +350,6 @@ test('manual clipboard subtitle update marks Kiku word cards as word-and-sentenc
           overwriteAudio: false,
           overwriteImage: false,
         },
-        ai: false,
       }) as AnkiConnectConfig,
     client: {
       addNote: async () => 0,
@@ -471,7 +465,6 @@ test('manual clipboard subtitle update uses resolved mpv stream URLs for remote 
           overwriteAudio: false,
           overwriteImage: false,
         },
-        ai: false,
       }) as AnkiConnectConfig,
     getTimingTracker: () =>
       ({

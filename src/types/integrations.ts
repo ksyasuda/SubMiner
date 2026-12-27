@@ -116,22 +116,6 @@ export interface DiscordPresenceConfig {
   debounceMs?: number;
 }
 
-export interface AiFeatureConfig {
-  enabled?: boolean;
-  model?: string;
-  systemPrompt?: string;
-}
-
-export interface AiConfig {
-  enabled?: boolean;
-  apiKey?: string;
-  apiKeyCommand?: string;
-  baseUrl?: string;
-  model?: string;
-  systemPrompt?: string;
-  requestTimeoutMs?: number;
-}
-
 export type YoutubeMediaCacheMode = 'direct' | 'background';
 
 /** Where primary YouTube subtitles come from: YouTube's captions, or Whisper on the audio. */

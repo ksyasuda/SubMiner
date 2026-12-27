@@ -1139,13 +1139,16 @@ for (const c of loggingCases) {
   });
 }
 
-test('warns and ignores unknown top-level config keys', () => {
+test('warns about unknown top-level config keys but not removed ones', () => {
   const dir = makeTempDir();
   fs.writeFileSync(
     path.join(dir, 'config.jsonc'),
     `{
       "websocket": {
         "port": 7788
+      },
+      "ai": {
+        "enabled": true
       },
       "unknownFeatureFlag": {
         "enabled": true
@@ -1159,7 +1162,11 @@ test('warns and ignores unknown top-level config keys', () => {
   const warnings = service.getWarnings();
 
   assert.equal(config.websocket.port, 7788);
-  assert.ok(warnings.some((warning) => warning.path === 'unknownFeatureFlag'));
+  // `ai` is a removed section that older configs still contain, so it stays silent.
+  assert.deepEqual(
+    warnings.map((warning) => warning.path),
+    ['unknownFeatureFlag'],
+  );
 });
 
 test('parses global shortcuts and startup settings', () => {
@@ -1167,11 +1174,6 @@ test('parses global shortcuts and startup settings', () => {
   fs.writeFileSync(
     path.join(dir, 'config.jsonc'),
     `{
-      "ai": {
-        "enabled": true,
-        "apiKeyCommand": "pass show subminer/ai",
-        "model": "openai/gpt-4o-mini"
-      },
       "shortcuts": {
         "toggleVisibleOverlayGlobal": "Alt+Shift+U",
         "openJimaku": "Ctrl+Alt+J"
@@ -1185,8 +1187,6 @@ test('parses global shortcuts and startup settings', () => {
 
   const service = new ConfigService(dir);
   const config = service.getConfig();
-  assert.equal(config.ai.enabled, true);
-  assert.equal(config.ai.apiKeyCommand, 'pass show subminer/ai');
   assert.equal(config.shortcuts.toggleVisibleOverlayGlobal, 'Alt+Shift+U');
   assert.equal(config.shortcuts.openJimaku, 'Ctrl+Alt+J');
   assert.deepEqual(config.youtube.primarySubLanguages, ['ja', 'jpn', 'jp']);
@@ -1917,94 +1917,6 @@ test('supports legacy ankiConnect.behavior N+1 settings as fallback', () => {
         warning.path === 'ankiConnect.behavior.nPlusOneMatchMode',
     ),
   );
-});
-
-test('accepts top-level ai config', () => {
-  const dir = makeTempDir();
-  fs.writeFileSync(
-    path.join(dir, 'config.jsonc'),
-    `{
-      "ai": {
-        "enabled": true,
-        "apiKey": "abc123",
-        "apiKeyCommand": "pass show subminer/ai",
-        "baseUrl": "https://openrouter.ai/api",
-        "model": "openrouter/test-model",
-        "systemPrompt": "Return only fixed subtitles.",
-        "requestTimeoutMs": 20000
-      }
-    }`,
-    'utf-8',
-  );
-
-  const service = new ConfigService(dir);
-  const config = service.getConfig();
-  assert.equal(config.ai.enabled, true);
-  assert.equal(config.ai.apiKey, 'abc123');
-  assert.equal(config.ai.apiKeyCommand, 'pass show subminer/ai');
-  assert.equal(config.ai.baseUrl, 'https://openrouter.ai/api');
-  assert.equal(config.ai.model, 'openrouter/test-model');
-  assert.equal(config.ai.systemPrompt, 'Return only fixed subtitles.');
-  assert.equal(config.ai.requestTimeoutMs, 20000);
-});
-
-test('accepts per-feature ai overrides for anki and YouTube subtitles', () => {
-  const dir = makeTempDir();
-  fs.writeFileSync(
-    path.join(dir, 'config.jsonc'),
-    `{
-      "ai": {
-        "enabled": true,
-        "apiKeyCommand": "pass show subminer/ai",
-        "baseUrl": "https://openrouter.ai/api",
-        "model": "openrouter/shared-model",
-        "systemPrompt": "Legacy shared prompt."
-      },
-      "ankiConnect": {
-        "ai": {
-          "enabled": true,
-          "model": "openrouter/anki-model",
-          "systemPrompt": "Translate mined sentence text."
-        }
-      }
-    }`,
-    'utf-8',
-  );
-
-  const service = new ConfigService(dir);
-  const config = service.getConfig();
-
-  assert.equal(config.ai.enabled, true);
-  assert.equal(config.ai.model, 'openrouter/shared-model');
-  assert.equal(config.ankiConnect.ai.enabled, true);
-  assert.equal(config.ankiConnect.ai.model, 'openrouter/anki-model');
-  assert.equal(config.ankiConnect.ai.systemPrompt, 'Translate mined sentence text.');
-});
-
-test('warns and falls back when ankiConnect.ai override values are invalid', () => {
-  const dir = makeTempDir();
-  fs.writeFileSync(
-    path.join(dir, 'config.jsonc'),
-    `{
-      "ankiConnect": {
-        "ai": {
-          "enabled": "yes",
-          "model": 123,
-          "systemPrompt": true
-        }
-      }
-    }`,
-    'utf-8',
-  );
-
-  const service = new ConfigService(dir);
-  const config = service.getConfig();
-  const warnings = service.getWarnings();
-
-  assert.deepEqual(config.ankiConnect.ai, DEFAULT_CONFIG.ankiConnect.ai);
-  assert.ok(warnings.some((warning) => warning.path === 'ankiConnect.ai.enabled'));
-  assert.ok(warnings.some((warning) => warning.path === 'ankiConnect.ai.model'));
-  assert.ok(warnings.some((warning) => warning.path === 'ankiConnect.ai.systemPrompt'));
 });
 
 test('falls back and warns when legacy ankiConnect migration values are invalid', () => {

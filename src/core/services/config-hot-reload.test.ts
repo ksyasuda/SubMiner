@@ -138,14 +138,14 @@ test('classifyConfigHotReloadDiff keeps unsafe nested siblings restart-required'
   const next = deepCloneConfig(DEFAULT_CONFIG);
   next.stats.serverPort = prev.stats.serverPort + 1;
   next.ankiConnect.url = 'http://127.0.0.1:9999';
-  next.ankiConnect.ai.model = 'openrouter/new-model';
+  next.ankiConnect.pollingRate = prev.ankiConnect.pollingRate + 1;
 
   const diff = classifyConfigHotReloadDiff(prev, next);
 
   assert.deepEqual(diff.hotReloadFields, []);
   assert.deepEqual(diff.restartRequiredFields, [
     'ankiConnect.url',
-    'ankiConnect.ai.model',
+    'ankiConnect.pollingRate',
     'stats.serverPort',
   ]);
 });
@@ -257,10 +257,10 @@ test('config hot reload runtime reports validation warnings from reload', () => 
       config: deepCloneConfig(DEFAULT_CONFIG),
       warnings: [
         {
-          path: 'ankiConnect.ai',
-          message: 'Expected boolean.',
-          value: { enabled: true },
-          fallback: false,
+          path: 'ankiConnect.pollingRate',
+          message: 'Expected number.',
+          value: 'fast',
+          fallback: 3000,
         },
       ],
       path: '/tmp/config.jsonc',

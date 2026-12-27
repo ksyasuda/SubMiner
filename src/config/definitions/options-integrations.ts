@@ -116,24 +116,6 @@ export function buildIntegrationConfigOptionRegistry(
       description: 'Card field that receives the current selection or translated text.',
     },
     {
-      path: 'ankiConnect.ai.enabled',
-      kind: 'boolean',
-      defaultValue: defaultConfig.ankiConnect.ai.enabled,
-      description: 'Enable AI provider usage for Anki translation/enrichment flows.',
-    },
-    {
-      path: 'ankiConnect.ai.model',
-      kind: 'string',
-      defaultValue: defaultConfig.ankiConnect.ai.model,
-      description: 'Optional model override for Anki AI translation/enrichment flows.',
-    },
-    {
-      path: 'ankiConnect.ai.systemPrompt',
-      kind: 'string',
-      defaultValue: defaultConfig.ankiConnect.ai.systemPrompt,
-      description: 'Optional system prompt override for Anki AI translation/enrichment flows.',
-    },
-    {
       path: 'ankiConnect.behavior.autoUpdateNewCards',
       kind: 'boolean',
       defaultValue: defaultConfig.ankiConnect.behavior.autoUpdateNewCards,
@@ -759,48 +741,6 @@ export function buildIntegrationConfigOptionRegistry(
       kind: 'number',
       defaultValue: defaultConfig.discordPresence.debounceMs,
       description: 'Debounce delay used to collapse bursty presence updates.',
-    },
-    {
-      path: 'ai.enabled',
-      kind: 'boolean',
-      defaultValue: defaultConfig.ai.enabled,
-      description: 'Enable shared OpenAI-compatible AI provider features.',
-    },
-    {
-      path: 'ai.apiKey',
-      kind: 'string',
-      defaultValue: defaultConfig.ai.apiKey,
-      description: 'Static API key for the shared OpenAI-compatible AI provider.',
-    },
-    {
-      path: 'ai.apiKeyCommand',
-      kind: 'string',
-      defaultValue: defaultConfig.ai.apiKeyCommand,
-      description: 'Shell command used to resolve the shared AI provider API key.',
-    },
-    {
-      path: 'ai.baseUrl',
-      kind: 'string',
-      defaultValue: defaultConfig.ai.baseUrl,
-      description: 'Base URL for the shared OpenAI-compatible AI provider.',
-    },
-    {
-      path: 'ai.model',
-      kind: 'string',
-      defaultValue: defaultConfig.ai.model,
-      description: 'Default model identifier requested from the shared AI provider.',
-    },
-    {
-      path: 'ai.systemPrompt',
-      kind: 'string',
-      defaultValue: defaultConfig.ai.systemPrompt,
-      description: 'Default system prompt sent with shared AI provider requests.',
-    },
-    {
-      path: 'ai.requestTimeoutMs',
-      kind: 'number',
-      defaultValue: defaultConfig.ai.requestTimeoutMs,
-      description: 'Timeout in milliseconds for shared AI provider requests.',
     },
   ];
 }

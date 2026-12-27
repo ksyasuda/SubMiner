@@ -869,24 +869,9 @@
   }, // Remove unwanted text from primary subtitles, such as speaker names, readings and sound descriptions.
 
   // ==========================================
-  // Shared AI Provider
-  // Canonical OpenAI-compatible provider transport settings shared by Anki and YouTube subtitle fixing.
-  // ==========================================
-  "ai": {
-    "enabled": false, // Enable shared OpenAI-compatible AI provider features. Values: true | false
-    "apiKey": "", // Static API key for the shared OpenAI-compatible AI provider.
-    "apiKeyCommand": "", // Shell command used to resolve the shared AI provider API key.
-    "model": "openai/gpt-4o-mini", // Default model identifier requested from the shared AI provider.
-    "baseUrl": "https://openrouter.ai/api", // Base URL for the shared OpenAI-compatible AI provider.
-    "systemPrompt": "You are a translation engine. Return only the translated text with no explanations.", // Default system prompt sent with shared AI provider requests.
-    "requestTimeoutMs": 15000 // Timeout in milliseconds for shared AI provider requests.
-  }, // Canonical OpenAI-compatible provider transport settings shared by Anki and YouTube subtitle fixing.
-
-  // ==========================================
   // AnkiConnect Integration
   // Automatic Anki updates and media generation options.
-  // Hot-reload: ankiConnect.ai.enabled, media.normalizeAudio/mirrorMpvVolume/reviewTiming, knownWords, nPlusOne, fields.word/audio/wordAudio/image/sentence/miscInfo, behavior.autoUpdateNewCards, isLapis, isKiku, isSenren, and lapisKiku.wordCardKind update live while SubMiner is running.
-  // Shared AI provider transport settings are read from top-level ai and typically require restart.
+  // Hot-reload: media.normalizeAudio/mirrorMpvVolume/reviewTiming, knownWords, nPlusOne, fields.word/audio/wordAudio/image/sentence/miscInfo, behavior.autoUpdateNewCards, isLapis, isKiku, isSenren, and lapisKiku.wordCardKind update live while SubMiner is running.
   // Most other AnkiConnect settings still require restart.
   // ==========================================
   "ankiConnect": {
@@ -912,11 +897,6 @@
       "miscInfo": "MiscInfo", // Card field that receives the miscellaneous info pattern (see ankiConnect.metadata.pattern).
       "translation": "SelectionText" // Card field that receives the current selection or translated text.
     }, // Fields setting.
-    "ai": {
-      "enabled": false, // Enable AI provider usage for Anki translation/enrichment flows. Values: true | false
-      "model": "", // Optional model override for Anki AI translation/enrichment flows.
-      "systemPrompt": "" // Optional system prompt override for Anki AI translation/enrichment flows.
-    }, // Ai setting.
     "media": {
       "generateAudio": true, // Generate sentence audio for mined cards. Values: true | false
       "generateImage": true, // Generate screenshot or animated image for mined cards. Values: true | false

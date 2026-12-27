@@ -12,7 +12,6 @@ export const INTEGRATIONS_DEFAULT_CONFIG: Pick<
   | 'yomitan'
   | 'jellyfin'
   | 'discordPresence'
-  | 'ai'
 > = {
   ankiConnect: {
     enabled: true,
@@ -34,11 +33,6 @@ export const INTEGRATIONS_DEFAULT_CONFIG: Pick<
       sentence: 'Sentence',
       miscInfo: 'MiscInfo',
       translation: 'SelectionText',
-    },
-    ai: {
-      enabled: false,
-      model: '',
-      systemPrompt: '',
     },
     media: {
       generateAudio: true,
@@ -171,15 +165,5 @@ export const INTEGRATIONS_DEFAULT_CONFIG: Pick<
     presenceStyle: 'default' as const,
     updateIntervalMs: 3_000,
     debounceMs: 750,
-  },
-  ai: {
-    enabled: false,
-    apiKey: '',
-    apiKeyCommand: '',
-    model: 'openai/gpt-4o-mini',
-    baseUrl: 'https://openrouter.ai/api',
-    systemPrompt:
-      'You are a translation engine. Return only the translated text with no explanations.',
-    requestTimeoutMs: 15_000,
   },
 };

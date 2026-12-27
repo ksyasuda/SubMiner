@@ -30,10 +30,10 @@ test('buildConfigWarningSummary includes warnings with formatted values', () => 
 test('buildConfigWarningNotificationBody includes concise warning details', () => {
   const body = buildConfigWarningNotificationBody('/tmp/config.jsonc', [
     {
-      path: 'ankiConnect.ai',
-      message: 'Expected boolean.',
-      value: { enabled: true },
-      fallback: false,
+      path: 'ankiConnect.deck',
+      message: 'Expected string.',
+      value: { name: 'Mining' },
+      fallback: '',
     },
     {
       path: 'ankiConnect.isLapis.sentenceCardSentenceField',
@@ -45,7 +45,7 @@ test('buildConfigWarningNotificationBody includes concise warning details', () =
 
   assert.match(body, /2 config validation issue\(s\) detected\./);
   assert.match(body, /File: \/tmp\/config\.jsonc/);
-  assert.match(body, /1\. ankiConnect\.ai: Expected boolean\./);
+  assert.match(body, /1\. ankiConnect\.deck: Expected string\./);
   assert.match(
     body,
     /2\. ankiConnect\.isLapis\.sentenceCardSentenceField: Deprecated key; sentence-card sentence field is fixed to Sentence\./,

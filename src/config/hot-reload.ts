@@ -15,7 +15,6 @@ const HOT_RELOAD_EXACT_OR_PREFIX_PATHS = [
   'secondarySub.defaultMode',
   'mpv.aniskipEnabled',
   'mpv.aniskipButtonKey',
-  'ankiConnect.ai.enabled',
   'stats.toggleKey',
   'stats.markWatchedKey',
   'logging.level',

@@ -1,6 +1,5 @@
 import type { ResolveContext } from '../context';
 import { isObject } from '../shared';
-import { applyAiResolution } from './ai';
 import { applyAnkiBaseResolution } from './base';
 import { applyLapisResolution } from './lapis';
 import { applyModernBehaviorResolution } from './modern-behavior';
@@ -26,6 +25,5 @@ export function applyAnkiModernResolution(
   applyModernMetadataResolution(context, metadata);
   applyLapisResolution(context, ankiConnect);
   applyProxyResolution(context, ankiConnect);
-  applyAiResolution(context, ankiConnect);
   applyTagsResolution(context, ankiConnect);
 }

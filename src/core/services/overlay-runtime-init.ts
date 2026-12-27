@@ -1,9 +1,7 @@
 import type { BrowserWindow } from 'electron';
 import { BaseWindowTracker, createWindowTracker } from '../../window-trackers';
-import { mergeAiConfig } from '../../ai/config';
 import { hideOverlayWindow } from './overlay-window-flags';
 import {
-  AiConfig,
   AnkiConnectConfig,
   KikuFieldGroupingChoice,
   KikuFieldGroupingRequestData,
@@ -17,7 +15,6 @@ type AnkiIntegrationLike = {
 
 type CreateAnkiIntegrationArgs = {
   config: AnkiConnectConfig;
-  aiConfig: AiConfig;
   subtitleTimingTracker: unknown;
   mpvClient: { send?: (payload: { command: string[] }) => void };
   showDesktopNotification: (title: string, options: { body?: string; icon?: string }) => void;
@@ -70,7 +67,6 @@ function createDefaultAnkiIntegration(args: CreateAnkiIntegrationArgs): AnkiInte
     args.showDesktopNotification,
     args.createFieldGroupingCallback(),
     args.knownWordCacheStatePath,
-    args.aiConfig,
     undefined,
     args.showOverlayNotification,
     args.getCachedMediaPath,
@@ -128,7 +124,7 @@ export function startOverlayWindowTracker(
 export function initializeOverlayRuntime(
   options: OverlayWindowTrackerOptions & {
     getMpvSocketPath: () => string;
-    getResolvedConfig: () => { ankiConnect?: AnkiConnectConfig; ai?: AiConfig };
+    getResolvedConfig: () => { ankiConnect?: AnkiConnectConfig };
     getSubtitleTimingTracker: () => unknown | null;
     getMpvClient: () => {
       send?: (payload: { command: string[] }) => void;
@@ -169,7 +165,7 @@ export function initializeOverlayRuntime(
 }
 
 export function initializeOverlayAnkiIntegration(options: {
-  getResolvedConfig: () => { ankiConnect?: AnkiConnectConfig; ai?: AiConfig };
+  getResolvedConfig: () => { ankiConnect?: AnkiConnectConfig };
   getSubtitleTimingTracker: () => unknown | null;
   getMpvClient: () => {
     send?: (payload: { command: string[] }) => void;
@@ -219,7 +215,6 @@ export function initializeOverlayAnkiIntegration(options: {
   const createAnkiIntegration = options.createAnkiIntegration ?? createDefaultAnkiIntegration;
   const integration = createAnkiIntegration({
     config: effectiveAnkiConfig,
-    aiConfig: mergeAiConfig(config.ai, config.ankiConnect?.ai),
     subtitleTimingTracker,
     mpvClient,
     showDesktopNotification: options.showDesktopNotification,

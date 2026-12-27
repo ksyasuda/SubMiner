@@ -1,8 +1,6 @@
 import type { AnkiConnectConfig, WordCardKind } from './anki';
 import type { SubtitleGenerationConfig } from '../shared/subtitle-generation';
 import type {
-  AiConfig,
-  AiFeatureConfig,
   AnilistCharacterDictionaryCollapsibleSectionsConfig,
   AnilistCharacterDictionaryProfileScope,
   AnilistConfig,
@@ -187,7 +185,6 @@ export interface Config {
   yomitan?: YomitanConfig;
   jellyfin?: JellyfinConfig;
   discordPresence?: DiscordPresenceConfig;
-  ai?: AiConfig;
   youtube?: YoutubeConfig;
   immersionTracking?: ImmersionTrackingConfig;
   stats?: StatsConfig;
@@ -260,9 +257,6 @@ export interface ResolvedConfig {
       sentence: string;
       miscInfo: string;
       translation: string;
-    };
-    ai: AiFeatureConfig & {
-      enabled: boolean;
     };
     media: {
       generateAudio: boolean;
@@ -403,15 +397,6 @@ export interface ResolvedConfig {
     presenceStyle: import('./integrations').DiscordPresenceStylePreset;
     updateIntervalMs: number;
     debounceMs: number;
-  };
-  ai: AiConfig & {
-    enabled: boolean;
-    apiKey: string;
-    apiKeyCommand: string;
-    baseUrl: string;
-    model: string;
-    systemPrompt: string;
-    requestTimeoutMs: number;
   };
   youtube: YoutubeConfig & {
     primarySubLanguages: string[];
