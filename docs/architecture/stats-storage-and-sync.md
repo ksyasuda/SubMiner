@@ -68,8 +68,9 @@ word row that is new here, it therefore leaves out the counts of sessions it ski
 the ones already stored here are counted under the other row. It can't do this for a session
 the other machine has expired, since only the word's total outlives it.
 
-`headword_reading` comes from the latest sighting. The schema 31 upgrade fills it in for old
-rows only where a [recorded reading](../../src/core/services/immersion-tracker/headword-readings.ts)
+`headword_reading` comes from the latest sighting, including a synced one. The schema 31
+upgrade fills it in for old rows only where a
+[recorded reading](../../src/core/services/immersion-tracker/headword-readings.ts)
 fits how the form was read, and leaves it blank otherwise.
 
 Two rules in [countable words](../../src/core/services/immersion-tracker/countable-words.ts)

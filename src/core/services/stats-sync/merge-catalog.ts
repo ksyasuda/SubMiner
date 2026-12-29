@@ -545,6 +545,13 @@ export class LexiconResolver {
     let entry: { localId: number; isNew: boolean };
     if (existing) {
       entry = { localId: Number(existing.id), isNew: false };
+      // The latest sighting's dictionary reading wins, as it does live.
+      this.local
+        .query(
+          `UPDATE imm_words SET headword_reading = ?
+           WHERE id = ? AND ? <> '' AND (headword_reading = '' OR COALESCE(last_seen, 0) < ?)`,
+        )
+        .run(row.headword_reading, entry.localId, row.headword_reading, row.last_seen);
       this.local
         .query(
           `UPDATE imm_words
@@ -572,9 +579,6 @@ export class LexiconResolver {
             entry.localId,
           );
       }
-      this.local
-        .query("UPDATE imm_words SET headword_reading = ? WHERE id = ? AND headword_reading = ''")
-        .run(row.headword_reading, entry.localId);
     } else {
       const frequency = this.adoptedFrequency(
         row.frequency,

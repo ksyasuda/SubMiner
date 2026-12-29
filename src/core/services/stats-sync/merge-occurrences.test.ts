@@ -150,6 +150,41 @@ test('sync keeps names apart from words and adopts POS tags that make a word voc
   }
 });
 
+test('sync takes the dictionary reading of the latest sighting', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-sync-reading-'));
+  try {
+    for (const [localSeenMs, expected] of [
+      [BASE_MS - DAY_MS, 'はいる'],
+      [BASE_MS + DAY_MS, 'いる'],
+    ] as const) {
+      const options = { word: '入る', legacyOccurrences: false };
+      const local = buildDb(dir, `local-${expected}`, { ...options, seenMs: localSeenMs });
+      const remote = buildDb(dir, `remote-${expected}`, { ...options, seenMs: BASE_MS });
+      for (const [dbPath, reading] of [
+        [local, 'いる'],
+        [remote, 'はいる'],
+      ] as const) {
+        const db = new Database(dbPath);
+        db.prepare('UPDATE imm_words SET headword_reading = ?').run(reading);
+        db.close();
+      }
+
+      mergeSnapshotIntoDb(local, remote);
+
+      const db = new Database(local);
+      try {
+        assert.deepEqual(db.prepare('SELECT headword_reading AS reading FROM imm_words').all(), [
+          { reading: expected },
+        ]);
+      } finally {
+        db.close();
+      }
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('sync counts a shared session once when only one machine turned its word into a name', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-sync-shared-'));
   try {
