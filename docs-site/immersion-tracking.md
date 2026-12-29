@@ -171,7 +171,7 @@ Leave out `--lookback-days` to scan all history. Word and kanji counts are corre
 
 ## Database maintenance
 
-Schema 31 stores each word's dictionary reading and keeps names apart from ordinary words with the same spelling. Word totals don't change.
+Schema 31 stores each word's dictionary reading and keeps names apart from ordinary words with the same spelling. No history is lost, but the word totals you see are lower because every page now leaves out particles, grammar, names and hidden words.
 
 Schema 30 removes the individual hit or miss events for automatic known-word checks. Stats still records the totals and keeps Yomitan lookups and mined cards. The session events API loses the individual automatic checks. [Back up your database](/backup) before upgrading if you need that detail. Update and open SubMiner on both machines before syncing.
 

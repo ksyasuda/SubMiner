@@ -105,18 +105,28 @@ export function mergeSessions(
      ORDER BY CAST(started_at_ms AS REAL) ASC, session_id ASC`,
   );
 
+  // Sorted out before anything is copied, because the lexicon needs every skipped session.
+  const toMerge: { session: SqlRow; prior: SqlRow | undefined }[] = [];
+  const skippedSessionIds: number[] = [];
   for (const session of remoteSessions) {
     if (session.ended_at_ms === null) {
       // Stale ACTIVE sessions are finalized by the app on its next startup;
       // they will sync once they carry final numbers.
       summary.activeSessionsSkipped += 1;
+      skippedSessionIds.push(Number(session.session_id));
       continue;
     }
     const prior = archive.get(session.session_uuid) as SqlRow | undefined;
     if (uuidExists.get(session.session_uuid) || (prior && !prior.details_pending)) {
       summary.sessionsAlreadyPresent += 1;
+      skippedSessionIds.push(Number(session.session_id));
       continue;
     }
+    toMerge.push({ session, prior });
+  }
+  lexicon.skipSessions(skippedSessionIds);
+
+  for (const { session, prior } of toMerge) {
     const localVideoId = videoIdMap.get(Number(session.video_id));
     if (localVideoId === undefined) {
       throw new Error(

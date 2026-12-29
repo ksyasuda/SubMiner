@@ -78,7 +78,13 @@ export interface CharacterDictionaryAssemblyDeps {
   refreshSubtitlePrefetch: () => void;
   refreshCurrentSubtitleAnnotations: () => void;
   /** Resolves to how many stored sightings moved; 0 when tracking is off. */
-  moveCharacterNamesInStats: (mediaId: number, names: readonly CharacterName[]) => Promise<number>;
+  moveCharacterNamesInStats: (
+    mediaId: number,
+    names: readonly CharacterName[],
+    playingVideoId: number | null,
+  ) => Promise<number>;
+  /** The stats video being tracked, or null when nothing is. */
+  getPlayingStatsVideoId: () => number | null;
   /** A manual selection invalidates AniList's guess for the current media. */
   resetAnilistMediaGuessState: () => void;
 }
@@ -112,6 +118,8 @@ export function createCharacterDictionaryAssembly(deps: CharacterDictionaryAssem
     logWarn: (message) => logger.warn(message),
   });
 
+  let pickedFor: { mediaId: number; videoId: number | null } | null = null;
+
   const autoSync = createCharacterDictionaryAutoSyncRuntimeService({
     userDataPath: deps.userDataPath,
     getConfig: () => {
@@ -126,8 +134,22 @@ export function createCharacterDictionaryAssembly(deps: CharacterDictionaryAssem
         profileScope: config.profileScope,
       };
     },
-    getOrCreateCurrentSnapshot: (targetPath, progress) =>
-      runtime.getOrCreateCurrentSnapshot(targetPath, progress),
+    getOrCreateCurrentSnapshot: (targetPath, progress) => {
+      const videoIdBefore = deps.getPlayingStatsVideoId();
+      return runtime.getOrCreateCurrentSnapshot(targetPath, {
+        ...progress,
+        onChecking: (media) => {
+          // Building and importing can outlast the episode, so its video is noted here. If it
+          // changed while the show was looked up, there is no telling which one this is for.
+          const videoId = deps.getPlayingStatsVideoId();
+          pickedFor = {
+            mediaId: media.mediaId,
+            videoId: videoId === videoIdBefore ? videoId : null,
+          };
+          progress?.onChecking?.(media);
+        },
+      });
+    },
     buildMergedDictionary: (mediaIds) => runtime.buildMergedDictionary(mediaIds),
     waitForYomitanMutationReady: () =>
       deps.waitForMediaTokenizationReady(
@@ -266,8 +288,9 @@ export function createCharacterDictionaryAssembly(deps: CharacterDictionaryAssem
   /** Older sessions of this show may have stored its characters as ordinary words. */
   async function fixStoredNames(mediaId: number): Promise<void> {
     try {
+      const playingVideoId = pickedFor?.mediaId === mediaId ? pickedFor.videoId : null;
       const names = await nameCandidates.loadNames(mediaId);
-      const moved = await deps.moveCharacterNamesInStats(mediaId, names);
+      const moved = await deps.moveCharacterNamesInStats(mediaId, names, playingVideoId);
       if (moved > 0) {
         logger.info(`[stats:names] moved ${moved} sightings to names (AniList ${mediaId})`);
       }

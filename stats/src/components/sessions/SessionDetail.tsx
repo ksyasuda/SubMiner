@@ -90,8 +90,8 @@ export function SessionDetail({ session }: SessionDetailProps) {
   const pendingNoteIdsRef = useRef<Set<number>>(new Set());
 
   const density = useMemo(
-    () => buildSessionDensity(timeline, knownWordsTimeline, events),
-    [timeline, knownWordsTimeline, events],
+    () => buildSessionDensity(timeline, knownWordsTimeline, events, session.wordsSeen),
+    [timeline, knownWordsTimeline, events, session.wordsSeen],
   );
   const { yomitanLookupEvents, markers } = useMemo(() => buildSessionChartEvents(events), [events]);
   const activeMarkerKey = resolveActiveSessionMarkerKey(hoveredMarkerKey, pinnedMarkerKey);

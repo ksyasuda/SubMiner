@@ -1037,6 +1037,17 @@ describe('stats server API routes', () => {
     });
   });
 
+  it('GET /api/stats/sessions/:id/known-words-timeline still counts words without a known-word cache', async () => {
+    const app = createStatsApp(
+      createMockTracker({
+        getSessionWordsByLine: async () => [{ lineIndex: 0, ...seenWord('猫', 2) }],
+      }),
+    );
+
+    const res = await app.request('/api/stats/sessions/1/known-words-timeline');
+    assert.deepEqual(await res.json(), [{ linesSeen: 0, knownWordsSeen: null, totalWordsSeen: 2 }]);
+  });
+
   for (const { path: requestPath, method, expectedArgs } of CLAMPED_QUERIES) {
     it(`GET ${requestPath} passes a bounded integer limit to ${method}`, async () => {
       let seenArgs: unknown[] = [];

@@ -850,14 +850,25 @@ export class ImmersionTrackerService {
   }
 
   /**
-   * Fixes older sessions of a show once its character dictionary is ready. Lines played
-   * before then may still be queued, so they are written first.
+   * Fixes older sessions of a season once its character dictionary is ready. Lines played
+   * before then may still be queued, so they are written first. `playingVideoId` is the
+   * episode the dictionary was picked for, when known.
    */
-  async moveCharacterNames(anilistId: number, names: readonly CharacterName[]): Promise<number> {
+  async moveCharacterNames(
+    anilistId: number,
+    names: readonly CharacterName[],
+    playingVideoId: number | null = null,
+  ): Promise<number> {
     return this.retryTransaction(() => {
       this.requireWriteQueueDrained('moving character names');
-      return immediateTransaction(this.db, () => moveCharacterNames(this.db, anilistId, names));
+      return immediateTransaction(this.db, () =>
+        moveCharacterNames(this.db, anilistId, names, playingVideoId),
+      );
     });
+  }
+
+  getPlayingVideoId(): number | null {
+    return this.sessionState?.videoId ?? null;
   }
 
   async cleanupVocabularyStats(): Promise<VocabularyCleanupSummary> {

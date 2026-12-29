@@ -1,6 +1,5 @@
 import { sameTitleNamespaceSql, type MediaKind } from '../../../shared/media-kind';
 import { createHash } from 'node:crypto';
-import { isCompleteReadingForSurface } from '../tokenizer/known-word-match';
 import path from 'node:path';
 import { parseMediaInfo, parseMediaTitleInfo } from '../../../jimaku/utils';
 import { normalizeTitleIdentity } from '../../utils/title-normalization';
@@ -14,6 +13,7 @@ import { migrateLibrary, withLegacyHome } from './library-migration';
 import { SCHEMA_VERSION } from './types';
 import type { QueuedWrite, VideoMetadata, YoutubeVideoMetadata } from './types';
 import { toDbTimestamp } from './query-shared';
+import { createHeadwordReadingResolver, type HeadwordReadingRow } from './headword-readings';
 import { ensureAnimeGroupingSchema } from './anilist-relation-cache';
 
 export interface TrackerPreparedStatements {
@@ -1064,19 +1064,14 @@ function migrateWordIdentity(db: DatabaseSync): void {
     );
   }
 
-  // Old rows take their dictionary-form reading from a sighting of the dictionary form
-  // itself. Left blank when that is missing, partial (よ for この世) or ambiguous.
-  const readings = new Map<string, string | null>();
-  const dictionaryForms = db
-    .prepare("SELECT headword, reading FROM imm_words WHERE word = headword AND reading <> ''")
-    .all() as Array<{ headword: string; reading: string }>;
-  for (const { headword, reading } of dictionaryForms) {
-    if (!isCompleteReadingForSurface(headword, reading)) continue;
-    readings.set(headword, readings.has(headword) ? null : reading);
-  }
-  const setReading = db.prepare('UPDATE imm_words SET headword_reading = ? WHERE headword = ?');
-  for (const [headword, reading] of readings) {
-    if (reading !== null) setReading.run(reading, headword);
+  const rows = db
+    .prepare('SELECT id, headword, word, reading, is_name AS isName FROM imm_words')
+    .all() as Array<HeadwordReadingRow & { id: number }>;
+  const resolveReading = createHeadwordReadingResolver(rows);
+  const setReading = db.prepare('UPDATE imm_words SET headword_reading = ? WHERE id = ?');
+  for (const row of rows) {
+    const reading = resolveReading(row);
+    if (reading) setReading.run(reading, row.id);
   }
 }
 
@@ -1912,6 +1907,7 @@ export function createTrackerPreparedStatements(db: DatabaseSync): TrackerPrepar
     `),
     // The first sighting's POS sticks, except that a sighting that counts as vocabulary
     // replaces one that didn't: 声 seen first as a suffix must not stay hidden as grammar.
+    // The latest dictionary reading wins, which corrects one the upgrade had to infer.
     wordUpsertStmt: db.prepare(`
       INSERT INTO imm_words (
         headword, word, reading, headword_reading, is_name, part_of_speech, pos1, pos2, pos3,
@@ -1921,11 +1917,7 @@ export function createTrackerPreparedStatements(db: DatabaseSync): TrackerPrepar
       )
       ON CONFLICT(headword, word, reading, is_name) DO UPDATE SET
         frequency = COALESCE(frequency, 0) + 1,
-        headword_reading = CASE
-          WHEN imm_words.headword_reading = '' OR ${ADOPT_INCOMING_POS_SQL}
-          THEN COALESCE(NULLIF(excluded.headword_reading, ''), imm_words.headword_reading)
-          ELSE imm_words.headword_reading
-        END,
+        headword_reading = COALESCE(NULLIF(excluded.headword_reading, ''), imm_words.headword_reading),
         part_of_speech = CASE
           WHEN ${ADOPT_INCOMING_POS_SQL} OR (
             COALESCE(NULLIF(imm_words.part_of_speech, ''), 'other') = 'other'

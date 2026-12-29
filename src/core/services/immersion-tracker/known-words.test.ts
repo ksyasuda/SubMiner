@@ -45,6 +45,7 @@ import {
   linkVideoToAnimeRecord,
 } from './storage';
 import { SCHEMA_VERSION, SOURCE_TYPE_LOCAL, type CountedWordOccurrence } from './types';
+import { createHeadwordReadingResolver } from './headword-readings';
 import { moveCharacterNames } from './name-backfill';
 import { isVocabularyStatsRowVisible } from './vocabulary-visibility';
 import { knownWordMatcher, recordWord } from './words-test-support';
@@ -336,6 +337,61 @@ test('older sessions get their character names once the dictionary is ready', ()
   });
 });
 
+test('a name fix covers the replayed season and nothing else in a title that holds several', () => {
+  withDb((db) => {
+    const word = [seen('空', 'そら', 1)];
+    const season = (video: string, parsedSeason: number, storedId: number | null) => {
+      const { videoId } = recordLine(db, video, word);
+      db.prepare('UPDATE imm_videos SET anime_id = 1, parsed_season = ? WHERE video_id = ?').run(
+        parsedSeason,
+        videoId,
+      );
+      if (storedId !== null) {
+        db.prepare(
+          "INSERT INTO imm_media_art(video_id, anilist_id, fetched_at_ms) VALUES (?, ?, '1')",
+        ).run(videoId, storedId);
+      }
+      return videoId;
+    };
+    const first = season('S1', 1, null);
+    const second = season('S2', 2, 102);
+    // Stats filed season 3 under season 1's id, while its dictionary is for 103.
+    const third = [season('S3E1', 3, 101), season('S3E2', 3, 101)];
+    db.exec('UPDATE imm_anime SET anilist_id = 101 WHERE anime_id = 1');
+    const names = [{ term: '空', reading: 'そら' }];
+    const left = () =>
+      [first, second, ...third].filter((videoId) => getCountableWords(db, { videoId }).length > 0);
+
+    assert.equal(moveCharacterNames(db, 102, names), 1);
+    assert.deepEqual(left(), [first, ...third]);
+    assert.equal(moveCharacterNames(db, 103, names), 0);
+    assert.equal(moveCharacterNames(db, 103, names, third[1]), 2);
+    assert.deepEqual(left(), [first]);
+  });
+});
+
+test('a name fix matches either kana and keeps the dates of an undated sighting', () => {
+  withDb((db) => {
+    const { animeId } = recordLine(db, 'Show', [
+      seen('ゆい', 'ゆい', 1, { isName: true }),
+      seen('ゆい', 'ゆい', 2),
+    ]);
+    db.prepare('UPDATE imm_anime SET anilist_id = 1 WHERE anime_id = ?').run(animeId);
+    db.exec(`
+      UPDATE imm_word_line_occurrences SET seen_ms = NULL;
+      UPDATE imm_subtitle_lines SET CREATED_DATE = NULL, LAST_UPDATE_DATE = NULL;
+      UPDATE imm_words SET first_seen = 10, last_seen = 20;
+    `);
+
+    assert.equal(moveCharacterNames(db, 1, [{ term: 'ユイ', reading: 'ゆい' }]), 2);
+
+    assert.deepEqual(
+      db.prepare('SELECT first_seen AS first, last_seen AS last, frequency FROM imm_words').all(),
+      [{ first: 10, last: 20, frequency: 3 }],
+    );
+  });
+});
+
 test('a hidden form stays out of its word everywhere', () => {
   withDb((db) => {
     recordLine(db, 'Show', [
@@ -548,5 +604,64 @@ test('upgrading keeps word ids and links, and fills in dictionary readings', () 
     rebuildLexicalDailyRollups(db);
     recordLine(db, 'Show', [seen('鳥', 'とり', 1)]);
     assert.equal(getVocabularyChartData(db).newWordsTimeline[0]?.wordCount, 4);
+  });
+});
+
+test('a dictionary reading is only filled in when it fits how the form was read', () => {
+  const row = (headword: string, word: string, reading: string, isName = 0) => ({
+    headword,
+    word,
+    reading,
+    isName,
+  });
+  const rows = [
+    row('開く', '開く', 'あく'),
+    row('開く', '開いた', 'ひらいた'),
+    row('空く', '空く', 'あく'),
+    row('空く', '空く', 'すく'),
+    row('空く', '空いた', 'すいた'),
+    row('走', '走', 'かける', 1),
+    row('走', '走った', 'はしった'),
+    row('食べる', '食べる', 'タベル'),
+    row('食べる', '食べる', 'たべる'),
+    row('食べる', 'たべた', ''),
+    row('この世', 'この世', 'このよ'),
+    row('この世', 'この世', 'よ'),
+    row('笑い声', '笑い声', 'わらいごえ'),
+    row('笑い声', '笑い声', 'わらごえ'),
+  ];
+  const resolve = createHeadwordReadingResolver(rows);
+
+  assert.deepEqual(
+    rows.map((entry) => `${entry.word}/${entry.reading}: ${resolve(entry)}`),
+    [
+      '開く/あく: あく',
+      '開いた/ひらいた: ',
+      '空く/あく: あく',
+      '空く/すく: すく',
+      '空いた/すいた: すく',
+      '走/かける: かける',
+      '走った/はしった: ',
+      '食べる/タベル: タベル',
+      '食べる/たべる: たべる',
+      'たべた/: たべる',
+      'この世/このよ: このよ',
+      'この世/よ: このよ',
+      '笑い声/わらいごえ: わらいごえ',
+      '笑い声/わらごえ: わらいごえ',
+    ],
+  );
+});
+
+test('a new sighting corrects the dictionary reading the upgrade filled in', () => {
+  withDb((db) => {
+    const opened = { word: '入った', headwordReading: 'いる' };
+    recordLine(db, 'Show', [seen('入る', 'はいった', 1, opened)]);
+    const reading = () => db.prepare('SELECT headword_reading AS reading FROM imm_words').all();
+
+    recordLine(db, 'Show', [seen('入る', 'はいった', 1, { ...opened, headwordReading: 'はいる' })]);
+    assert.deepEqual(reading(), [{ reading: 'はいる' }]);
+    recordLine(db, 'Show', [seen('入る', 'はいった', 1, { ...opened, headwordReading: '' })]);
+    assert.deepEqual(reading(), [{ reading: 'はいる' }]);
   });
 });

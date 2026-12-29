@@ -150,6 +150,60 @@ test('sync keeps names apart from words and adopts POS tags that make a word voc
   }
 });
 
+test('sync counts a shared session once when only one machine turned its word into a name', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-sync-shared-'));
+  try {
+    const options = { word: '唯', seenMs: BASE_MS, legacyOccurrences: false };
+    const counts = (dbPath: string) => {
+      const db = new Database(dbPath);
+      try {
+        return db
+          .prepare(
+            `SELECT is_name AS isName, frequency, SUM(occurrence_count) AS sightings
+             FROM imm_words w JOIN imm_word_line_occurrences o ON o.word_id = w.id
+             GROUP BY w.id ORDER BY is_name`,
+          )
+          .all();
+      } finally {
+        db.close();
+      }
+    };
+    for (const fixed of ['local', 'remote']) {
+      const local = buildDb(dir, `local-${fixed}.sqlite`, options);
+      const remote = buildDb(dir, `remote-${fixed}.sqlite`, options);
+      const db = new Database(fixed === 'local' ? local : remote);
+      db.exec('UPDATE imm_words SET is_name = 1');
+      db.close();
+      const peer = new Database(remote);
+      peer.exec(`
+        UPDATE imm_sessions SET session_uuid = 'uuid-local-${fixed}.sqlite';
+        UPDATE imm_words SET frequency = 2;
+        INSERT INTO imm_sessions(session_id, session_uuid, video_id, started_at_ms, ended_at_ms, status, CREATED_DATE, LAST_UPDATE_DATE)
+          VALUES (2, 'uuid-new', 1, '${BASE_MS}', '${BASE_MS + 1000}', 2, ${BASE_MS}, ${BASE_MS});
+        INSERT INTO imm_subtitle_lines(line_id, session_id, video_id, anime_id, line_index, text, CREATED_DATE, LAST_UPDATE_DATE)
+          VALUES (2, 2, 1, 1, 0, 'line', ${BASE_MS}, ${BASE_MS});
+        INSERT INTO imm_word_line_occurrences(line_id, word_id, occurrence_count, seen_ms)
+          VALUES (2, 1, 1, ${BASE_MS});
+      `);
+      peer.close();
+
+      for (let run = 0; run < 2; run += 1) {
+        mergeSnapshotIntoDb(local, remote);
+        assert.deepEqual(
+          counts(local),
+          [
+            { isName: 0, frequency: 1, sightings: 1 },
+            { isName: 1, frequency: 1, sightings: 1 },
+          ],
+          `${fixed}, sync ${run + 1}`,
+        );
+      }
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('sync applies the current vocabulary rules to a peer that has not rechecked its words', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-sync-visibility-'));
   try {

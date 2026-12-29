@@ -109,7 +109,6 @@ export function registerStatsAnalyticsRoutes(
     if (id === null) return c.json(statsJson('sessionKnownWordsTimeline', []), 400);
 
     const isKnown = loadKnownWordMatcher(options);
-    if (!isKnown) return c.json(statsJson('sessionKnownWordsTimeline', []));
 
     // Build cumulative filtered occurrence counts per recorded line index.
     // The stats UI uses line-count progress to align this series with the session
@@ -118,7 +117,7 @@ export function registerStatsAnalyticsRoutes(
     const knownLineGroups = new Map<number, number>();
     for (const word of await tracker.getSessionWordsByLine(id)) {
       totalLineGroups.set(word.lineIndex, (totalLineGroups.get(word.lineIndex) ?? 0) + word.seen);
-      if (isKnown(word)) {
+      if (isKnown?.(word)) {
         knownLineGroups.set(word.lineIndex, (knownLineGroups.get(word.lineIndex) ?? 0) + word.seen);
       }
     }
@@ -128,7 +127,7 @@ export function registerStatsAnalyticsRoutes(
     let totalWordsSeen = 0;
     const knownByLinesSeen: Array<{
       linesSeen: number;
-      knownWordsSeen: number;
+      knownWordsSeen: number | null;
       totalWordsSeen: number;
     }> = [];
 
@@ -137,7 +136,7 @@ export function registerStatsAnalyticsRoutes(
       totalWordsSeen += totalLineGroups.get(lineIdx) ?? 0;
       knownByLinesSeen.push({
         linesSeen: lineIdx,
-        knownWordsSeen,
+        knownWordsSeen: isKnown ? knownWordsSeen : null,
         totalWordsSeen,
       });
     }

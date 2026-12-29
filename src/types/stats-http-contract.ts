@@ -51,7 +51,8 @@ export interface StatsDuplicateLineCleanupRequest {
 
 export interface StatsSessionKnownWordsTimelinePoint {
   linesSeen: number;
-  knownWordsSeen: number;
+  /** Null when there is no known-word data. */
+  knownWordsSeen: number | null;
   totalWordsSeen: number;
 }
 
