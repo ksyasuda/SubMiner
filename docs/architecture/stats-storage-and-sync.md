@@ -60,13 +60,14 @@ name rows. It needs spelling and reading to match, and has no "done" marker beca
 repeat run costs about 15 ms and also fixes sessions that arrived by sync. A season is the
 episodes with its AniList id, falling back to their title's id. In the playing title,
 episodes with another season number are left out. In other titles, seasons sharing the id are
-skipped, since it could mean any of them. Stats can file a season
+skipped, since it could mean any of them. A missing season number rules nothing out, because
+file names often leave it off within one season. Stats can file a season
 under another id than the dictionary uses, so episodes filed exactly like the playing one
 (same title, season number and id) are included too.
 
 One machine can have turned a word into a name while the other hasn't. When sync copies a
-word row that is new here, it therefore leaves out the counts of sessions it skips, because
-the ones already stored here are counted under the other row. It can't do this for a session
+word row that is new here, it therefore leaves out the counts and dates of sessions it skips,
+because the ones already stored here are counted under the other row. It can't do this for a session
 the other machine has expired, since only the word's total outlives it.
 
 `headword_reading` comes from the latest sighting, including a synced one. The schema 31

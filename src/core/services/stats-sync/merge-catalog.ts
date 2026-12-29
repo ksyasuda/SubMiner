@@ -480,7 +480,7 @@ export class LexiconResolver {
 
   /**
    * Remote sessions this merge does not copy: active ones, which sync once they end, and ones
-   * already stored here. A newly adopted row must not carry their counts. The first kind would
+   * already stored here. An adopted row must not carry their counts or dates. The first kind would
    * add them again later. The second has them here under another row, when only one machine has
    * turned the word into a name.
    */
@@ -488,25 +488,41 @@ export class LexiconResolver {
     for (const sessionId of remoteSessionIds) this.skippedSessionIds.add(sessionId);
   }
 
-  private adoptedFrequency(
-    frequency: unknown,
+  /**
+   * A remote row's count and dates without its skipped sessions. The dates only change when the
+   * sessions left explain the whole count. Otherwise some have expired, and the row's own dates
+   * are all that is left of them.
+   */
+  private withoutSkippedSessions(
+    row: SqlRow,
     occurrenceTable: 'imm_word_line_occurrences' | 'imm_kanji_line_occurrences',
     idColumn: 'word_id' | 'kanji_id',
     remoteId: number,
-  ): unknown {
-    if (typeof frequency !== 'number' || this.skippedSessionIds.size === 0) return frequency;
-    const skipped = selectAll(
+  ): SqlRow {
+    if (typeof row.frequency !== 'number' || this.skippedSessionIds.size === 0) return row;
+    const sessions = selectAll(
       this.remote,
-      `SELECT l.session_id AS sessionId, SUM(o.occurrence_count) AS count
+      `SELECT l.session_id AS sessionId, SUM(o.occurrence_count) AS count,
+         MIN(COALESCE(l.CREATED_DATE, l.LAST_UPDATE_DATE)) AS firstMs,
+         MAX(COALESCE(l.CREATED_DATE, l.LAST_UPDATE_DATE)) AS lastMs
        FROM ${occurrenceTable} o
        JOIN imm_subtitle_lines l ON l.line_id = o.line_id
        WHERE o.${idColumn} = ?
        GROUP BY l.session_id`,
       [remoteId],
-    )
-      .filter((row) => this.skippedSessionIds.has(Number(row.sessionId)))
-      .reduce((sum, row) => sum + Number(row.count ?? 0), 0);
-    return Math.max(0, frequency - skipped);
+    );
+    const kept = sessions.filter(({ sessionId }) => !this.skippedSessionIds.has(Number(sessionId)));
+    if (kept.length === sessions.length) return row;
+    const countOf = (rows: SqlRow[]) => rows.reduce((sum, { count }) => sum + Number(count), 0);
+    const frequency = Math.max(0, row.frequency - (countOf(sessions) - countOf(kept)));
+    const dated = kept.filter(({ firstMs }) => firstMs !== null);
+    if (dated.length === 0 || countOf(dated) < frequency) return { ...row, frequency };
+    return {
+      ...row,
+      frequency,
+      first_seen: Math.min(...dated.map(({ firstMs }) => Number(firstMs))) / 1000,
+      last_seen: Math.max(...dated.map(({ lastMs }) => Number(lastMs))) / 1000,
+    };
   }
 
   resolveWord(remoteWordId: number): number {
@@ -539,19 +555,25 @@ export class LexiconResolver {
 
     const existing = selectOne(
       this.local,
-      'SELECT id FROM imm_words WHERE headword IS ? AND word IS ? AND reading IS ? AND is_name = ?',
+      `SELECT id, first_seen FROM imm_words
+       WHERE headword IS ? AND word IS ? AND reading IS ? AND is_name = ?`,
       [row.headword, row.word, row.reading, row.is_name],
     );
     let entry: { localId: number; isNew: boolean };
     if (existing) {
       entry = { localId: Number(existing.id), isNew: false };
+      // An earlier date can come from a session that is stored here under the word's other row.
+      const { first_seen: firstSeen, last_seen: lastSeen } =
+        Number(row.first_seen ?? Infinity) < Number(existing.first_seen ?? Infinity)
+          ? this.withoutSkippedSessions(row, 'imm_word_line_occurrences', 'word_id', remoteWordId)
+          : row;
       // The latest sighting's dictionary reading wins, as it does live.
       this.local
         .query(
           `UPDATE imm_words SET headword_reading = ?
            WHERE id = ? AND ? <> '' AND (headword_reading = '' OR COALESCE(last_seen, 0) < ?)`,
         )
-        .run(row.headword_reading, entry.localId, row.headword_reading, row.last_seen);
+        .run(row.headword_reading, entry.localId, row.headword_reading, lastSeen);
       this.local
         .query(
           `UPDATE imm_words
@@ -559,7 +581,7 @@ export class LexiconResolver {
                last_seen = MAX(COALESCE(last_seen, ?), COALESCE(?, last_seen))
            WHERE id = ?`,
         )
-        .run(row.first_seen, row.first_seen, row.last_seen, row.last_seen, entry.localId);
+        .run(firstSeen, firstSeen, lastSeen, lastSeen, entry.localId);
       // Mirrors the live upsert: POS tags that make the word vocabulary win over
       // ones that hid it, so both machines count it the same way.
       if (row.vocabulary_visible === 1) {
@@ -573,8 +595,8 @@ export class LexiconResolver {
           .run(row.part_of_speech, row.pos1, row.pos2, row.pos3, entry.localId);
       }
     } else {
-      const frequency = this.adoptedFrequency(
-        row.frequency,
+      const adopted = this.withoutSkippedSessions(
+        row,
         'imm_word_line_occurrences',
         'word_id',
         remoteWordId,
@@ -583,7 +605,7 @@ export class LexiconResolver {
         this.local,
         'imm_words',
         WORD_COPY_COLUMNS,
-        WORD_COPY_COLUMNS.map((column) => (column === 'frequency' ? frequency : row[column])),
+        WORD_COPY_COLUMNS.map((column) => adopted[column]),
       );
       entry = { localId, isNew: true };
       this.summary.wordsAdded += 1;
@@ -620,8 +642,8 @@ export class LexiconResolver {
         )
         .run(row.first_seen, row.first_seen, row.last_seen, row.last_seen, entry.localId);
     } else {
-      const frequency = this.adoptedFrequency(
-        row.frequency,
+      const adopted = this.withoutSkippedSessions(
+        row,
         'imm_kanji_line_occurrences',
         'kanji_id',
         remoteKanjiId,
@@ -630,7 +652,7 @@ export class LexiconResolver {
         this.local,
         'imm_kanji',
         ['kanji', 'first_seen', 'last_seen', 'frequency'],
-        [row.kanji, row.first_seen, row.last_seen, frequency],
+        [adopted.kanji, adopted.first_seen, adopted.last_seen, adopted.frequency],
       );
       entry = { localId, isNew: true };
       this.summary.kanjiAdded += 1;

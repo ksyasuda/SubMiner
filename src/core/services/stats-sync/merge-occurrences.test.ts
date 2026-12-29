@@ -187,16 +187,30 @@ test('sync takes the dictionary reading of the latest sighting', () => {
   }
 });
 
-test('sync counts a shared session once when only one machine turned its word into a name', () => {
+test('sync counts and dates a shared session once when only one machine made its word a name', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-sync-shared-'));
   try {
     const options = { word: '唯', seenMs: BASE_MS, legacyOccurrences: false };
-    const counts = (dbPath: string) => {
+    const addSession = (dbPath: string, id: number, seenMs: number) => {
+      const db = new Database(dbPath);
+      db.exec(`
+        INSERT INTO imm_sessions(session_id, session_uuid, video_id, started_at_ms, ended_at_ms, status, CREATED_DATE, LAST_UPDATE_DATE)
+          VALUES (${id}, 'uuid-new-${id}', 1, '${seenMs}', '${seenMs + 1000}', 2, ${BASE_MS}, ${BASE_MS});
+        INSERT INTO imm_subtitle_lines(line_id, session_id, video_id, anime_id, line_index, text, CREATED_DATE, LAST_UPDATE_DATE)
+          VALUES (${id}, ${id}, 1, 1, 0, 'line', ${seenMs}, ${seenMs});
+        INSERT INTO imm_word_line_occurrences(line_id, word_id, occurrence_count, seen_ms)
+          VALUES (${id}, 1, 1, ${seenMs});
+        UPDATE imm_words SET frequency = frequency + 1, last_seen = ${seenMs / 1000};
+      `);
+      db.close();
+    };
+    const words = (dbPath: string) => {
       const db = new Database(dbPath);
       try {
         return db
           .prepare(
-            `SELECT is_name AS isName, frequency, SUM(occurrence_count) AS sightings
+            `SELECT is_name AS isName, frequency, SUM(occurrence_count) AS sightings,
+               (first_seen - ${BASE_MS / 1000}) / 86400 AS firstDay
              FROM imm_words w JOIN imm_word_line_occurrences o ON o.word_id = w.id
              GROUP BY w.id ORDER BY is_name`,
           )
@@ -212,29 +226,23 @@ test('sync counts a shared session once when only one machine turned its word in
       db.exec('UPDATE imm_words SET is_name = 1');
       db.close();
       const peer = new Database(remote);
-      peer.exec(`
-        UPDATE imm_sessions SET session_uuid = 'uuid-local-${fixed}.sqlite';
-        UPDATE imm_words SET frequency = 2;
-        INSERT INTO imm_sessions(session_id, session_uuid, video_id, started_at_ms, ended_at_ms, status, CREATED_DATE, LAST_UPDATE_DATE)
-          VALUES (2, 'uuid-new', 1, '${BASE_MS}', '${BASE_MS + 1000}', 2, ${BASE_MS}, ${BASE_MS});
-        INSERT INTO imm_subtitle_lines(line_id, session_id, video_id, anime_id, line_index, text, CREATED_DATE, LAST_UPDATE_DATE)
-          VALUES (2, 2, 1, 1, 0, 'line', ${BASE_MS}, ${BASE_MS});
-        INSERT INTO imm_word_line_occurrences(line_id, word_id, occurrence_count, seen_ms)
-          VALUES (2, 1, 1, ${BASE_MS});
-      `);
+      peer.exec(`UPDATE imm_sessions SET session_uuid = 'uuid-local-${fixed}.sqlite'`);
       peer.close();
 
+      const shared = { isName: fixed === 'local' ? 1 : 0, frequency: 1, sightings: 1, firstDay: 0 };
+      const expected = (sightings: number) => {
+        const synced = { isName: 1 - shared.isName, frequency: sightings, sightings, firstDay: 1 };
+        return fixed === 'local' ? [synced, shared] : [shared, synced];
+      };
+      addSession(remote, 2, BASE_MS + DAY_MS);
       for (let run = 0; run < 2; run += 1) {
         mergeSnapshotIntoDb(local, remote);
-        assert.deepEqual(
-          counts(local),
-          [
-            { isName: 0, frequency: 1, sightings: 1 },
-            { isName: 1, frequency: 1, sightings: 1 },
-          ],
-          `${fixed}, sync ${run + 1}`,
-        );
+        assert.deepEqual(words(local), expected(1), `${fixed}, sync ${run + 1}`);
       }
+      // The row exists now, so this goes through the update instead of the insert.
+      addSession(remote, 3, BASE_MS + 2 * DAY_MS);
+      mergeSnapshotIntoDb(local, remote);
+      assert.deepEqual(words(local), expected(2), `${fixed}, later session`);
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

@@ -31,14 +31,16 @@ function containsInOrder(text: string, part: string): boolean {
 /** False when the form's own reading rules out `candidate` as its dictionary form's reading. */
 function fitsForm(row: HeadwordReadingRow, headword: string, candidate: string): boolean {
   const word = row.word ?? '';
+  // A dictionary form in kana is its own reading, whatever the form looks like (してた).
+  if (normalizeKana(headword) === normalizeKana(candidate)) return true;
   if (isKanaOnlyText(word)) {
     // Written in kana, a form keeps all but the ending: たべ of たべる in たべた.
     const inflects = isKanaOnlyText(headword.slice(-1));
-    const kept = inflects ? candidate.replace(/(する|.)$/, '') : candidate;
     const spelling = normalizeKana(word);
-    return inflects
-      ? spelling.startsWith(normalizeKana(kept))
-      : spelling === normalizeKana(candidate);
+    const reading = normalizeKana(candidate);
+    if (!inflects) return spelling === reading;
+    const kept = reading.replace(/(する|.)$/, '');
+    return kept !== '' && spelling.startsWith(kept);
   }
   if (!row.reading?.trim()) return true;
   if (kanjiReading(word, row.reading) === kanjiReading(headword, candidate)) return true;

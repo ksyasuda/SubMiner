@@ -17,6 +17,8 @@ interface StoredWordRow extends VocabularyVisibilityRow {
   id: number;
   word: string;
   reading: string;
+  firstSeen: number | null;
+  lastSeen: number | null;
 }
 
 /** Spelling and reading together, or null for a kanji word whose reading is missing. */
@@ -32,6 +34,7 @@ function nameKey(term: string, reading: string | null): string | null {
  * before its title's because one title can hold several seasons. An id can also be borrowed
  * from another season, so a different season number in the playing title rules an episode out.
  * In any other title, seasons sharing the id are all left alone, since it could mean any of them.
+ * A missing season number rules nothing out: file names often leave it off within one season.
  * Stats can also file a season under another id than the dictionary uses, so `playingVideoId`,
  * the episode the dictionary was picked for, brings in the episodes filed exactly like it.
  */
@@ -96,7 +99,8 @@ export function moveCharacterNames(
   const words = (
     db
       .prepare(
-        `SELECT id, word, reading, part_of_speech AS partOfSpeech, pos1, pos2, pos3
+        `SELECT id, word, reading, part_of_speech AS partOfSpeech, pos1, pos2, pos3,
+           first_seen AS firstSeen, last_seen AS lastSeen
          FROM imm_words
          WHERE is_name = 0 AND id IN (
            SELECT o.word_id FROM imm_subtitle_lines sl
@@ -157,8 +161,8 @@ export function moveCharacterNames(
         word.pos1 ?? null,
         word.pos2 ?? null,
         word.pos3 ?? null,
-        seconds(removal.removedFirstSeenMs),
-        seconds(removal.removedLastSeenMs),
+        seconds(removal.removedFirstSeenMs) ?? word.firstSeen,
+        seconds(removal.removedLastSeenMs) ?? word.lastSeen,
         removal.removedFrequency,
         isVocabularyStatsRowVisible({ ...word, headword: word.word, isName: 1 }) ? 1 : 0,
       ) as { id: number };

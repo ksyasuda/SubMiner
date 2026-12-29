@@ -379,6 +379,7 @@ test('a name fix matches either kana and keeps the dates of an undated sighting'
     const { animeId } = recordLine(db, 'Show', [
       seen('ゆい', 'ゆい', 1, { isName: true }),
       seen('ゆい', 'ゆい', 2),
+      seen('かぐや', 'かぐや', 1),
     ]);
     db.prepare('UPDATE imm_anime SET anilist_id = 1 WHERE anime_id = ?').run(animeId);
     db.exec(`
@@ -387,11 +388,22 @@ test('a name fix matches either kana and keeps the dates of an undated sighting'
       UPDATE imm_words SET first_seen = 10, last_seen = 20;
     `);
 
-    assert.equal(moveCharacterNames(db, 1, [{ term: 'ユイ', reading: 'ゆい' }]), 2);
+    const names = [
+      { term: 'ユイ', reading: 'ゆい' },
+      { term: 'かぐや', reading: 'かぐや' },
+    ];
+    assert.equal(moveCharacterNames(db, 1, names), 3);
 
     assert.deepEqual(
-      db.prepare('SELECT first_seen AS first, last_seen AS last, frequency FROM imm_words').all(),
-      [{ first: 10, last: 20, frequency: 3 }],
+      db
+        .prepare(
+          'SELECT word, first_seen AS first, last_seen AS last, frequency FROM imm_words ORDER BY frequency',
+        )
+        .all(),
+      [
+        { word: 'かぐや', first: 10, last: 20, frequency: 1 },
+        { word: 'ゆい', first: 10, last: 20, frequency: 3 },
+      ],
     );
   });
 });
@@ -636,6 +648,12 @@ test('a dictionary reading is only filled in when it fits how the form was read'
     row('分', 'ぶん', 'ぶん'),
     row('愛する', '愛する', 'あいする'),
     row('愛する', 'あいして', ''),
+    row('察する', '察する', 'サッスル'),
+    row('察する', 'さっして', ''),
+    row('為る', '為る', 'する'),
+    row('為る', 'なった', ''),
+    row('する', 'する', 'する'),
+    row('する', 'してた', ''),
     row('走', '走', 'かける', 1),
     row('走', '走った', 'はしった'),
     row('食べる', '食べる', 'タベル'),
@@ -668,6 +686,12 @@ test('a dictionary reading is only filled in when it fits how the form was read'
       'ぶん/ぶん: ',
       '愛する/あいする: あいする',
       'あいして/: あいする',
+      '察する/サッスル: サッスル',
+      'さっして/: サッスル',
+      '為る/する: する',
+      'なった/: ',
+      'する/する: する',
+      'してた/: する',
       '走/かける: かける',
       '走った/はしった: ',
       '食べる/タベル: タベル',
