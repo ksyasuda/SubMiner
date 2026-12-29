@@ -135,6 +135,8 @@ export function registerStatsIntegrationRoutes(
       statsJson('knownWordsSummary', {
         totalUniqueWords: summary?.uniqueWordsWithoutNames ?? 0,
         knownWordCount: summary?.knownWordCount ?? 0,
+        totalWordsSeen: summary?.totalWordsSeen ?? 0,
+        knownWordsSeen: summary?.knownWordsSeen ?? 0,
       }),
     );
   });

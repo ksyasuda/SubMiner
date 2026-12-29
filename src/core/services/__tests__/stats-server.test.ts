@@ -319,6 +319,8 @@ function createMockTracker(
       newThisWeek: 7,
       newThisWeekWithoutNames: 6,
       knownWordCount: 250,
+      totalWordsSeen: 9000,
+      knownWordsSeen: 4500,
     }),
     getVocabularyChartData: async () => ({
       ready: true,
@@ -911,7 +913,12 @@ describe('stats server API routes', () => {
       fs.writeFileSync(cachePath, JSON.stringify(KNOWN_WORD_CACHES[0]!.cache));
       const app = createStatsApp(createMockTracker(), { knownWordCachePath: cachePath });
       const res = await app.request('/api/stats/known-words-summary');
-      assert.deepEqual(await res.json(), { totalUniqueWords: 500, knownWordCount: 250 });
+      assert.deepEqual(await res.json(), {
+        totalUniqueWords: 500,
+        knownWordCount: 250,
+        totalWordsSeen: 9000,
+        knownWordsSeen: 4500,
+      });
     });
   });
 

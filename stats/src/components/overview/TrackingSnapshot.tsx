@@ -1,16 +1,12 @@
 import type { OverviewSummary } from '../../lib/dashboard-data';
 import { formatNumber } from '../../lib/formatters';
+import type { StatsKnownWordsSummary } from '../../types/stats';
 import { Tooltip } from '../layout/Tooltip';
-
-interface KnownWordsSummary {
-  totalUniqueWords: number;
-  knownWordCount: number;
-}
 
 interface TrackingSnapshotProps {
   summary: OverviewSummary;
   showTrackedCardNote?: boolean;
-  knownWordsSummary: KnownWordsSummary | null;
+  knownWordsSummary: StatsKnownWordsSummary | null;
 }
 
 export function TrackingSnapshot({
@@ -18,11 +14,6 @@ export function TrackingSnapshot({
   showTrackedCardNote = false,
   knownWordsSummary,
 }: TrackingSnapshotProps) {
-  const knownWordPercent =
-    knownWordsSummary && knownWordsSummary.totalUniqueWords > 0
-      ? Math.round((knownWordsSummary.knownWordCount / knownWordsSummary.totalUniqueWords) * 100)
-      : null;
-
   return (
     <div className="bg-ctp-surface0 border border-ctp-surface1 rounded-lg p-4">
       <h3 className="text-sm font-semibold text-ctp-text">Tracking Snapshot</h3>
@@ -37,7 +28,7 @@ export function TrackingSnapshot({
       )}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
         <Tooltip text="Total immersion sessions recorded across all time">
-          <div className="rounded-lg bg-ctp-surface1/60 p-3">
+          <div className="h-full rounded-lg bg-ctp-surface1/60 p-3">
             <div className="text-xs uppercase tracking-wide text-ctp-overlay2">Sessions</div>
             <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-ctp-lavender">
               {formatNumber(summary.totalSessions)}
@@ -45,7 +36,7 @@ export function TrackingSnapshot({
           </div>
         </Tooltip>
         <Tooltip text="Total active watch time across all sessions">
-          <div className="rounded-lg bg-ctp-surface1/60 p-3">
+          <div className="h-full rounded-lg bg-ctp-surface1/60 p-3">
             <div className="text-xs uppercase tracking-wide text-ctp-overlay2">Watch Time</div>
             <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-ctp-mauve">
               {summary.allTimeMinutes < 60
@@ -55,7 +46,7 @@ export function TrackingSnapshot({
           </div>
         </Tooltip>
         <Tooltip text="Number of distinct days with at least one session">
-          <div className="rounded-lg bg-ctp-surface1/60 p-3">
+          <div className="h-full rounded-lg bg-ctp-surface1/60 p-3">
             <div className="text-xs uppercase tracking-wide text-ctp-overlay2">Active Days</div>
             <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-ctp-peach">
               {formatNumber(summary.activeDays)}
@@ -63,7 +54,7 @@ export function TrackingSnapshot({
           </div>
         </Tooltip>
         <Tooltip text="Average active watch time per session in minutes">
-          <div className="rounded-lg bg-ctp-surface1/60 p-3">
+          <div className="h-full rounded-lg bg-ctp-surface1/60 p-3">
             <div className="text-xs uppercase tracking-wide text-ctp-overlay2">Avg Session</div>
             <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-ctp-yellow">
               {formatNumber(summary.averageSessionMinutes)}
@@ -72,7 +63,7 @@ export function TrackingSnapshot({
           </div>
         </Tooltip>
         <Tooltip text="Total unique videos watched across all titles in your library">
-          <div className="rounded-lg bg-ctp-surface1/60 p-3">
+          <div className="h-full rounded-lg bg-ctp-surface1/60 p-3">
             <div className="text-xs uppercase tracking-wide text-ctp-overlay2">Episodes</div>
             <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-ctp-blue">
               {formatNumber(summary.totalEpisodesWatched)}
@@ -80,7 +71,7 @@ export function TrackingSnapshot({
           </div>
         </Tooltip>
         <Tooltip text="Number of titles fully completed">
-          <div className="rounded-lg bg-ctp-surface1/60 p-3">
+          <div className="h-full rounded-lg bg-ctp-surface1/60 p-3">
             <div className="text-xs uppercase tracking-wide text-ctp-overlay2">Titles</div>
             <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-ctp-sapphire">
               {formatNumber(summary.totalAnimeCompleted)}
@@ -88,7 +79,7 @@ export function TrackingSnapshot({
           </div>
         </Tooltip>
         <Tooltip text="Total Anki cards mined from subtitle lines across all sessions">
-          <div className="rounded-lg bg-ctp-surface1/60 p-3">
+          <div className="h-full rounded-lg bg-ctp-surface1/60 p-3">
             <div className="text-xs uppercase tracking-wide text-ctp-overlay2">Cards Mined</div>
             <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-ctp-cards-mined">
               {formatNumber(summary.totalTrackedCards)}
@@ -96,7 +87,7 @@ export function TrackingSnapshot({
           </div>
         </Tooltip>
         <Tooltip text="Lifetime Yomitan lookups normalized by total words seen">
-          <div className="rounded-lg bg-ctp-surface1/60 p-3">
+          <div className="h-full rounded-lg bg-ctp-surface1/60 p-3">
             <div className="text-xs uppercase tracking-wide text-ctp-overlay2">Lookup Rate</div>
             <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-ctp-flamingo">
               {summary.lookupRate?.shortValue ?? '—'}
@@ -104,7 +95,7 @@ export function TrackingSnapshot({
           </div>
         </Tooltip>
         <Tooltip text="Total word occurrences encountered in today's sessions">
-          <div className="rounded-lg bg-ctp-surface1/60 p-3">
+          <div className="h-full rounded-lg bg-ctp-surface1/60 p-3">
             <div className="text-xs uppercase tracking-wide text-ctp-overlay2">Words Today</div>
             <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-ctp-sky">
               {formatNumber(summary.todayTokens)}
@@ -112,7 +103,7 @@ export function TrackingSnapshot({
           </div>
         </Tooltip>
         <Tooltip text="Unique headwords seen for the first time today">
-          <div className="rounded-lg bg-ctp-surface1/60 p-3">
+          <div className="h-full rounded-lg bg-ctp-surface1/60 p-3">
             <div className="text-xs uppercase tracking-wide text-ctp-overlay2">New Words Today</div>
             <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-ctp-rosewater">
               {formatNumber(summary.newWordsToday)}
@@ -120,25 +111,25 @@ export function TrackingSnapshot({
           </div>
         </Tooltip>
         <Tooltip text="Unique headwords seen for the first time this week">
-          <div className="rounded-lg bg-ctp-surface1/60 p-3">
+          <div className="h-full rounded-lg bg-ctp-surface1/60 p-3">
             <div className="text-xs uppercase tracking-wide text-ctp-overlay2">New Words</div>
             <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-ctp-pink">
               {formatNumber(summary.newWordsThisWeek)}
             </div>
           </div>
         </Tooltip>
-        {knownWordsSummary && knownWordsSummary.totalUniqueWords > 0 && (
-          <Tooltip text="Different words you know in Anki, out of every different word seen. Names and grammar don't count.">
-            <div className="rounded-lg bg-ctp-surface1/60 p-3">
+        {knownWordsSummary && knownWordsSummary.totalWordsSeen > 0 && (
+          <Tooltip text="How many of the words in your subtitles you have in Anki, counting every time a word appeared. Below it, how many different words that is. Names and grammar don't count.">
+            <div className="h-full rounded-lg bg-ctp-surface1/60 p-3">
               <div className="text-xs uppercase tracking-wide text-ctp-overlay2">Known Words</div>
               <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-ctp-green">
-                {formatNumber(knownWordsSummary.knownWordCount)}
-                <span className="text-sm text-ctp-overlay2 ml-1">
-                  / {formatNumber(knownWordsSummary.totalUniqueWords)}
-                </span>
-                {knownWordPercent != null ? (
-                  <span className="text-sm text-ctp-overlay2 ml-1">({knownWordPercent}%)</span>
-                ) : null}
+                {Math.round(
+                  (knownWordsSummary.knownWordsSeen / knownWordsSummary.totalWordsSeen) * 100,
+                )}
+                %<span className="text-sm text-ctp-overlay2 ml-1">of words seen</span>
+              </div>
+              <div className="text-xs text-ctp-overlay2">
+                {formatNumber(knownWordsSummary.knownWordCount)} known words
               </div>
             </div>
           </Tooltip>

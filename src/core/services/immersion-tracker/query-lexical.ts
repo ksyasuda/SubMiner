@@ -301,6 +301,7 @@ interface VocabularySummaryScanRow extends VocabularyVisibilityRow {
   isName: number;
   pos2: string | null;
   firstSeen: number;
+  seen: number;
 }
 
 export function getVocabularySummary(
@@ -319,7 +320,8 @@ export function getVocabularySummary(
     SELECT id AS wordId, headword, word, reading,
       headword_reading AS headwordReading, is_name AS isName,
       part_of_speech AS partOfSpeech, pos1, pos2, pos3,
-      frequency_rank AS frequencyRank, first_seen AS firstSeen
+      frequency_rank AS frequencyRank, first_seen AS firstSeen,
+      COALESCE(frequency, 0) AS seen
     FROM imm_words
     WHERE id > ?${persistedVisibility ? ' AND vocabulary_visible = 1' : ''}
     ORDER BY id
@@ -338,6 +340,8 @@ export function getVocabularySummary(
     newThisWeek: 0,
     newThisWeekWithoutNames: 0,
     knownWordCount: isKnown ? 0 : null,
+    totalWordsSeen: 0,
+    knownWordsSeen: isKnown ? 0 : null,
   };
   // Keyed by dictionary form, so a word's conjugations count once and it is new
   // this week only if no form of it was seen earlier. A name and the word it is
@@ -366,13 +370,17 @@ export function getVocabularySummary(
       const entry = dictionaryWords.get(key) ?? { firstSeenSec, isName, known: false };
       entry.firstSeenSec = Math.min(entry.firstSeenSec, firstSeenSec);
       if (!isName) {
-        entry.known ||=
-          isKnown?.({
-            headword,
-            surface: word.word?.trim() || headword,
-            reading: word.reading ?? '',
-            headwordReading: word.headwordReading,
-          }) ?? false;
+        summary.totalWordsSeen += word.seen;
+        const known = isKnown?.({
+          headword,
+          surface: word.word?.trim() || headword,
+          reading: word.reading ?? '',
+          headwordReading: word.headwordReading,
+        });
+        if (known) {
+          entry.known = true;
+          summary.knownWordsSeen! += word.seen;
+        }
       }
       dictionaryWords.set(key, entry);
     }

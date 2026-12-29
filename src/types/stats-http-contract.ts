@@ -56,16 +56,13 @@ export interface StatsSessionKnownWordsTimelinePoint {
 }
 
 /**
- * Known words out of the different dictionary words seen. Names, grammar and hidden words
- * are left out. All zero when there is no known-word data.
+ * Known words out of the different dictionary words seen, and out of every time a word
+ * appeared, where frequent words weigh more. Names, grammar and hidden words are left out.
+ * All zero when there is no known-word data.
  */
-export interface StatsKnownUniqueWords {
+export interface StatsKnownWordsSummary {
   totalUniqueWords: number;
   knownWordCount: number;
-}
-
-/** Also counts every time a word appeared, so frequent words weigh more. */
-export interface StatsKnownWordsSummary extends StatsKnownUniqueWords {
   totalWordsSeen: number;
   knownWordsSeen: number;
 }
@@ -81,6 +78,9 @@ export interface StatsVocabularySummary {
   newThisWeekWithoutNames: number;
   /** Known words out of `uniqueWordsWithoutNames`; null when there is no known-word data. */
   knownWordCount: number | null;
+  /** The same two totals counting every time a word appeared. */
+  totalWordsSeen: number;
+  knownWordsSeen: number | null;
 }
 
 export interface StatsVocabularyCharts {
@@ -294,7 +294,7 @@ export interface StatsJsonResponseMap {
   anilistSearch: StatsAnilistSearchResult[];
   tmdbSearch: StatsTmdbSearchResult[];
   knownWords: string[];
-  knownWordsSummary: StatsKnownUniqueWords;
+  knownWordsSummary: StatsKnownWordsSummary;
   animeKnownWordsSummary: StatsKnownWordsSummary;
   mediaKnownWordsSummary: StatsKnownWordsSummary;
   reassignAnimeAnilist: StatsOkResponse;
@@ -391,7 +391,7 @@ export interface StatsHttpClient {
   ) => Promise<void>;
   dismissAnimeMergeRecommendation: (recommendationId: number) => Promise<void>;
   getKnownWords: () => Promise<string[]>;
-  getKnownWordsSummary: () => Promise<StatsKnownUniqueWords>;
+  getKnownWordsSummary: () => Promise<StatsKnownWordsSummary>;
   getAnimeKnownWordsSummary: (animeId: number) => Promise<StatsKnownWordsSummary>;
   getMediaKnownWordsSummary: (videoId: number) => Promise<StatsKnownWordsSummary>;
   searchAnilist: (query: string, signal?: AbortSignal) => Promise<StatsAnilistSearchResult[]>;

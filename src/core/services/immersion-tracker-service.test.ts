@@ -5616,6 +5616,8 @@ test('getVocabularySummary coalesces concurrent requests into one worker task', 
     newThisWeek: 0,
     newThisWeekWithoutNames: 0,
     knownWordCount: null,
+    totalWordsSeen: 1,
+    knownWordsSeen: null,
   };
 
   try {
@@ -5682,6 +5684,8 @@ test('getVocabularySummary coalesces equivalent known-word snapshots by value', 
             newThisWeek: 0,
             newThisWeekWithoutNames: 0,
             knownWordCount: 2,
+            totalWordsSeen: 2,
+            knownWordsSeen: 2,
           };
         },
         destroyVocabularySummaryRunner: () => {},
@@ -5727,6 +5731,8 @@ test('getVocabularySummary keeps different known-word snapshots independent', as
             newThisWeek: 0,
             newThisWeekWithoutNames: 0,
             knownWordCount: knownWords ? 1 : null,
+            totalWordsSeen: 1,
+            knownWordsSeen: knownWords ? 1 : null,
           };
         },
         destroyVocabularySummaryRunner: () => {},

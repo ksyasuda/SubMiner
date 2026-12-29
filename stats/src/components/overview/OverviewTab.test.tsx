@@ -108,8 +108,10 @@ for (const mode of ['session', 'day', 'anime', 'failed'] as const) {
     apiClient.getKnownWordsSummary = async () => {
       reads.words++;
       return {
-        totalUniqueWords: 10 + sessions.length,
+        totalUniqueWords: 50,
         knownWordCount: 5,
+        totalWordsSeen: 100,
+        knownWordsSeen: 40 + sessions.length,
       };
     };
     apiClient.getCoverImages = async () => ({ anime: {}, media: {} });
@@ -131,7 +133,7 @@ for (const mode of ['session', 'day', 'anime', 'failed'] as const) {
       );
       const count = sessions.length;
       assert.match(metric(container, 'Cards Mined Today'), new RegExp(`^${count * 2}`));
-      assert.match(metric(container, 'Known Words'), new RegExp(`/ ${10 + count}`));
+      assert.match(metric(container, 'Known Words'), new RegExp(`^${40 + count}% ?of words seen`));
       assert.equal(container.querySelectorAll('.bg-ctp-green\\/30').length, 1);
       const prefix =
         mode === 'day'
@@ -161,7 +163,7 @@ for (const mode of ['session', 'day', 'anime', 'failed'] as const) {
         ]) {
           assert.equal(metric(container, label), '0', `${label} should reflect the deletion`);
         }
-        assert.match(metric(container, 'Known Words'), /5\s*\/ 10/);
+        assert.match(metric(container, 'Known Words'), /^40% ?of words seen5 known words$/);
         assert.equal(container.querySelectorAll('.bg-ctp-green\\/30').length, 0);
         assert.match(container.textContent ?? '', /No sessions yet/);
         assert.deepEqual(reads, { overview: 2, sessions: 2, calendar: 2, words: 2 });
@@ -202,6 +204,8 @@ for (const failedRead of ['overview', 'sessions', 'calendar'] as const) {
     apiClient.getKnownWordsSummary = async () => ({
       totalUniqueWords: 0,
       knownWordCount: 0,
+      totalWordsSeen: 0,
+      knownWordsSeen: 0,
     });
     apiClient.deleteSession = async () => {
       sessions = [];

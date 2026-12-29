@@ -154,6 +154,8 @@ test('every page counts the same words', () => {
     assert.equal(summary.uniqueWordsWithoutNames, 2);
     assert.equal(summary.newThisWeekWithoutNames, 2);
     assert.equal(summary.knownWordCount, 1);
+    assert.equal(summary.totalWordsSeen, 5);
+    assert.equal(summary.knownWordsSeen, 2);
     assert.equal(getQueryHints(db).newWordsThisWeek, 2);
     assert.equal(getVocabularyChartData(db).newWordsTimelineWithoutNames[0]?.wordCount, 2);
   });

@@ -330,6 +330,9 @@ export interface VocabularyStatsSummary {
   newThisWeekWithoutNames: number;
   /** Known words out of `uniqueWordsWithoutNames`; null when there is no known-word data. */
   knownWordCount: number | null;
+  /** The same two totals counting every time a word appeared. */
+  totalWordsSeen: number;
+  knownWordsSeen: number | null;
 }
 
 export interface StatsExcludedWordRow {

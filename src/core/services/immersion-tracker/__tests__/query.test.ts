@@ -1893,6 +1893,8 @@ test('getVocabularySummary counts every tracked vocabulary row instead of a disp
       newThisWeek: 1,
       newThisWeekWithoutNames: 1,
       knownWordCount: 2,
+      totalWordsSeen: 502,
+      knownWordsSeen: 2,
     });
   } finally {
     db.close();
@@ -1931,6 +1933,8 @@ test('getVocabularySummary applies vocabulary exclusions and Hide Names totals',
         newThisWeek: 0,
         newThisWeekWithoutNames: 0,
         knownWordCount: 1,
+        totalWordsSeen: 1,
+        knownWordsSeen: 1,
       },
     );
   } finally {
