@@ -8,19 +8,20 @@ export interface HeadwordReadingRow {
   isName: number;
 }
 
-/** The part of a dictionary reading that inflection keeps: あ for 開く read あく. */
-function readingStem(headword: string, reading: string): string {
-  const ending = /[ぁ-ゖー]*$/.exec(normalizeKana(headword))?.[0] ?? '';
-  const normalized = normalizeKana(reading);
-  return normalized.endsWith(ending)
-    ? normalized.slice(0, normalized.length - ending.length)
-    : normalized;
+/**
+ * How the kanji in `text` are read, which inflection doesn't change: とど for 止めた read
+ * とどめた. Partial readings already hold only that (わらごえ for 笑い声).
+ */
+function kanjiReading(text: string, reading: string): string {
+  const pattern = normalizeKana(text).replace(/[^ぁ-ゖー]+/g, '(.+)');
+  const parts = new RegExp(`^${pattern}$`).exec(normalizeKana(reading));
+  return parts ? parts.slice(1).join('') : normalizeKana(reading);
 }
 
 function containsInOrder(text: string, part: string): boolean {
   let cursor = 0;
   for (const char of part) {
-    const foundAt = text.indexOf(char, cursor);
+    const foundAt = normalizeKana(text).indexOf(char, cursor);
     if (foundAt === -1) return false;
     cursor = foundAt + 1;
   }
@@ -30,13 +31,21 @@ function containsInOrder(text: string, part: string): boolean {
 /** False when the form's own reading rules out `candidate` as its dictionary form's reading. */
 function fitsForm(row: HeadwordReadingRow, headword: string, candidate: string): boolean {
   const word = row.word ?? '';
-  const reading =
-    normalizeKana(row.reading ?? '') || (isKanaOnlyText(word) ? normalizeKana(word) : '');
-  if (!reading) return true;
-  // A partial reading leaves parts out (よ for この世, わらごえ for 笑い声).
-  return isCompleteReadingForSurface(word, reading)
-    ? reading.startsWith(readingStem(headword, candidate))
-    : containsInOrder(normalizeKana(candidate), reading);
+  if (isKanaOnlyText(word)) {
+    // Written in kana, a form keeps all but the ending: たべ of たべる in たべた.
+    const inflects = isKanaOnlyText(headword.slice(-1));
+    const kept = inflects ? candidate.replace(/(する|.)$/, '') : candidate;
+    const spelling = normalizeKana(word);
+    return inflects
+      ? spelling.startsWith(normalizeKana(kept))
+      : spelling === normalizeKana(candidate);
+  }
+  if (!row.reading?.trim()) return true;
+  if (kanjiReading(word, row.reading) === kanjiReading(headword, candidate)) return true;
+  // A dictionary form's reading can also leave out kana (ねがい for お願い). One kana is too
+  // little to go on: い for 入る could be いる or はいる.
+  const reading = normalizeKana(row.reading);
+  return word === headword && reading.length > 1 && containsInOrder(candidate, reading);
 }
 
 /**

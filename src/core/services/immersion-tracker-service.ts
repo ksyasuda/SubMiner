@@ -868,7 +868,8 @@ export class ImmersionTrackerService {
   }
 
   getPlayingVideoId(): number | null {
-    return this.sessionState?.videoId ?? null;
+    // The id is 0 until a new video's first write succeeds.
+    return this.sessionState?.videoId || null;
   }
 
   async cleanupVocabularyStats(): Promise<VocabularyCleanupSummary> {

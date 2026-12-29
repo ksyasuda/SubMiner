@@ -118,7 +118,9 @@ export function createCharacterDictionaryAssembly(deps: CharacterDictionaryAssem
     logWarn: (message) => logger.warn(message),
   });
 
-  let pickedFor: { mediaId: number; videoId: number | null } | null = null;
+  // The episode each show was last picked for. Kept per show, because a manual sync can start
+  // while another show is still being built.
+  const playingVideoIds = new Map<number, number | null>();
 
   const autoSync = createCharacterDictionaryAutoSyncRuntimeService({
     userDataPath: deps.userDataPath,
@@ -142,10 +144,7 @@ export function createCharacterDictionaryAssembly(deps: CharacterDictionaryAssem
           // Building and importing can outlast the episode, so its video is noted here. If it
           // changed while the show was looked up, there is no telling which one this is for.
           const videoId = deps.getPlayingStatsVideoId();
-          pickedFor = {
-            mediaId: media.mediaId,
-            videoId: videoId === videoIdBefore ? videoId : null,
-          };
+          playingVideoIds.set(media.mediaId, videoId === videoIdBefore ? videoId : null);
           progress?.onChecking?.(media);
         },
       });
@@ -288,7 +287,7 @@ export function createCharacterDictionaryAssembly(deps: CharacterDictionaryAssem
   /** Older sessions of this show may have stored its characters as ordinary words. */
   async function fixStoredNames(mediaId: number): Promise<void> {
     try {
-      const playingVideoId = pickedFor?.mediaId === mediaId ? pickedFor.videoId : null;
+      const playingVideoId = playingVideoIds.get(mediaId) ?? null;
       const names = await nameCandidates.loadNames(mediaId);
       const moved = await deps.moveCharacterNamesInStats(mediaId, names, playingVideoId);
       if (moved > 0) {

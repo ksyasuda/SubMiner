@@ -362,11 +362,13 @@ test('a name fix covers the replayed season and nothing else in a title that hol
     const left = () =>
       [first, second, ...third].filter((videoId) => getCountableWords(db, { videoId }).length > 0);
 
-    assert.equal(moveCharacterNames(db, 102, names), 1);
-    assert.deepEqual(left(), [first, ...third]);
+    assert.equal(moveCharacterNames(db, 101, names, first), 1);
+    assert.deepEqual(left(), [second, ...third]);
+    assert.equal(moveCharacterNames(db, 102, names, second), 1);
+    assert.deepEqual(left(), third);
     assert.equal(moveCharacterNames(db, 103, names), 0);
     assert.equal(moveCharacterNames(db, 103, names, third[1]), 2);
-    assert.deepEqual(left(), [first]);
+    assert.deepEqual(left(), []);
   });
 });
 
@@ -620,6 +622,18 @@ test('a dictionary reading is only filled in when it fits how the form was read'
     row('空く', '空く', 'あく'),
     row('空く', '空く', 'すく'),
     row('空く', '空いた', 'すいた'),
+    row('止める', '止める', 'とめる'),
+    row('止める', '止めた', 'とどめた'),
+    row('止める', 'とどめた', ''),
+    row('止める', '止めて', 'と'),
+    row('入る', '入る', 'はいる'),
+    row('入る', '入った', 'い'),
+    row('お願い', 'お願い', 'おねがい'),
+    row('お願い', 'お願い', 'ねがい'),
+    row('分', '分', 'ぶ'),
+    row('分', 'ぶん', 'ぶん'),
+    row('愛する', '愛する', 'あいする'),
+    row('愛する', 'あいして', ''),
     row('走', '走', 'かける', 1),
     row('走', '走った', 'はしった'),
     row('食べる', '食べる', 'タベル'),
@@ -640,6 +654,18 @@ test('a dictionary reading is only filled in when it fits how the form was read'
       '空く/あく: あく',
       '空く/すく: すく',
       '空いた/すいた: すく',
+      '止める/とめる: とめる',
+      '止めた/とどめた: ',
+      'とどめた/: ',
+      '止めて/と: とめる',
+      '入る/はいる: はいる',
+      '入った/い: ',
+      'お願い/おねがい: おねがい',
+      'お願い/ねがい: おねがい',
+      '分/ぶ: ぶ',
+      'ぶん/ぶん: ',
+      '愛する/あいする: あいする',
+      'あいして/: あいする',
       '走/かける: かける',
       '走った/はしった: ',
       '食べる/タベル: タベル',
