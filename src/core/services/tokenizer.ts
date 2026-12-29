@@ -38,7 +38,7 @@ type MecabTokenEnrichmentFn = (
 
 // allowReadingOnlyMatch: false suppresses the cache's reading-only index for
 // lookups that pass a kanji token's reading as the text (see
-// computeTokenKnownStatus in annotation-stage).
+// getKnownWordLookups in known-word-match).
 export type KnownWordLookupFn = (
   text: string,
   reading?: string,

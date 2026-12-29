@@ -1,3 +1,4 @@
+import type { StatsWordOccurrenceForms } from '../../../types/stats-http-contract';
 import type { TrendFrequencyBand } from '../../../types/stats-wire';
 import type { DatabaseSync } from './sqlite';
 import type {
@@ -17,18 +18,26 @@ import type {
   WordDetailRow,
   WordOccurrenceRow,
 } from './types';
-import { forEachIdChunk, fromDbTimestamp, makePlaceholders, toDbTimestamp } from './query-shared';
+import {
+  databaseWriteVersion,
+  forEachIdChunk,
+  fromDbTimestamp,
+  getShiftedLocalDaySec,
+  makePlaceholders,
+  toDbTimestamp,
+} from './query-shared';
 import { nowMs } from './time';
 import { narrowFullwidthKana, widenHalfwidthKana } from '../../utils/halfwidth-kana';
 import { areLexicalDailyRollupsReady, localEpochDaySql } from './lexical-rollups';
-import { isVocabularyStatsRowVisible } from './vocabulary-visibility';
-
-// Merged tokens join MeCab tags, so a name can be stored as 固有名詞|一般 or 固有名詞|接尾.
-const PROPER_NOUN_TAG = '固有名詞';
-const NOT_A_NAME_SQL = `COALESCE(pos2, '') NOT LIKE '%${PROPER_NOUN_TAG}%'`;
-
-/** The dictionary word an `imm_words` row belongs to. Legacy rows can lack a headword or form. */
-export const DICTIONARY_WORD_KEY_SQL = `COALESCE(NULLIF(TRIM(headword), ''), NULLIF(TRIM(word), ''), TRIM(reading))`;
+import { isVocabularyStatsRowVisible, type VocabularyVisibilityRow } from './vocabulary-visibility';
+import {
+  countableWordSql,
+  DICTIONARY_WORD_KEY_SQL,
+  excludedVocabularyAliases,
+  getStatsExcludedWords,
+  listedWordSql,
+} from './countable-words';
+import type { KnownWordMatcher } from './known-word-matcher';
 
 /** True for lines from a stream: only local videos have a path to cut clips from. */
 export const NO_LOCAL_FILE_SQL = `TRIM(COALESCE(v.source_path, '')) = ''`;
@@ -45,10 +54,6 @@ const MINEABLE_LINES_FIRST_SQL = `
     ELSE 1
   END`;
 
-export function isProperNounPos2(pos2: string | null | undefined): boolean {
-  return pos2?.includes(PROPER_NOUN_TAG) ?? false;
-}
-
 export interface NewWordFirstSeenRow {
   firstSeenDay: number;
   firstSeenDayWithoutNames: number | null;
@@ -58,7 +63,6 @@ export interface NewWordFirstSeenRow {
 
 const VOCABULARY_STATS_FILTER_OVERSAMPLE_FACTOR = 4;
 const VOCABULARY_STATS_FILTER_OVERSAMPLE_MIN = 100;
-const EXCLUSION_ALIAS_BATCH_SIZE = 300;
 const VOCABULARY_SUMMARY_SCAN_BATCH_SIZE = 5_000;
 const SENTENCE_SEARCH_DEFAULT_LIMIT = 50;
 const SENTENCE_SEARCH_MAX_LIMIT = 100;
@@ -129,8 +133,8 @@ export function getVocabularyStats(
   );
   const hasExclude = excludePos && excludePos.length > 0;
   const placeholders = hasExclude ? excludePos.map(() => '?').join(', ') : '';
-  const whereClause = hasExclude
-    ? `WHERE (part_of_speech IS NULL OR part_of_speech NOT IN (${placeholders}))`
+  const posFilter = hasExclude
+    ? `AND (part_of_speech IS NULL OR part_of_speech NOT IN (${placeholders}))`
     : '';
   // Rows are paged and filtered before `animeCount` is computed, and only the
   // rows being returned are counted. The count walks each word's entire
@@ -139,11 +143,12 @@ export function getVocabularyStats(
   // event loop on a large library.
   const stmt = db.prepare(`
     SELECT id AS wordId, headword, word, reading,
+      headword_reading AS headwordReading, is_name AS isName,
       part_of_speech AS partOfSpeech, pos1, pos2, pos3,
       frequency, frequency_rank AS frequencyRank,
       first_seen AS firstSeen, last_seen AS lastSeen
     FROM imm_words
-    ${whereClause}
+    WHERE ${listedWordSql(db)} ${posFilter}
     ORDER BY frequency DESC, id
     LIMIT ? OFFSET ?
   `);
@@ -217,69 +222,26 @@ function toNewWordTimeline(byDay: Map<number, number>): VocabularyChartData['new
     .map(([epochDay, wordCount]) => ({ epochDay, wordCount }));
 }
 
-/** Word rows matching the user's stats exclusions, using the same aliases as the summary. */
-export function getExcludedWordIds(db: DatabaseSync): number[] {
-  const excludedAliases = new Set(
-    getStatsExcludedWords(db).flatMap((word) => excludedVocabularyAliases(word)),
-  );
-  const aliases = [...excludedAliases];
-  const ids = new Set<number>();
-  for (let offset = 0; offset < aliases.length; offset += EXCLUSION_ALIAS_BATCH_SIZE) {
-    const batch = aliases.slice(offset, offset + EXCLUSION_ALIAS_BATCH_SIZE);
-    const placeholders = batch.map(() => '?').join(', ');
-    const rows = db
-      .prepare(
-        `
-          SELECT id AS wordId, headword, word, reading
-          FROM imm_words
-          WHERE vocabulary_visible = 1
-            AND (headword IN (${placeholders}) OR word IN (${placeholders}) OR reading IN (${placeholders}))
-        `,
-      )
-      .all(...batch, ...batch, ...batch) as Array<
-      Pick<VocabularyStatsRow, 'headword' | 'word' | 'reading'> & { wordId: number }
-    >;
-    for (const row of rows) {
-      if (excludedVocabularyAliases(row).some((alias) => excludedAliases.has(alias))) {
-        ids.add(row.wordId);
-      }
-    }
-  }
-  return [...ids];
-}
-
 // The aggregate below scans every word (about 200ms on 68k rows), and the Trends tab
-// runs it on each control change. Results stay valid until something writes:
-// total_changes covers this connection, data_version covers other connections.
+// runs it on each control change.
 const newWordFirstSeenCache = new WeakMap<
   DatabaseSync,
   { version: string; rows: NewWordFirstSeenRow[] }
 >();
-
-export function databaseWriteVersion(db: DatabaseSync): string {
-  const { changes } = db.prepare('SELECT total_changes() AS changes').get() as { changes: number };
-  const { data_version: dataVersion } = db.prepare('PRAGMA data_version').get() as {
-    data_version: number;
-  };
-  return `${changes}:${dataVersion}`;
-}
 
 /**
  * When each dictionary word was first seen, folded across its surface forms:
  * `imm_words` stores 言う and 言った as separate rows, so counting rows would count
  * conjugations as new words. Rows group identical (day, day without names, band)
  * results so the caller gets a small aggregate rather than one row per word.
- * `firstSeenDayWithoutNames` and `band` ignore proper-noun forms, and the day is
- * null when every form of the word is a proper noun.
+ * A name and the word it is spelled like are separate entries, as in the word list.
+ * `firstSeenDayWithoutNames` is null for names.
  */
 export function getNewWordFirstSeenRows(db: DatabaseSync): NewWordFirstSeenRow[] {
   const version = databaseWriteVersion(db);
   const cached = newWordFirstSeenCache.get(db);
   if (cached?.version === version) return cached.rows;
 
-  const excludedIds = getExcludedWordIds(db);
-  const exclusion =
-    excludedIds.length > 0 ? `AND id NOT IN (${makePlaceholders(excludedIds)})` : '';
   const seconds = `CASE
       WHEN ABS(CAST(first_seen AS REAL)) >= 10000000000 THEN CAST(first_seen AS REAL) / 1000
       ELSE CAST(first_seen AS REAL)
@@ -290,11 +252,11 @@ export function getNewWordFirstSeenRows(db: DatabaseSync): NewWordFirstSeenRow[]
         WITH dictionary_words AS (
           SELECT
             MIN(${seconds}) AS firstSeen,
-            MIN(CASE WHEN ${NOT_A_NAME_SQL} THEN ${seconds} END) AS firstSeenWithoutNames,
-            MIN(CASE WHEN ${NOT_A_NAME_SQL} THEN frequency_rank END) AS rank
+            MIN(CASE WHEN is_name = 0 THEN ${seconds} END) AS firstSeenWithoutNames,
+            MIN(CASE WHEN is_name = 0 THEN frequency_rank END) AS rank
           FROM imm_words
-          WHERE vocabulary_visible = 1 AND first_seen IS NOT NULL ${exclusion}
-          GROUP BY ${DICTIONARY_WORD_KEY_SQL}
+          WHERE ${listedWordSql(db)} AND first_seen IS NOT NULL
+          GROUP BY is_name, ${DICTIONARY_WORD_KEY_SQL}
         )
         SELECT
           ${localEpochDaySql('firstSeen')} AS firstSeenDay,
@@ -315,17 +277,9 @@ export function getNewWordFirstSeenRows(db: DatabaseSync): NewWordFirstSeenRow[]
         GROUP BY 1, 2, 3
       `,
     )
-    .all(...excludedIds) as unknown as NewWordFirstSeenRow[];
+    .all() as unknown as NewWordFirstSeenRow[];
   newWordFirstSeenCache.set(db, { version, rows });
   return rows;
-}
-
-function excludedVocabularyAliases(
-  word: Pick<VocabularyStatsRow, 'headword' | 'word' | 'reading'>,
-): string[] {
-  const aliases = [word.headword?.trim() ?? '', word.word?.trim() ?? ''].filter(Boolean);
-  if (aliases.length === 0) aliases.push(word.reading?.trim() ?? '');
-  return [...new Set(aliases)];
 }
 
 function vocabularyDisplayHeadword(
@@ -338,9 +292,20 @@ function timestampSeconds(timestamp: number): number {
   return timestamp < 10_000_000_000 ? timestamp : Math.floor(timestamp / 1000);
 }
 
+interface VocabularySummaryScanRow extends VocabularyVisibilityRow {
+  wordId: number;
+  headword: string;
+  word: string;
+  reading: string;
+  headwordReading: string;
+  isName: number;
+  pos2: string | null;
+  firstSeen: number;
+}
+
 export function getVocabularySummary(
   db: DatabaseSync,
-  knownWords: ReadonlySet<string> | null,
+  isKnown: KnownWordMatcher | null,
   nowMs: number = Date.now(),
   scanBatchSize: number = VOCABULARY_SUMMARY_SCAN_BATCH_SIZE,
 ): VocabularyStatsSummary {
@@ -352,10 +317,9 @@ export function getVocabularySummary(
   const persistedVisibility = areLexicalDailyRollupsReady(db);
   const scanStmt = db.prepare(`
     SELECT id AS wordId, headword, word, reading,
+      headword_reading AS headwordReading, is_name AS isName,
       part_of_speech AS partOfSpeech, pos1, pos2, pos3,
-      frequency, frequency_rank AS frequencyRank,
-      first_seen AS firstSeen, last_seen AS lastSeen,
-      0 AS animeCount
+      frequency_rank AS frequencyRank, first_seen AS firstSeen
     FROM imm_words
     WHERE id > ?${persistedVisibility ? ' AND vocabulary_visible = 1' : ''}
     ORDER BY id
@@ -365,7 +329,7 @@ export function getVocabularySummary(
   const excludedAliases = new Set(
     getStatsExcludedWords(db).flatMap((word) => excludedVocabularyAliases(word)),
   );
-  const weekAgoSec = nowMs / 1000 - 7 * 86_400;
+  const weekAgoSec = getShiftedLocalDaySec(db, toDbTimestamp(nowMs), -7);
   const summary: VocabularyStatsSummary = {
     uniqueWords: 0,
     uniqueWordsWithoutNames: 0,
@@ -373,19 +337,19 @@ export function getVocabularySummary(
       .count,
     newThisWeek: 0,
     newThisWeekWithoutNames: 0,
-    knownWordCount: knownWords ? 0 : null,
-    knownWordCountWithoutNames: knownWords ? 0 : null,
+    knownWordCount: isKnown ? 0 : null,
   };
   // Keyed by dictionary form, so a word's conjugations count once and it is new
-  // this week only if no form of it was seen earlier.
+  // this week only if no form of it was seen earlier. A name and the word it is
+  // spelled like are separate entries, and names don't count as known words.
   const dictionaryWords = new Map<
     string,
-    { firstSeenSec: number; firstSeenSecWithoutNames: number | null; known: boolean }
+    { firstSeenSec: number; isName: boolean; known: boolean }
   >();
 
   let lastId = Number.MIN_SAFE_INTEGER;
   for (;;) {
-    const words = scanStmt.all(lastId, scanBatchSize) as VocabularyStatsRow[];
+    const words = scanStmt.all(lastId, scanBatchSize) as VocabularySummaryScanRow[];
     if (words.length === 0) break;
     lastId = words[words.length - 1]!.wordId;
     for (const word of words) {
@@ -396,52 +360,36 @@ export function getVocabularySummary(
         continue;
       }
       const firstSeenSec = timestampSeconds(fromDbTimestamp(word.firstSeen) ?? 0);
-      const key = vocabularyDisplayHeadword(word);
-      const entry = dictionaryWords.get(key) ?? {
-        firstSeenSec,
-        firstSeenSecWithoutNames: null,
-        known: false,
-      };
-      entry.known ||= (knownWords?.has(key) ?? false) || (knownWords?.has(word.word) ?? false);
+      const headword = vocabularyDisplayHeadword(word);
+      const isName = word.isName === 1;
+      const key = `${word.isName}${headword}`;
+      const entry = dictionaryWords.get(key) ?? { firstSeenSec, isName, known: false };
       entry.firstSeenSec = Math.min(entry.firstSeenSec, firstSeenSec);
-      if (!isProperNounPos2(word.pos2)) {
-        entry.firstSeenSecWithoutNames = Math.min(
-          entry.firstSeenSecWithoutNames ?? firstSeenSec,
-          firstSeenSec,
-        );
+      if (!isName) {
+        entry.known ||=
+          isKnown?.({
+            headword,
+            surface: word.word?.trim() || headword,
+            reading: word.reading ?? '',
+            headwordReading: word.headwordReading,
+          }) ?? false;
       }
       dictionaryWords.set(key, entry);
     }
     if (words.length < scanBatchSize) break;
   }
 
-  for (const { firstSeenSec, firstSeenSecWithoutNames, known } of dictionaryWords.values()) {
-    const hasNonNameForm = firstSeenSecWithoutNames !== null;
+  for (const { firstSeenSec, isName, known } of dictionaryWords.values()) {
+    const isNew = firstSeenSec >= weekAgoSec;
     summary.uniqueWords += 1;
-    if (hasNonNameForm) summary.uniqueWordsWithoutNames += 1;
-    if (firstSeenSec >= weekAgoSec) summary.newThisWeek += 1;
-    if (hasNonNameForm && firstSeenSecWithoutNames >= weekAgoSec) {
-      summary.newThisWeekWithoutNames += 1;
-    }
-    if (known) {
-      summary.knownWordCount! += 1;
-      if (hasNonNameForm) summary.knownWordCountWithoutNames! += 1;
-    }
+    if (isNew) summary.newThisWeek += 1;
+    if (isName) continue;
+    summary.uniqueWordsWithoutNames += 1;
+    if (isNew) summary.newThisWeekWithoutNames += 1;
+    if (known) summary.knownWordCount! += 1;
   }
 
   return summary;
-}
-
-export function getStatsExcludedWords(db: DatabaseSync): StatsExcludedWordRow[] {
-  return db
-    .prepare(
-      `
-        SELECT headword, word, reading
-        FROM imm_stats_excluded_words
-        ORDER BY headword COLLATE NOCASE, word COLLATE NOCASE, reading COLLATE NOCASE
-      `,
-    )
-    .all() as StatsExcludedWordRow[];
 }
 
 export function replaceStatsExcludedWords(db: DatabaseSync, words: StatsExcludedWordRow[]): void {
@@ -493,12 +441,16 @@ export function getWordOccurrences(
   reading: string,
   limit = 100,
   offset = 0,
-  allForms = false,
+  forms: StatsWordOccurrenceForms = 'exact',
 ): WordOccurrenceRow[] {
-  const wordFilter = allForms
-    ? `w.id IN (SELECT id FROM imm_words WHERE ${DICTIONARY_WORD_KEY_SQL} = ?)`
-    : 'w.headword = ? AND w.word = ? AND w.reading = ?';
-  const wordParams = allForms ? [headword] : [headword, word, reading];
+  const exact = forms === 'exact';
+  const wordFilter = exact
+    ? 'w.headword = ? AND w.word = ? AND w.reading = ?'
+    : `w.id IN (
+        SELECT id FROM imm_words
+        WHERE ${DICTIONARY_WORD_KEY_SQL} = ? AND is_name = ? AND ${listedWordSql(db)}
+      )`;
+  const wordParams = exact ? [headword, word, reading] : [headword, forms === 'name' ? 1 : 0];
   const rows = db
     .prepare(
       `
@@ -697,36 +649,43 @@ export function mergeFormsByWord<T extends { word: string; seen: number }>(forms
   return [...byWord.values()].sort((left, right) => right.seen - left.seen);
 }
 
-/** A word's form plus totals across every form of its dictionary word. */
+/** A word's form plus totals across every form of its dictionary word, or of its name. */
 export function getWordDetail(db: DatabaseSync, wordId: number): WordDetailRow | null {
   const word = db
     .prepare(
       `
     SELECT id AS wordId, COALESCE(headword, '') AS headword, COALESCE(word, '') AS word,
            COALESCE(reading, '') AS reading,
-           part_of_speech AS partOfSpeech, pos1, pos2, pos3
+           part_of_speech AS partOfSpeech, pos1, pos2, pos3, is_name AS isName
     FROM imm_words WHERE id = ?
   `,
     )
-    .get(wordId) as Pick<
-    WordDetailRow,
-    'wordId' | 'headword' | 'word' | 'reading' | 'partOfSpeech' | 'pos1' | 'pos2' | 'pos3'
-  > | null;
+    .get(wordId) as
+    | (Pick<
+        WordDetailRow,
+        'wordId' | 'headword' | 'word' | 'reading' | 'partOfSpeech' | 'pos1' | 'pos2' | 'pos3'
+      > & { isName: number })
+    | null;
   if (!word) return null;
 
+  // The opened form is always included, even when it is hidden.
   const hasHeadword = word.headword.trim() !== '';
+  const wordFilter = hasHeadword
+    ? `(w.headword = ? AND w.is_name = ? AND ${listedWordSql(db, 'w')}) OR w.id = ?`
+    : 'w.id = ?';
+  const wordParams = hasHeadword ? [word.headword, word.isName, wordId] : [wordId];
   const forms = db
     .prepare(
       `
     SELECT id AS wordId, COALESCE(word, '') AS word, COALESCE(reading, '') AS reading,
            frequency AS seen, frequency_rank AS rank,
            first_seen AS firstSeen, last_seen AS lastSeen
-    FROM imm_words
-    WHERE ${hasHeadword ? '(headword = ? AND vocabulary_visible = 1) OR id = ?' : 'id = ?'}
+    FROM imm_words w
+    WHERE ${wordFilter}
     ORDER BY frequency DESC, id
   `,
     )
-    .all(...(hasHeadword ? [word.headword, wordId] : [wordId])) as Array<{
+    .all(...wordParams) as Array<{
     wordId: number;
     word: string;
     reading: string;
@@ -745,15 +704,19 @@ export function getWordDetail(db: DatabaseSync, wordId: number): WordDetailRow |
     JOIN imm_words w ON w.id = o.word_id
     JOIN imm_subtitle_lines l ON l.line_id = o.line_id
     JOIN imm_videos v ON v.video_id = l.video_id
-    WHERE ${hasHeadword ? 'w.headword = ?' : 'w.id = ?'}
+    WHERE ${wordFilter}
   `,
     )
-    .get(hasHeadword ? word.headword : wordId) as { lineCount: number; streamLineCount: number };
+    .get(...wordParams) as {
+    lineCount: number;
+    streamLineCount: number;
+  };
   const merged = mergeFormsByWord(forms.map((form) => ({ ...form, seen: form.seen ?? 0 })));
   const toSeconds = (value: number): number => timestampSeconds(fromDbTimestamp(value) ?? 0);
   const ranks = forms.map((form) => form.rank).filter((rank): rank is number => (rank ?? 0) > 0);
   return {
     ...word,
+    isName: word.isName === 1,
     frequency: forms.reduce((sum, form) => sum + (form.seen ?? 0), 0),
     frequencyRank: ranks.length > 0 ? Math.min(...ranks) : null,
     dictionaryReading:
@@ -786,7 +749,8 @@ export function getWordAnimeAppearances(
     JOIN imm_words w ON w.id = o.word_id
     JOIN imm_subtitle_lines sl ON sl.line_id = o.line_id
     JOIN imm_anime a ON a.anime_id = sl.anime_id
-    WHERE (w.id = ? OR w.headword = (SELECT NULLIF(TRIM(headword), '') FROM imm_words WHERE id = ?))
+    WHERE (w.id = ? OR (${listedWordSql(db, 'w')} AND (w.headword, w.is_name) =
+        (SELECT NULLIF(TRIM(headword), ''), is_name FROM imm_words WHERE id = ?)))
       AND sl.anime_id IS NOT NULL
     GROUP BY a.anime_id
     ORDER BY occurrenceCount DESC
@@ -826,6 +790,7 @@ export function getSimilarWords(db: DatabaseSync, wordId: number, limit = 10): S
       : '0';
   const readingMatchParams = reading !== '' ? [word.reading] : [];
 
+  const listed = `${listedWordSql(db)} AND is_name = 0`;
   // One form matching is enough to relate a word, but its total and the form it shows
   // come from all its visible forms, so a rare form with the same reading can't stand in.
   // The blank check lists its characters because SQL TRIM alone strips only ASCII spaces.
@@ -835,7 +800,7 @@ export function getSimilarWords(db: DatabaseSync, wordId: number, limit = 10): S
     WITH related AS (
       SELECT DISTINCT headword
       FROM imm_words
-      WHERE headword != ? AND vocabulary_visible = 1
+      WHERE headword != ? AND ${listed}
       AND TRIM(headword, ' ' || char(9, 10, 11, 12, 13, 12288)) != ''
       AND (${clauses.join(' OR ')})
     ),
@@ -845,7 +810,7 @@ export function getSimilarWords(db: DatabaseSync, wordId: number, limit = 10): S
              ${readingMatch} AS readingMatch,
              ROW_NUMBER() OVER (PARTITION BY headword ORDER BY frequency DESC, id) AS formOrder
       FROM imm_words
-      WHERE vocabulary_visible = 1 AND headword IN (SELECT headword FROM related)
+      WHERE ${listed} AND headword IN (SELECT headword FROM related)
     )
     SELECT id AS wordId, headword, word, reading, totalSeen AS frequency
     FROM forms
@@ -898,7 +863,7 @@ export function getKanjiWords(db: DatabaseSync, kanjiId: number, limit = 20): Ka
       `
     SELECT id AS wordId, headword, word, reading, frequency
     FROM imm_words
-    WHERE headword LIKE ?
+    WHERE headword LIKE ? AND ${countableWordSql(db)}
     ORDER BY frequency DESC
     LIMIT ?
   `,

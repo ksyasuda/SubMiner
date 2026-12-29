@@ -4,6 +4,7 @@ import {
   localEpisodeLabel,
 } from '../../../shared/library-media';
 import { libraryFileMatch } from './library-schema';
+import { countableWordSql } from './countable-words';
 import type { DatabaseSync } from './sqlite';
 import type {
   AnimeAnilistEntryRow,
@@ -27,7 +28,6 @@ import {
   fromDbTimestamp,
   resolvedCoverBlobExpr,
   sessionDisplayWordsExpr,
-  visibleWordSql,
 } from './query-shared';
 
 export function getAnimeLibrary(db: DatabaseSync): AnimeLibraryRow[] {
@@ -587,7 +587,7 @@ export function getAnimeWords(db: DatabaseSync, animeId: number, limit = 50): An
     FROM imm_word_line_occurrences o
     JOIN imm_subtitle_lines sl ON sl.line_id = o.line_id
     JOIN imm_words w ON w.id = o.word_id
-    WHERE sl.anime_id = ? AND ${visibleWordSql('w')}
+    WHERE sl.anime_id = ? AND ${countableWordSql(db, 'w')}
     GROUP BY w.id
     ORDER BY frequency DESC
     LIMIT ?
@@ -663,7 +663,7 @@ export function getEpisodeWords(db: DatabaseSync, videoId: number, limit = 50): 
     FROM imm_word_line_occurrences o
     JOIN imm_subtitle_lines sl ON sl.line_id = o.line_id
     JOIN imm_words w ON w.id = o.word_id
-    WHERE sl.video_id = ?
+    WHERE sl.video_id = ? AND ${countableWordSql(db, 'w')}
     GROUP BY w.id
     ORDER BY frequency DESC
     LIMIT ?

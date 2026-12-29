@@ -47,6 +47,8 @@ test('MediaHeader distinguishes word occurrences from known unique words', () =>
       initialKnownWordsSummary={{
         knownWordCount: 17,
         totalUniqueWords: 34,
+        totalWordsSeen: 100,
+        knownWordsSeen: 62,
       }}
     />,
   );
@@ -54,6 +56,7 @@ test('MediaHeader distinguishes word occurrences from known unique words', () =>
   assert.match(markup, /word occurrences/);
   assert.match(markup, /known unique words \(50%\)/);
   assert.match(markup, /17 \/ 34/);
+  assert.match(markup, /62%<\/div><div[^>]*>of words seen are known/);
 });
 
 test('EpisodeList renders per-episode Yomitan lookup rate', () => {

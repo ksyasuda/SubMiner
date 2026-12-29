@@ -1,4 +1,6 @@
 import test, { after, before } from 'node:test';
+import type { KnownWordSource } from './immersion-tracker/known-word-matcher';
+import { knownWordSource } from './immersion-tracker/words-test-support';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -1149,9 +1151,27 @@ test('recordSubtitleLine persists counted allowed tokenized vocabulary rows and 
         surface: '知っている',
         headword: '知る',
         reading: 'しっている',
+        headwordReading: 'しる',
         partOfSpeech: PartOfSpeech.other,
         pos1: '動詞',
         pos2: '自立',
+      }),
+      makeMergedToken({
+        surface: '猫',
+        headword: '猫',
+        reading: 'ねこ',
+        partOfSpeech: PartOfSpeech.noun,
+        pos1: '名詞',
+        pos2: '一般',
+        isNameMatch: true,
+      }),
+      makeMergedToken({
+        surface: '猫',
+        headword: '猫',
+        reading: 'びょう',
+        partOfSpeech: PartOfSpeech.noun,
+        pos1: '名詞',
+        pos2: '固有名詞',
       }),
     ]);
 
@@ -1165,7 +1185,7 @@ test('recordSubtitleLine persists counted allowed tokenized vocabulary rows and 
     const db = new Database(dbPath);
     const rows = db
       .prepare(
-        `SELECT headword, word, reading, part_of_speech, pos1, pos2, frequency
+        `SELECT headword, word, reading, headword_reading, is_name, part_of_speech, pos1, pos2, frequency
          FROM imm_words
          ORDER BY id ASC`,
       )
@@ -1173,6 +1193,8 @@ test('recordSubtitleLine persists counted allowed tokenized vocabulary rows and 
       headword: string;
       word: string;
       reading: string;
+      headword_reading: string;
+      is_name: number;
       part_of_speech: string;
       pos1: string;
       pos2: string;
@@ -1223,6 +1245,8 @@ test('recordSubtitleLine persists counted allowed tokenized vocabulary rows and 
         headword: '猫',
         word: '猫',
         reading: 'ねこ',
+        headword_reading: '',
+        is_name: 0,
         part_of_speech: PartOfSpeech.noun,
         pos1: '名詞',
         pos2: '一般',
@@ -1232,9 +1256,33 @@ test('recordSubtitleLine persists counted allowed tokenized vocabulary rows and 
         headword: '知る',
         word: '知っている',
         reading: 'しっている',
+        headword_reading: 'しる',
+        is_name: 0,
         part_of_speech: PartOfSpeech.verb,
         pos1: '動詞',
         pos2: '自立',
+        frequency: 1,
+      },
+      {
+        headword: '猫',
+        word: '猫',
+        reading: 'ねこ',
+        headword_reading: '',
+        is_name: 1,
+        part_of_speech: PartOfSpeech.noun,
+        pos1: '名詞',
+        pos2: '一般',
+        frequency: 1,
+      },
+      {
+        headword: '猫',
+        word: '猫',
+        reading: 'びょう',
+        headword_reading: '',
+        is_name: 1,
+        part_of_speech: PartOfSpeech.noun,
+        pos1: '名詞',
+        pos2: '固有名詞',
         frequency: 1,
       },
     ]);
@@ -1257,6 +1305,18 @@ test('recordSubtitleLine persists counted allowed tokenized vocabulary rows and 
         headword: '知る',
         word: '知っている',
         reading: 'しっている',
+      },
+      {
+        occurrence_count: 1,
+        headword: '猫',
+        word: '猫',
+        reading: 'ねこ',
+      },
+      {
+        occurrence_count: 1,
+        headword: '猫',
+        word: '猫',
+        reading: 'びょう',
       },
     ]);
     assert.deepEqual(kanjiOccurrenceRows, [
@@ -5509,7 +5569,7 @@ test('getVocabularySummary coalesces concurrent requests into one worker task', 
   let tracker: ImmersionTrackerService | null = null;
   let taskRuns = 0;
   let releaseTask: (() => void) | null = null;
-  const seenKnownWords: Array<ReadonlySet<string> | null> = [];
+  const seenKnownWords: Array<KnownWordSource | null> = [];
   const summary = {
     uniqueWords: 1,
     uniqueWordsWithoutNames: 1,
@@ -5517,7 +5577,6 @@ test('getVocabularySummary coalesces concurrent requests into one worker task', 
     newThisWeek: 0,
     newThisWeekWithoutNames: 0,
     knownWordCount: null,
-    knownWordCountWithoutNames: null,
   };
 
   try {
@@ -5537,7 +5596,7 @@ test('getVocabularySummary coalesces concurrent requests into one worker task', 
       },
     );
 
-    const knownWordsSnapshot = new Set(['猫']);
+    const knownWordsSnapshot = knownWordSource('猫');
     const first = tracker.getVocabularySummary(knownWordsSnapshot);
     const second = tracker.getVocabularySummary(knownWordsSnapshot);
     await waitForCondition(() => releaseTask !== null);
@@ -5584,15 +5643,14 @@ test('getVocabularySummary coalesces equivalent known-word snapshots by value', 
             newThisWeek: 0,
             newThisWeekWithoutNames: 0,
             knownWordCount: 2,
-            knownWordCountWithoutNames: 2,
           };
         },
         destroyVocabularySummaryRunner: () => {},
       },
     );
 
-    const first = tracker.getVocabularySummary(new Set(['猫', '犬']));
-    const second = tracker.getVocabularySummary(new Set(['犬', '猫']));
+    const first = tracker.getVocabularySummary(knownWordSource('猫', '犬'));
+    const second = tracker.getVocabularySummary(knownWordSource('猫', '犬'));
     await waitForCondition(() => releases.length > 0);
     const observedTaskRuns = taskRuns;
     for (const release of releases) release();
@@ -5600,7 +5658,7 @@ test('getVocabularySummary coalesces equivalent known-word snapshots by value', 
 
     assert.equal(observedTaskRuns, 1);
 
-    const third = tracker.getVocabularySummary(new Set(['猫', '犬']));
+    const third = tracker.getVocabularySummary(knownWordSource('猫', '犬'));
     await waitForCondition(() => releases.length === 2);
     releases[1]!();
     await third;
@@ -5629,8 +5687,7 @@ test('getVocabularySummary keeps different known-word snapshots independent', as
             uniqueKanji: 0,
             newThisWeek: 0,
             newThisWeekWithoutNames: 0,
-            knownWordCount: knownWords?.size ?? null,
-            knownWordCountWithoutNames: knownWords?.size ?? null,
+            knownWordCount: knownWords ? 1 : null,
           };
         },
         destroyVocabularySummaryRunner: () => {},
@@ -5638,7 +5695,7 @@ test('getVocabularySummary keeps different known-word snapshots independent', as
     );
 
     const withoutKnownWords = tracker.getVocabularySummary(null);
-    const withKnownWords = tracker.getVocabularySummary(new Set(['猫']));
+    const withKnownWords = tracker.getVocabularySummary(knownWordSource('猫'));
     await waitForCondition(() => releases.length === 2);
     for (const release of releases) release();
 
@@ -6396,6 +6453,11 @@ test('recovery isolates invalid entries, restores library links and includes pen
     const [good] = JSON.parse(fs.readFileSync(file, 'utf8'));
     const line = good.writes.find((row: { kind: string }) => row.kind === 'subtitleLine');
     assert.ok(line?.wordOccurrences.length);
+    // As saved by a version before schema 31.
+    for (const word of line.wordOccurrences) {
+      delete word.headwordReading;
+      delete word.isName;
+    }
     const bad = { ...good, uuid: 'invalid', writes: [{ kind: 'telemetry', sessionId: 0 }] };
     fs.writeFileSync(
       file,

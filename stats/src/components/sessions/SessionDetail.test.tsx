@@ -40,12 +40,17 @@ test('buildSessionStatTiles shows placeholders when there is no active time or k
       activeWatchedMs: 0,
       totalWatchedMs: 0,
       knownWordsSeen: 0,
-      knownWordRate: 0,
+      knownWordRate: null,
     }).map((t) => [t.key, t]),
   );
   assert.equal(tiles.pace!.value, '—');
   assert.equal(tiles.known!.value, '—');
   assert.equal(tiles.paused!.value, 'none');
+});
+
+test('buildSessionStatTiles shows 0% when none of the words seen are known', () => {
+  const tiles = buildSessionStatTiles({ ...session, knownWordsSeen: 0, knownWordRate: 0 });
+  assert.equal(tiles.find((tile) => tile.key === 'known')?.value, '0%');
 });
 
 test('pickDensityTickIndexes spaces about five labels across the buckets', () => {

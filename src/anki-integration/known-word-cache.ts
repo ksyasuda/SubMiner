@@ -17,19 +17,24 @@ import {
 } from './known-word-maturity';
 import {
   CurrentKnownWordCacheState,
+  KnownWordCacheState,
   assertNever,
   parseKnownWordCacheState,
 } from './known-word-cache-format';
 import {
   DEFAULT_KNOWN_WORD_READING_FIELDS,
   KnownWordEntry,
-  convertKatakanaToHiragana,
   isReadingFieldName,
   knownWordEntryListsEqual,
   normalizeKnownReadingForLookup,
   normalizeKnownWordEntryList,
   parseFuriganaAnnotatedText,
 } from './known-word-entries';
+import {
+  KnownWordIndex,
+  knownWordNotesFromState,
+  normalizeRawKnownWordValue,
+} from './known-word-index';
 
 const log = createLogger('anki').child('integration.known-word-cache');
 
@@ -99,8 +104,6 @@ export interface KnownWordCacheNoteInfo {
   fields: Record<string, { value: string }>;
 }
 
-const NO_READING_KEY = '';
-
 interface KnownWordCacheClient {
   findNotes: (
     query: string,
@@ -126,11 +129,7 @@ type KnownWordQueryScope = {
 export class KnownWordCacheManager {
   private knownWordsLastRefreshedAtMs = 0;
   private knownWordsStateKey = '';
-  // word → (hiragana reading | NO_READING_KEY → note ids). NO_READING_KEY
-  // entries fail open: the word matches regardless of the token's reading.
-  private wordReadingNoteIds = new Map<string, Map<string, Set<number>>>();
-  // hiragana reading → note ids, so kana tokens still match by reading alone.
-  private readingNoteIds = new Map<string, Set<number>>();
+  private readonly index = new KnownWordIndex();
   private noteEntriesById = new Map<number, KnownWordEntry[]>();
   private noteTierById = new Map<number, KnownWordMaturityTier>();
   private knownWordsRefreshTimer: ReturnType<typeof setInterval> | null = null;
@@ -153,38 +152,7 @@ export class KnownWordCacheManager {
       return false;
     }
 
-    const normalized = this.normalizeKnownWordForLookup(text);
-    if (normalized.length === 0) {
-      return false;
-    }
-
-    const knownReadings = this.wordReadingNoteIds.get(normalized);
-    if (knownReadings && knownReadings.size > 0) {
-      const normalizedReading =
-        typeof reading === 'string' ? normalizeKnownReadingForLookup(reading) : '';
-      return (
-        normalizedReading.length === 0 ||
-        knownReadings.has(NO_READING_KEY) ||
-        knownReadings.has(normalizedReading)
-      );
-    }
-
-    // Callers that look up a kanji token's reading (not subtitle text) must
-    // opt out of the reading-only fallback: readingNoteIds holds readings of
-    // every note including kanji words, so 渓谷's けいこく would match a
-    // mined 警告/けいこく.
-    if (options?.allowReadingOnlyMatch === false) {
-      return false;
-    }
-
-    // Reading-only fallback, except for single-kana text: particles and
-    // interjections (よ, ね, え…) would otherwise borrow the reading of an
-    // unrelated note (夜「よ」, 絵「え」) and count as known.
-    const hiragana = convertKatakanaToHiragana(normalized);
-    if ([...hiragana].length === 1) {
-      return false;
-    }
-    return this.readingNoteIds.has(hiragana);
+    return this.index.has(text, reading, options);
   }
 
   // Maturity tier for a matching known word, following the exact matching
@@ -211,45 +179,8 @@ export class KnownWordCacheManager {
     text: string,
     reading?: string,
     options?: { allowReadingOnlyMatch?: boolean },
-  ): Set<number> {
-    const matches = new Set<number>();
-    const normalized = this.normalizeKnownWordForLookup(text);
-    if (normalized.length === 0) {
-      return matches;
-    }
-
-    const knownReadings = this.wordReadingNoteIds.get(normalized);
-    if (knownReadings && knownReadings.size > 0) {
-      const normalizedReading =
-        typeof reading === 'string' ? normalizeKnownReadingForLookup(reading) : '';
-      if (normalizedReading.length === 0) {
-        for (const noteIds of knownReadings.values()) {
-          for (const noteId of noteIds) {
-            matches.add(noteId);
-          }
-        }
-        return matches;
-      }
-      for (const key of [NO_READING_KEY, normalizedReading]) {
-        for (const noteId of knownReadings.get(key) ?? []) {
-          matches.add(noteId);
-        }
-      }
-      return matches;
-    }
-
-    if (options?.allowReadingOnlyMatch === false) {
-      return matches;
-    }
-
-    const hiragana = convertKatakanaToHiragana(normalized);
-    if ([...hiragana].length === 1) {
-      return matches;
-    }
-    for (const noteId of this.readingNoteIds.get(hiragana) ?? []) {
-      matches.add(noteId);
-    }
-    return matches;
+  ): ReadonlySet<number> {
+    return this.index.match(text, reading, options);
   }
 
   private maxTierForNotes(
@@ -310,7 +241,7 @@ export class KnownWordCacheManager {
     let didMutateCache = false;
     const currentStateKey = this.getKnownWordCacheStateKey();
     if (this.knownWordsStateKey && this.knownWordsStateKey !== currentStateKey) {
-      didMutateCache = this.wordReadingNoteIds.size > 0 || this.noteEntriesById.size > 0;
+      didMutateCache = this.index.wordCount > 0 || this.noteEntriesById.size > 0;
       this.clearKnownWordCacheState();
     }
     if (!this.knownWordsStateKey) {
@@ -445,7 +376,7 @@ export class KnownWordCacheManager {
       log.info(
         'Known-word cache refreshed',
         `noteCount=${currentNoteIds.length}`,
-        `wordCount=${this.wordReadingNoteIds.size}`,
+        `wordCount=${this.index.wordCount}`,
         tierSets
           ? `maturityTiers=${this.noteTierById.size}`
           : maturityFetchFailed
@@ -725,10 +656,10 @@ export class KnownWordCacheManager {
       return false;
     }
 
-    this.removeEntriesFromIndexes(noteId, previousEntries);
+    this.index.remove(noteId, previousEntries);
     if (normalizedEntries.length > 0) {
       this.noteEntriesById.set(noteId, normalizedEntries);
-      this.addEntriesToIndexes(noteId, normalizedEntries);
+      this.index.add(noteId, normalizedEntries);
     } else {
       this.noteEntriesById.delete(noteId);
       this.noteTierById.delete(noteId);
@@ -743,65 +674,11 @@ export class KnownWordCacheManager {
     }
     this.noteEntriesById.delete(noteId);
     this.noteTierById.delete(noteId);
-    this.removeEntriesFromIndexes(noteId, previousEntries);
-  }
-
-  private addEntriesToIndexes(noteId: number, entries: KnownWordEntry[]): void {
-    for (const entry of entries) {
-      const readingKey = entry.reading ?? NO_READING_KEY;
-      let readings = this.wordReadingNoteIds.get(entry.word);
-      if (!readings) {
-        readings = new Map();
-        this.wordReadingNoteIds.set(entry.word, readings);
-      }
-      let noteIds = readings.get(readingKey);
-      if (!noteIds) {
-        noteIds = new Set();
-        readings.set(readingKey, noteIds);
-      }
-      noteIds.add(noteId);
-      if (entry.reading) {
-        let readingNotes = this.readingNoteIds.get(entry.reading);
-        if (!readingNotes) {
-          readingNotes = new Set();
-          this.readingNoteIds.set(entry.reading, readingNotes);
-        }
-        readingNotes.add(noteId);
-      }
-    }
-  }
-
-  private removeEntriesFromIndexes(noteId: number, entries: KnownWordEntry[]): void {
-    for (const entry of entries) {
-      const readingKey = entry.reading ?? NO_READING_KEY;
-      const readings = this.wordReadingNoteIds.get(entry.word);
-      if (readings) {
-        const noteIds = readings.get(readingKey);
-        if (noteIds) {
-          noteIds.delete(noteId);
-          if (noteIds.size === 0) {
-            readings.delete(readingKey);
-            if (readings.size === 0) {
-              this.wordReadingNoteIds.delete(entry.word);
-            }
-          }
-        }
-      }
-      if (entry.reading) {
-        const readingNotes = this.readingNoteIds.get(entry.reading);
-        if (readingNotes) {
-          readingNotes.delete(noteId);
-          if (readingNotes.size === 0) {
-            this.readingNoteIds.delete(entry.reading);
-          }
-        }
-      }
-    }
+    this.index.remove(noteId, previousEntries);
   }
 
   private clearInMemoryState(): void {
-    this.wordReadingNoteIds = new Map();
-    this.readingNoteIds = new Map();
+    this.index.clear();
     this.noteEntriesById = new Map();
     this.noteTierById = new Map();
     this.knownWordsLastRefreshedAtMs = 0;
@@ -842,42 +719,14 @@ export class KnownWordCacheManager {
           this.knownWordsStateKey = this.getKnownWordCacheStateKey();
           return;
         case 2:
-          // Older states have no readings; load them reading-less (fail-open,
-          // matching the old behavior) but leave the cache marked stale so the
-          // next refresh upgrades entries with readings from Anki.
-          for (const [noteIdKey, words] of Object.entries(parsed.notes)) {
-            const noteId = Number.parseInt(noteIdKey, 10);
-            if (!Number.isInteger(noteId) || noteId <= 0) {
-              continue;
-            }
-            const normalizedEntries = normalizeKnownWordEntryList(
-              words.map((word) => ({
-                word: this.normalizeKnownWordForLookup(word),
-                reading: null,
-              })),
-            );
-            if (normalizedEntries.length === 0) {
-              continue;
-            }
-            this.noteEntriesById.set(noteId, normalizedEntries);
-            this.addEntriesToIndexes(noteId, normalizedEntries);
-          }
+          // No readings yet, so leave the cache marked stale: the next refresh
+          // upgrades the entries with readings from Anki.
+          this.loadNotes(parsed);
           this.knownWordsStateKey = parsed.scope;
           return;
         case 3:
         case 4:
-          for (const [noteIdKey, entries] of Object.entries(parsed.notes)) {
-            const noteId = Number.parseInt(noteIdKey, 10);
-            if (!Number.isInteger(noteId) || noteId <= 0) {
-              continue;
-            }
-            const normalizedEntries = normalizeKnownWordEntryList(entries);
-            if (normalizedEntries.length === 0) {
-              continue;
-            }
-            this.noteEntriesById.set(noteId, normalizedEntries);
-            this.addEntriesToIndexes(noteId, normalizedEntries);
-          }
+          this.loadNotes(parsed);
           if (parsed.version === 4) {
             for (const [noteIdKey, tier] of Object.entries(parsed.tiers)) {
               const noteId = Number.parseInt(noteIdKey, 10);
@@ -897,6 +746,14 @@ export class KnownWordCacheManager {
       log.warn('Failed to load known-word cache state:', (error as Error).message);
       this.clearInMemoryState();
       this.knownWordsStateKey = this.getKnownWordCacheStateKey();
+    }
+  }
+
+  private loadNotes(state: KnownWordCacheState): void {
+    for (const [noteId, entries] of knownWordNotesFromState(state)) {
+      if (!Number.isInteger(noteId) || noteId <= 0 || entries.length === 0) continue;
+      this.noteEntriesById.set(noteId, entries);
+      this.index.add(noteId, entries);
     }
   }
 
@@ -940,7 +797,7 @@ export class KnownWordCacheManager {
       const raw = noteInfo.fields[fieldName]?.value;
       if (!raw) continue;
 
-      const cleaned = this.normalizeRawKnownWordValue(raw);
+      const cleaned = normalizeRawKnownWordValue(raw);
       if (!cleaned) continue;
 
       if (isReadingFieldName(preferredField)) {
@@ -970,17 +827,6 @@ export class KnownWordCacheManager {
     }
 
     return normalizeKnownWordEntryList(entries);
-  }
-
-  private normalizeRawKnownWordValue(value: string): string {
-    return value
-      .replace(/<[^>]*>/g, '')
-      .replace(/\u3000/g, ' ')
-      .trim();
-  }
-
-  private normalizeKnownWordForLookup(value: string): string {
-    return this.normalizeRawKnownWordValue(value).toLowerCase();
   }
 }
 

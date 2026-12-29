@@ -8,7 +8,7 @@ import {
 import { CoverThumbnail } from './CoverThumbnail';
 import { useCoverImages } from '../../hooks/useCoverImages';
 import type { CoverImageMap } from '../../lib/cover-images';
-import { getSessionDisplayWordCount } from '../../lib/session-word-count';
+import { formatKnownWordsSeen, getSessionDisplayWordCount } from '../../lib/session-word-count';
 import { getSessionNavigationTarget } from '../../lib/stats-navigation';
 import type { SessionSummary } from '../../types/stats';
 
@@ -32,7 +32,6 @@ interface AnimeGroup {
   totalCards: number;
   totalWords: number;
   totalActiveMs: number;
-  totalKnownWords: number;
 }
 
 function groupSessionsByDay(sessions: SessionSummary[]): Map<string, SessionSummary[]> {
@@ -69,7 +68,6 @@ function groupSessionsByAnime(sessions: SessionSummary[]): AnimeGroup[] {
       existing.totalCards += session.cardsMined;
       existing.totalWords += displayWordCount;
       existing.totalActiveMs += session.activeWatchedMs;
-      existing.totalKnownWords += session.knownWordsSeen;
     } else {
       map.set(key, {
         key,
@@ -80,7 +78,6 @@ function groupSessionsByAnime(sessions: SessionSummary[]): AnimeGroup[] {
         totalCards: session.cardsMined,
         totalWords: displayWordCount,
         totalActiveMs: session.activeWatchedMs,
-        totalKnownWords: session.knownWordsSeen,
       });
     }
   }
@@ -149,7 +146,7 @@ function SessionItem({
           </div>
           <div>
             <div className="text-ctp-green font-medium font-mono tabular-nums">
-              {formatNumber(session.knownWordsSeen)}
+              {formatKnownWordsSeen(session)}
             </div>
             <div className="text-ctp-overlay2">known words</div>
           </div>
@@ -244,7 +241,7 @@ function AnimeGroupRow({
             </div>
             <div>
               <div className="text-ctp-green font-medium font-mono tabular-nums">
-                {formatNumber(group.totalKnownWords)}
+                {formatKnownWordsSeen(...group.sessions)}
               </div>
               <div className="text-ctp-overlay2">known words</div>
             </div>
@@ -320,7 +317,7 @@ function AnimeGroupRow({
                     </div>
                     <div>
                       <div className="text-ctp-green font-medium font-mono tabular-nums">
-                        {formatNumber(s.knownWordsSeen)}
+                        {formatKnownWordsSeen(s)}
                       </div>
                       <div className="text-ctp-overlay2">known words</div>
                     </div>

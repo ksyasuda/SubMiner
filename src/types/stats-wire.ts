@@ -17,7 +17,8 @@ export interface SessionSummary {
   lookupHits: number;
   yomitanLookupCount: number;
   knownWordsSeen: number;
-  knownWordRate: number;
+  /** Percent of the session's words seen that are known; null without known-word data. */
+  knownWordRate: number | null;
 }
 
 export interface DailyRollup {
@@ -550,6 +551,8 @@ export interface WordDetailData {
     pos1: string | null;
     pos2: string | null;
     pos3: string | null;
+    /** A character-dictionary name, so totals leave out an ordinary word spelled the same. */
+    isName: boolean;
     /** Times seen across every form of this dictionary word. */
     frequency: number;
     frequencyRank: number | null;

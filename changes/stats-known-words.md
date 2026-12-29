@@ -1,0 +1,9 @@
+type: fixed
+area: stats
+
+- Fixed the known-word percentage. Sessions, titles, episodes, Overview, and Vocabulary now all use one definition: particles, grammar, names, and hidden words are left out, and a word is known only when the subtitle overlay would color it as known, including its reading and your match mode.
+- Playing a show again now also fixes its older sessions: names found in its character dictionary no longer count as ordinary words there.
+- Titles and episodes now show both percentages: known unique words, and known words out of all words seen.
+- Fixed common words such as 声 missing from Vocabulary when they were first seen as part of another word.
+- Fixed inflected words such as 食べた not being colored as known when the card is written in kana.
+- The stats database upgrades to schema 31. Update SubMiner on every machine before syncing.

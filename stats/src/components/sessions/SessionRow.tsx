@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { BASE_URL } from '../../lib/api-client';
 import { formatDuration, formatRelativeDate, formatNumber } from '../../lib/formatters';
-import { getSessionDisplayWordCount } from '../../lib/session-word-count';
+import { formatKnownWordsSeen, getSessionDisplayWordCount } from '../../lib/session-word-count';
 import type { SessionSummary } from '../../types/stats';
 
 interface SessionRowProps {
@@ -60,7 +60,6 @@ export function SessionRow({
   onNavigateToMediaDetail,
 }: SessionRowProps) {
   const displayWordCount = getSessionDisplayWordCount(session);
-  const knownWordsSeen = session.knownWordsSeen;
 
   return (
     <div className="relative group">
@@ -100,7 +99,7 @@ export function SessionRow({
           </div>
           <div>
             <div className="text-ctp-green font-medium font-mono tabular-nums">
-              {formatNumber(knownWordsSeen)}
+              {formatKnownWordsSeen(session)}
             </div>
             <div className="text-ctp-overlay2">known words</div>
           </div>

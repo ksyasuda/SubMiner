@@ -59,7 +59,6 @@ function summaryFixture(): StatsVocabularySummary {
     newThisWeek: 3,
     newThisWeekWithoutNames: 2,
     knownWordCount: 10,
-    knownWordCountWithoutNames: 9,
   };
 }
 

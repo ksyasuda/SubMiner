@@ -31,14 +31,14 @@ to [storage](./stats-storage-and-sync.md) so `TrendsTab` can render from one req
 - `imm_videos.watched`-backed:
   - finished episodes count each watched video once, on the last day it has a rollup, even if marked watched on another day
 - vocabulary-backed:
-  - `getNewWordFirstSeenRows` folds `imm_words` rows into dictionary words first, because the table is unique on (headword, word, reading) and stores each conjugation separately
+  - `getNewWordFirstSeenRows` folds `imm_words` rows into dictionary words first, because the table is unique on (headword, word, reading, is_name) and stores each conjugation separately
   - the aggregate scans every word, so it is cached per connection until `total_changes()` or `PRAGMA data_version` moves
   - Trends new-word metrics exclude names; the Vocabulary tab offers both
   - `imm_lexical_daily_rollups` is no longer read for new-word counts (it counts surface forms). Its version state still gates the `vocabulary_visible` backfill.
 
 ## Vocabulary Word List
 
-`/api/stats/vocabulary/words` (`query-vocabulary-words.ts`) folds `imm_words` into dictionary words on the server and filters, sorts, and pages there, because a client-side list can only hold a slice of the table. The fold is cached per connection until a write, the same way as the new-word aggregate. `titles` is computed for the returned rows; sorting or filtering by it needs every word's count (about 900ms), so that map tolerates five minutes of staleness. Names are detected with `isProperNounPos2`, since merged tokens store tags like `固有名詞|一般`.
+`/api/stats/vocabulary/words` (`query-vocabulary-words.ts`) folds `imm_words` into dictionary words on the server and filters, sorts, and pages there, because a client-side list can only hold a slice of the table. The fold is cached per connection until a write, the same way as the new-word aggregate. `titles` is computed for the returned rows; sorting or filtering by it needs every word's count (about 900ms), so that map tolerates five minutes of staleness. Names get their own entry, separate from an ordinary word with the same headword. The [word rules](./stats-storage-and-sync.md#words-and-known-words) define what is listed, what is a name, and what is known.
 
 ## Rates
 

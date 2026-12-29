@@ -225,7 +225,6 @@ export function buildSessionStatTiles(session: SessionSummary): Array<{
   const pausedPct =
     session.totalWatchedMs > 0 ? Math.round((pausedMs / session.totalWatchedMs) * 100) : 0;
   const lookupRate = buildLookupRateDisplay(session.yomitanLookupCount, words);
-  const hasKnownRate = session.knownWordsSeen > 0 && words > 0;
 
   return [
     {
@@ -245,10 +244,11 @@ export function buildSessionStatTiles(session: SessionSummary): Array<{
     {
       key: 'known',
       label: 'Known',
-      value: hasKnownRate ? `${session.knownWordRate.toFixed(0)}%` : '—',
-      detail: hasKnownRate
-        ? `${formatNumber(session.knownWordsSeen)} known words`
-        : 'no known-word data',
+      value: session.knownWordRate !== null ? `${session.knownWordRate.toFixed(0)}%` : '—',
+      detail:
+        session.knownWordRate !== null
+          ? `${formatNumber(session.knownWordsSeen)} known words seen`
+          : 'no known-word data',
       colorClass: 'text-ctp-green',
     },
     {

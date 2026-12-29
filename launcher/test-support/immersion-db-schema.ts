@@ -162,8 +162,10 @@ export const IMMERSION_DB_FIXTURE_DDL = `
     last_seen REAL,
     frequency INTEGER,
     frequency_rank INTEGER,
+    headword_reading TEXT NOT NULL DEFAULT '',
+    is_name INTEGER NOT NULL DEFAULT 0 CHECK(is_name IN (0, 1)),
     vocabulary_visible INTEGER NOT NULL DEFAULT 1 CHECK(vocabulary_visible IN (0, 1)),
-    UNIQUE(headword, word, reading)
+    UNIQUE(headword, word, reading, is_name)
   );
   CREATE TABLE imm_kanji(
     id INTEGER PRIMARY KEY AUTOINCREMENT,

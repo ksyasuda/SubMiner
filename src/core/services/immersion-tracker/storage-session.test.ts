@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { recordWord } from './words-test-support';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { Database, type DatabaseSync } from './sqlite';
-import { getStatsExcludedWords, replaceStatsExcludedWords } from './query-lexical';
+import { getStatsExcludedWords } from './countable-words';
+import { replaceStatsExcludedWords } from './query-lexical';
 import { finalizeSessionRecord, startSessionRecord } from './session';
 import {
   applyPragmas,
@@ -1619,8 +1621,8 @@ test('executeQueuedWrite inserts and upserts word and kanji rows', () => {
     ensureSchema(db);
     const stmts = createTrackerPreparedStatements(db);
 
-    stmts.wordUpsertStmt.run('猫', '猫', '', 'noun', '名詞', '一般', '', 10.0, 10.0);
-    stmts.wordUpsertStmt.run('猫', '猫', '', 'noun', '名詞', '一般', '', 5.0, 15.0);
+    recordWord(stmts, ['猫', '猫', '', 'noun', '名詞', '一般', '', 10.0, 10.0]);
+    recordWord(stmts, ['猫', '猫', '', 'noun', '名詞', '一般', '', 5.0, 15.0]);
     stmts.kanjiUpsertStmt.run('日', 9.0, 9.0);
     stmts.kanjiUpsertStmt.run('日', 8.0, 11.0);
 
@@ -1672,7 +1674,7 @@ test('word upsert replaces legacy other part_of_speech when better POS metadata 
     ensureSchema(db);
     const stmts = createTrackerPreparedStatements(db);
 
-    stmts.wordUpsertStmt.run(
+    recordWord(stmts, [
       '知っている',
       '知っている',
       'しっている',
@@ -1682,8 +1684,8 @@ test('word upsert replaces legacy other part_of_speech when better POS metadata 
       '',
       10,
       10,
-    );
-    stmts.wordUpsertStmt.run(
+    ]);
+    recordWord(stmts, [
       '知っている',
       '知っている',
       'しっている',
@@ -1693,7 +1695,7 @@ test('word upsert replaces legacy other part_of_speech when better POS metadata 
       '',
       11,
       12,
-    );
+    ]);
 
     const row = db
       .prepare('SELECT frequency, part_of_speech, pos1, pos2 FROM imm_words WHERE headword = ?')

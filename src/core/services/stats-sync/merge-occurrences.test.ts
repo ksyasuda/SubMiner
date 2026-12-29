@@ -100,6 +100,89 @@ test('sync imports lookup counters and user events while a peer still has legacy
   }
 });
 
+test('sync keeps names apart from words and adopts POS tags that make a word vocabulary', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-sync-names-'));
+  try {
+    const options = { word: '声', seenMs: BASE_MS, legacyOccurrences: false };
+    const local = buildDb(dir, 'local.sqlite', options);
+    const remote = buildDb(dir, 'remote.sqlite', options);
+    const seed = (dbPath: string, sql: string) => {
+      const db = new Database(dbPath);
+      db.exec(sql);
+      db.close();
+    };
+    seed(local, "UPDATE imm_words SET pos2 = '接尾', vocabulary_visible = 0");
+    seed(
+      remote,
+      `UPDATE imm_words SET pos2 = '一般', headword_reading = 'こえ';
+      INSERT INTO imm_words(id, headword, word, reading, is_name, frequency)
+        VALUES (2, '声', '声', '', 1, 3);
+      INSERT INTO imm_word_line_occurrences(line_id, word_id, occurrence_count) VALUES (1, 2, 3);`,
+    );
+
+    mergeSnapshotIntoDb(local, remote);
+
+    const db = new Database(local);
+    try {
+      assert.deepEqual(
+        db
+          .prepare(
+            `SELECT is_name, pos2, headword_reading, vocabulary_visible, frequency
+             FROM imm_words ORDER BY is_name`,
+          )
+          .all(),
+        [
+          {
+            is_name: 0,
+            pos2: '一般',
+            headword_reading: 'こえ',
+            vocabulary_visible: 1,
+            frequency: 2,
+          },
+          { is_name: 1, pos2: null, headword_reading: '', vocabulary_visible: 1, frequency: 3 },
+        ],
+      );
+    } finally {
+      db.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('sync applies the current vocabulary rules to a peer that has not rechecked its words', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-sync-visibility-'));
+  try {
+    const local = buildDb(dir, 'local.sqlite', {
+      word: '猫',
+      seenMs: BASE_MS,
+      legacyOccurrences: false,
+    });
+    const remote = buildDb(dir, 'remote.sqlite', {
+      word: 'それは',
+      seenMs: BASE_MS,
+      legacyOccurrences: false,
+    });
+    const peer = new Database(remote);
+    peer.exec("UPDATE imm_words SET pos1 = '名詞|助詞', pos2 = '代名詞|係助詞'");
+    peer.close();
+
+    mergeSnapshotIntoDb(local, remote);
+
+    const db = new Database(local);
+    try {
+      assert.deepEqual(
+        db.prepare("SELECT vocabulary_visible FROM imm_words WHERE word = 'それは'").all(),
+        [{ vocabulary_visible: 0 }],
+      );
+    } finally {
+      db.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('sync converts millisecond dates from a peer that has not repaired them', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-sync-seen-'));
   try {

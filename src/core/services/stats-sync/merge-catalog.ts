@@ -3,6 +3,7 @@ import {
   recomputeLifetimeAnimeFromMedia,
 } from '../immersion-tracker/lifetime';
 import { catalogDescription } from '../immersion-tracker/library-schema';
+import { isVocabularyStatsRowVisible } from '../immersion-tracker/vocabulary-visibility';
 import { selectAll, selectOne, type SqlRow, type SyncDb } from './libsql-driver';
 import { insertRow, tableExists, type SyncMergeSummary } from './shared';
 import { sameTitleNamespaceSql } from '../../../shared/media-kind';
@@ -93,6 +94,8 @@ const WORD_COPY_COLUMNS = [
   'headword',
   'word',
   'reading',
+  'headword_reading',
+  'is_name',
   'part_of_speech',
   'pos1',
   'pos2',
@@ -455,7 +458,7 @@ function toSeenSeconds(value: unknown): unknown {
 
 /**
  * Lazily maps remote imm_words / imm_kanji ids onto local rows by natural key
- * ((headword, word, reading) / kanji). New rows are copied with the remote's
+ * ((headword, word, reading, is_name) / kanji). New rows are copied with the remote's
  * accumulated frequency minus any counts owed to skipped ACTIVE sessions
  * (those merge later and re-add their counts); rows that already exist locally
  * get their frequency incremented later with only the occurrence counts this
@@ -515,11 +518,26 @@ export class LexiconResolver {
     if (!row) throw new Error(`Snapshot references missing imm_words row ${remoteWordId}`);
     row.first_seen = toSeenSeconds(row.first_seen);
     row.last_seen = toSeenSeconds(row.last_seen);
+    // The peer may not have applied the current rules to its stored flag yet.
+    const text = (value: unknown) => (typeof value === 'string' ? value : null);
+    row.vocabulary_visible = isVocabularyStatsRowVisible({
+      word: text(row.word),
+      headword: text(row.headword),
+      reading: text(row.reading),
+      headwordReading: text(row.headword_reading),
+      isName: Number(row.is_name),
+      partOfSpeech: text(row.part_of_speech),
+      pos1: text(row.pos1),
+      pos2: text(row.pos2),
+      pos3: text(row.pos3),
+    })
+      ? 1
+      : 0;
 
     const existing = selectOne(
       this.local,
-      'SELECT id FROM imm_words WHERE headword IS ? AND word IS ? AND reading IS ?',
-      [row.headword, row.word, row.reading],
+      'SELECT id FROM imm_words WHERE headword IS ? AND word IS ? AND reading IS ? AND is_name = ?',
+      [row.headword, row.word, row.reading, row.is_name],
     );
     let entry: { localId: number; isNew: boolean };
     if (existing) {
@@ -532,6 +550,28 @@ export class LexiconResolver {
            WHERE id = ?`,
         )
         .run(row.first_seen, row.first_seen, row.last_seen, row.last_seen, entry.localId);
+      // Mirrors the live upsert: POS tags that make the word vocabulary win over
+      // ones that hid it, so both machines count it the same way.
+      if (row.vocabulary_visible === 1) {
+        this.local
+          .query(
+            `UPDATE imm_words
+             SET headword_reading = COALESCE(NULLIF(?, ''), headword_reading), part_of_speech = ?, pos1 = ?, pos2 = ?, pos3 = ?,
+                 vocabulary_visible = 1
+             WHERE id = ? AND vocabulary_visible = 0`,
+          )
+          .run(
+            row.headword_reading,
+            row.part_of_speech,
+            row.pos1,
+            row.pos2,
+            row.pos3,
+            entry.localId,
+          );
+      }
+      this.local
+        .query("UPDATE imm_words SET headword_reading = ? WHERE id = ? AND headword_reading = ''")
+        .run(row.headword_reading, entry.localId);
     } else {
       const pending = this.pendingActiveSessionOccurrences(
         'imm_word_line_occurrences',

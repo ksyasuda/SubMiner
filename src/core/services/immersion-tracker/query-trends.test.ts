@@ -7,6 +7,7 @@ import { Database, type DatabaseSync } from './sqlite';
 import { getOrCreateAnimeRecord, getOrCreateVideoRecord, linkVideoToAnimeRecord } from './storage';
 import { ensureSchema } from './storage';
 import { SOURCE_TYPE_LOCAL } from './types';
+import { isProperNoun } from './countable-words';
 import { getTrendsDashboard } from './query-trends';
 import { getSessionSummaries } from './query-sessions';
 import { getVocabularyChartData, getVocabularySummary } from './query-lexical';
@@ -120,8 +121,8 @@ function addWord(
   db.prepare(
     `INSERT INTO imm_words (
        headword, word, reading, part_of_speech, pos1, pos2, pos3, first_seen, last_seen,
-       frequency, frequency_rank
-     ) VALUES (?, ?, ?, 'noun', '名詞', ?, '', ?, ?, 1, ?)`,
+       frequency, frequency_rank, is_name
+     ) VALUES (?, ?, ?, 'noun', '名詞', ?, '', ?, ?, 1, ?, ?)`,
   ).run(
     values.headword,
     values.word ?? values.headword,
@@ -130,6 +131,7 @@ function addWord(
     firstSeen,
     firstSeen,
     values.rank ?? null,
+    isProperNoun(values.pos2) ? 1 : 0,
   );
 }
 

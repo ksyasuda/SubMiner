@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { readCachedSnapshots } from './cache';
+import type { CharacterName } from '../../core/services/immersion-tracker/name-backfill';
 import type { CharacterDictionarySnapshot } from './types';
 
 // Candidate name forms for the greedy name pre-pass in the Yomitan scan
@@ -18,19 +19,26 @@ function getSnapshotsDir(outputDir: string): string {
   return path.join(outputDir, 'snapshots');
 }
 
-function collectSnapshotNameForms(snapshot: CharacterDictionarySnapshot): string[] {
+interface SnapshotNames {
+  forms: string[];
+  names: CharacterName[];
+}
+
+function collectSnapshotNames(snapshot: CharacterDictionarySnapshot): SnapshotNames {
   const forms = new Set<string>();
+  const names: CharacterName[] = [];
   for (const entry of snapshot.termEntries) {
     const term = typeof entry[0] === 'string' ? entry[0].trim() : '';
+    const reading = typeof entry[1] === 'string' ? entry[1].trim() : '';
     if (term) {
       forms.add(term);
+      names.push({ term, reading });
     }
-    const reading = typeof entry[1] === 'string' ? entry[1].trim() : '';
     if (reading) {
       forms.add(reading);
     }
   }
-  return [...forms];
+  return { forms: [...forms], names };
 }
 
 // The signature grows with the size of the dictionary library, and it rides
@@ -89,6 +97,8 @@ export function createCharacterNameCandidateLookup(deps: {
   now?: () => number;
 }): {
   get: (mediaId?: number | null) => CharacterNameCandidateSet | null;
+  /** Waits for the current rebuild, then returns the show's names with their readings. */
+  loadNames: (mediaId: number) => Promise<readonly CharacterName[]>;
   invalidate: () => void;
 } {
   const outputDir =
@@ -97,8 +107,8 @@ export function createCharacterNameCandidateLookup(deps: {
   const now = deps.now ?? (() => Date.now());
   let signature: string | null = null;
   let lastSignatureCheckAtMs = 0;
-  let formsByMediaId = new Map<number, string[]>();
-  let refreshInFlight = false;
+  let namesByMediaId = new Map<number, SnapshotNames>();
+  let refreshInFlight: Promise<void> | null = null;
 
   // Same stale-while-revalidate shape as the image lookup: the rebuild re-reads every cached
   // snapshot, so it runs in the background while lookups keep serving the previous forms. The
@@ -106,7 +116,7 @@ export function createCharacterNameCandidateLookup(deps: {
   // retried on the next signature check.
   function refreshIfNeeded(): void {
     if (!outputDir) {
-      formsByMediaId = new Map<number, string[]>();
+      namesByMediaId = new Map<number, SnapshotNames>();
       signature = '';
       return;
     }
@@ -122,21 +132,20 @@ export function createCharacterNameCandidateLookup(deps: {
     if (nextSignature === signature || refreshInFlight) {
       return;
     }
-    refreshInFlight = true;
-    void (async () => {
+    refreshInFlight = (async () => {
       try {
         const snapshots = await readCachedSnapshots(outputDir);
-        const nextFormsByMediaId = new Map<number, string[]>();
+        const nextNamesByMediaId = new Map<number, SnapshotNames>();
         for (const snapshot of snapshots) {
-          const forms = collectSnapshotNameForms(snapshot);
-          if (forms.length > 0) {
-            nextFormsByMediaId.set(snapshot.mediaId, forms);
+          const names = collectSnapshotNames(snapshot);
+          if (names.forms.length > 0) {
+            nextNamesByMediaId.set(snapshot.mediaId, names);
           }
         }
-        formsByMediaId = nextFormsByMediaId;
+        namesByMediaId = nextNamesByMediaId;
         signature = nextSignature;
       } finally {
-        refreshInFlight = false;
+        refreshInFlight = null;
       }
     })();
   }
@@ -156,7 +165,7 @@ export function createCharacterNameCandidateLookup(deps: {
       if (normalizedMediaId === null) {
         return null;
       }
-      const forms = formsByMediaId.get(normalizedMediaId);
+      const forms = namesByMediaId.get(normalizedMediaId)?.forms;
       if (!forms || forms.length === 0) {
         return null;
       }
@@ -164,6 +173,11 @@ export function createCharacterNameCandidateLookup(deps: {
         key: `${digestSnapshotDirectorySignature(signature ?? '')}:${normalizedMediaId}`,
         forms,
       };
+    },
+    async loadNames(mediaId: number): Promise<readonly CharacterName[]> {
+      refreshIfNeeded();
+      await refreshInFlight;
+      return namesByMediaId.get(mediaId)?.names ?? [];
     },
     invalidate(): void {
       signature = null;

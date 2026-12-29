@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createLogger } from '../../../logger';
+import type { KnownWordSource } from './known-word-matcher';
 import type { VocabularyStatsSummary } from './types';
 
 interface VocabularySummaryWorkerResponse {
@@ -19,7 +20,7 @@ interface VocabularySummaryWorkerRuntimeOptions {
   resolveWorkerPath?: () => string | null;
   createWorker?: (
     workerPath: string,
-    workerData: { dbPath: string; knownWords: string[] | null },
+    workerData: { dbPath: string; knownWords: KnownWordSource | null },
   ) => Promise<VocabularySummaryWorkerHandle>;
   timeoutMs?: number;
   warn?: (message: string, ...meta: unknown[]) => void;
@@ -27,7 +28,7 @@ interface VocabularySummaryWorkerRuntimeOptions {
 
 export type RunVocabularySummaryTask = (
   dbPath: string,
-  knownWords: ReadonlySet<string> | null,
+  knownWords: KnownWordSource | null,
 ) => Promise<VocabularyStatsSummary>;
 
 export function resolveVocabularySummaryWorkerPath(): string | null {
@@ -47,12 +48,9 @@ export class VocabularySummaryWorkerRuntime {
 
   constructor(private readonly options: VocabularySummaryWorkerRuntimeOptions = {}) {}
 
-  async run(
-    dbPath: string,
-    knownWords: ReadonlySet<string> | null,
-  ): Promise<VocabularyStatsSummary> {
+  async run(dbPath: string, knownWords: KnownWordSource | null): Promise<VocabularyStatsSummary> {
     if (this.destroyed) throw new Error('Vocabulary summary worker is shut down');
-    const workerData = { dbPath, knownWords: knownWords ? [...knownWords] : null };
+    const workerData = { dbPath, knownWords };
     let worker: VocabularySummaryWorkerHandle;
     try {
       const workerPath = (this.options.resolveWorkerPath ?? resolveVocabularySummaryWorkerPath)();

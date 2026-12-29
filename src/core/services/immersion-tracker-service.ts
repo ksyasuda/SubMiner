@@ -77,16 +77,18 @@ import {
   shouldBackfillLifetimeSummaries,
 } from './immersion-tracker/lifetime';
 import {
-  getAllDistinctHeadwords,
-  getAnimeDistinctHeadwords,
+  getCountableWords,
   getDailyRollups,
-  getMediaDistinctHeadwords,
   getMonthlyRollups,
   getQueryHints,
   getSessionSummaries,
   getSessionTimeline,
   getSessionWordsByLine,
+  type WordScope,
 } from './immersion-tracker/query-sessions';
+import { getStatsExcludedWords, isProperNoun } from './immersion-tracker/countable-words';
+import { moveCharacterNames, type CharacterName } from './immersion-tracker/name-backfill';
+import type { KnownWordMatcher, KnownWordSource } from './immersion-tracker/known-word-matcher';
 import { getTrendsDashboard } from './immersion-tracker/query-trends';
 import {
   getDictionaryWordPage,
@@ -97,6 +99,7 @@ import type {
   StatsDictionaryWordQuery,
   StatsTrendGroupBy,
   StatsTrendRange,
+  StatsWordOccurrenceForms,
 } from '../../types/stats-http-contract';
 import type { AnimeGroupPlacement, AnimeLibraryGroup } from '../../types/stats-wire';
 import {
@@ -107,7 +110,6 @@ import {
   getKanjiWords,
   getSessionEvents,
   getSimilarWords,
-  getStatsExcludedWords,
   getVocabularyChartData,
   getVocabularyStats,
   replaceStatsExcludedWords,
@@ -463,7 +465,7 @@ export class ImmersionTrackerService {
   };
   private readonly destroyDeleteMaintenanceRunner: () => void;
   private readonly runVocabularySummaryTask: (
-    knownWords: ReadonlySet<string> | null,
+    knownWords: KnownWordSource | null,
   ) => Promise<VocabularyStatsSummary>;
   private readonly vocabularySummariesInFlight = new Map<string, Promise<VocabularyStatsSummary>>();
   private readonly destroyVocabularySummaryRunner: () => void;
@@ -762,22 +764,12 @@ export class ImmersionTrackerService {
     return getSessionTimeline(this.db, sessionId, limit);
   }
 
-  async getSessionWordsByLine(
-    sessionId: number,
-  ): Promise<Array<{ lineIndex: number; headword: string; occurrenceCount: number }>> {
+  async getSessionWordsByLine(sessionId: number) {
     return getSessionWordsByLine(this.db, sessionId);
   }
 
-  async getAllDistinctHeadwords(): Promise<string[]> {
-    return getAllDistinctHeadwords(this.db);
-  }
-
-  async getAnimeDistinctHeadwords(animeId: number): Promise<string[]> {
-    return getAnimeDistinctHeadwords(this.db, animeId);
-  }
-
-  async getMediaDistinctHeadwords(videoId: number): Promise<string[]> {
-    return getMediaDistinctHeadwords(this.db, videoId);
+  async getCountableWords(scope: WordScope) {
+    return getCountableWords(this.db, scope);
   }
 
   async getQueryHints(): Promise<{
@@ -821,8 +813,8 @@ export class ImmersionTrackerService {
     return getVocabularyStats(this.db, limit, excludePos);
   }
 
-  async getVocabularySummary(knownWords: ReadonlySet<string> | null) {
-    const key = knownWords ? JSON.stringify([...knownWords].sort()) : 'null';
+  async getVocabularySummary(knownWords: KnownWordSource | null) {
+    const key = JSON.stringify(knownWords);
     const inFlight = this.vocabularySummariesInFlight.get(key);
     if (inFlight) return inFlight;
     const task = this.runVocabularySummaryTask(knownWords);
@@ -840,15 +832,12 @@ export class ImmersionTrackerService {
     return getVocabularyChartData(this.db);
   }
 
-  async getDictionaryWords(
-    knownWords: ReadonlySet<string> | null,
-    query: StatsDictionaryWordQuery,
-  ) {
-    return getDictionaryWordPage(this.db, knownWords, query);
+  async getDictionaryWords(isKnown: KnownWordMatcher | null, query: StatsDictionaryWordQuery) {
+    return getDictionaryWordPage(this.db, isKnown, query);
   }
 
-  async getVocabularyCoverage(knownWords: ReadonlySet<string>) {
-    return getVocabularyCoverage(this.db, knownWords);
+  async getVocabularyCoverage(isKnown: KnownWordMatcher) {
+    return getVocabularyCoverage(this.db, isKnown);
   }
 
   async getStatsExcludedWords(): Promise<StatsExcludedWordRow[]> {
@@ -857,6 +846,11 @@ export class ImmersionTrackerService {
 
   async replaceStatsExcludedWords(words: StatsExcludedWordRow[]): Promise<void> {
     await this.retryTransaction(() => replaceStatsExcludedWords(this.db, words));
+  }
+
+  /** Fixes older sessions of a show once its character dictionary is ready. */
+  async moveCharacterNames(anilistId: number, names: readonly CharacterName[]): Promise<number> {
+    return this.waitForWriter(() => moveCharacterNames(this.db, anilistId, names));
   }
 
   async cleanupVocabularyStats(): Promise<VocabularyCleanupSummary> {
@@ -907,9 +901,9 @@ export class ImmersionTrackerService {
     reading: string,
     limit = 100,
     offset = 0,
-    allForms = false,
+    forms: StatsWordOccurrenceForms = 'exact',
   ): Promise<WordOccurrenceRow[]> {
-    return getWordOccurrences(this.db, headword, word, reading, limit, offset, allForms);
+    return getWordOccurrences(this.db, headword, word, reading, limit, offset, forms);
   }
 
   async getKanjiOccurrences(kanji: string, limit = 100, offset = 0): Promise<KanjiOccurrenceRow[]> {
@@ -2128,7 +2122,8 @@ export class ImmersionTrackerService {
       if (!headword || !word) {
         continue;
       }
-      const wordKey = [headword, word, reading].join('\u0000');
+      const isName = token.isNameMatch === true || isProperNoun(token.pos2);
+      const wordKey = [headword, word, reading, isName].join('\u0000');
       const storedPartOfSpeech = deriveStoredPartOfSpeech({
         partOfSpeech: token.partOfSpeech,
         pos1: token.pos1 ?? '',
@@ -2142,6 +2137,8 @@ export class ImmersionTrackerService {
         headword,
         word,
         reading,
+        headwordReading: normalizeText(token.headwordReading),
+        isName,
         partOfSpeech: storedPartOfSpeech,
         pos1: token.pos1 ?? '',
         pos2: token.pos2 ?? '',

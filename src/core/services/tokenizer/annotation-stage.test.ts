@@ -262,6 +262,21 @@ test('annotateTokens falls back to reading for known-word matches when headword 
   assert.equal(result[0]?.frequencyRank, 1895);
 });
 
+test('annotateTokens matches an inflected word mined in kana', () => {
+  const result = annotateTokens(
+    [
+      makeToken({
+        surface: '食べた',
+        headword: '食べる',
+        reading: 'たべた',
+        headwordReading: 'たべる',
+      }),
+    ],
+    makeDeps({ isKnownWord: (text) => text === 'たべる' }),
+  );
+  assert.equal(result[0]?.isKnown, true);
+});
+
 test('annotateTokens reading fallback does not match kanji tokens sharing a mined reading', () => {
   const tokens = [
     makeToken({

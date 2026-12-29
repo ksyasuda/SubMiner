@@ -97,7 +97,12 @@ test('a franchise card opens its parts in release order, and a part can stand al
   apiClient.getAnimeDetail = async () => detailData();
   apiClient.getAnimeWords = async () => [];
   apiClient.getAnimeRollups = async () => [];
-  apiClient.getAnimeKnownWordsSummary = async () => ({ totalUniqueWords: 0, knownWordCount: 0 });
+  apiClient.getAnimeKnownWordsSummary = async () => ({
+    totalUniqueWords: 0,
+    knownWordCount: 0,
+    totalWordsSeen: 0,
+    knownWordsSeen: 0,
+  });
   apiClient.setAnimeGroupOverride = async (animeId, request) => {
     overrides.push([animeId, request]);
   };
@@ -147,7 +152,12 @@ test('a franchise left with one part closes and does not reopen on a later refre
   apiClient.getAnimeDetail = async () => detailData();
   apiClient.getAnimeWords = async () => [];
   apiClient.getAnimeRollups = async () => [];
-  apiClient.getAnimeKnownWordsSummary = async () => ({ totalUniqueWords: 0, knownWordCount: 0 });
+  apiClient.getAnimeKnownWordsSummary = async () => ({
+    totalUniqueWords: 0,
+    knownWordCount: 0,
+    totalWordsSeen: 0,
+    knownWordsSeen: 0,
+  });
   apiClient.setAnimeGroupOverride = async () => {
     library = split;
   };

@@ -12,11 +12,7 @@ import { resolveConfigDir } from '../src/config/path-resolution.js';
 import { ConfigService } from '../src/config/service.js';
 import { parseSubtitleCues } from '../src/core/services/subtitle-cue-parser.js';
 import { createTokenizerDepsRuntime, tokenizeSubtitle } from '../src/core/services/tokenizer.js';
-import {
-  resolveCompleteTokenReading,
-  resolveKnownWordReadingForMatch,
-  resolveKnownWordText,
-} from '../src/core/services/tokenizer/annotation-stage.js';
+import { getKnownWordLookups } from '../src/core/services/tokenizer/known-word-match.js';
 import { MecabTokenizer } from '../src/mecab-tokenizer.js';
 import type { MergedToken } from '../src/types.js';
 import type { KnownWordMaturityTier } from '../src/types/subtitle.js';
@@ -255,26 +251,15 @@ function resolveTokenMatch(
   token: MergedToken,
   cache: KnownWordCacheManager,
   matchMode: 'surface' | 'headword',
-): { tier: KnownWordMaturityTier | null; noteIds: Set<number> } {
-  const matchText = resolveKnownWordText(token.surface, token.headword, matchMode);
-  const matchReading = resolveKnownWordReadingForMatch(token, matchMode);
-  const primaryTier = matchText ? cache.getKnownWordTier(matchText, matchReading) : null;
-  if (primaryTier) {
-    return { tier: primaryTier, noteIds: cache.getKnownWordMatchNoteIds(matchText, matchReading) };
+): { tier: KnownWordMaturityTier | null; noteIds: ReadonlySet<number> } {
+  let noteIds: ReadonlySet<number> = new Set();
+  for (const { text, reading, options } of getKnownWordLookups(token, matchMode)) {
+    const tier = cache.getKnownWordTier(text, reading, options);
+    const matches = cache.getKnownWordMatchNoteIds(text, reading, options);
+    if (tier) return { tier, noteIds: matches };
+    if (noteIds.size === 0) noteIds = matches;
   }
-
-  const fallbackReading = resolveCompleteTokenReading(token);
-  if (!fallbackReading || fallbackReading === matchText.trim()) {
-    return {
-      tier: null,
-      noteIds: matchText ? cache.getKnownWordMatchNoteIds(matchText, matchReading) : new Set(),
-    };
-  }
-  const fallbackOptions = { allowReadingOnlyMatch: false } as const;
-  return {
-    tier: cache.getKnownWordTier(fallbackReading, undefined, fallbackOptions),
-    noteIds: cache.getKnownWordMatchNoteIds(fallbackReading, undefined, fallbackOptions),
-  };
+  return { tier: null, noteIds };
 }
 
 // Ground truth straight from card data, independent of the Anki search filters

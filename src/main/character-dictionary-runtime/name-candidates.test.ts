@@ -77,6 +77,22 @@ test('collects terms and readings for the current media', async () => {
   });
 });
 
+test('loadNames waits for the snapshot and pairs each name with its reading', async () => {
+  await withTempDir(async (dir) => {
+    writeSnapshot(dir, 1, [
+      ['湊', 'みなと'],
+      ['子', ''],
+    ]);
+    const lookup = createCharacterNameCandidateLookup({ outputDir: dir });
+
+    assert.deepEqual(await lookup.loadNames(1), [
+      { term: '湊', reading: 'みなと' },
+      { term: '子', reading: '' },
+    ]);
+    assert.deepEqual(await lookup.loadNames(2), []);
+  });
+});
+
 test('returns null without a media scope so the scanner stays exhaustive', async () => {
   await withTempDir(async (dir) => {
     writeSnapshot(dir, 1, [['ミナト', 'みなと']]);

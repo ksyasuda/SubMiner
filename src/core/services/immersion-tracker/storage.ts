@@ -1,5 +1,6 @@
 import { sameTitleNamespaceSql, type MediaKind } from '../../../shared/media-kind';
 import { createHash } from 'node:crypto';
+import { isCompleteReadingForSurface } from '../tokenizer/known-word-match';
 import path from 'node:path';
 import { parseMediaInfo, parseMediaTitleInfo } from '../../../jimaku/utils';
 import { normalizeTitleIdentity } from '../../utils/title-normalization';
@@ -1023,6 +1024,62 @@ function migrateAnimeTableConstraints(db: DatabaseSync): void {
     ON imm_anime((media_kind = 'youtube'), normalized_title_key)`);
 }
 
+// `is_name` is part of a word's identity: 唯 is a name in one show and an ordinary
+// word in another, and each keeps its own counts through deletes, retention and sync.
+const WORDS_TABLE_COLUMNS_SQL = `
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      headword TEXT,
+      word TEXT,
+      reading TEXT,
+      part_of_speech TEXT,
+      pos1 TEXT,
+      pos2 TEXT,
+      pos3 TEXT,
+      first_seen REAL,
+      last_seen REAL,
+      frequency INTEGER,
+      frequency_rank INTEGER,
+      headword_reading TEXT NOT NULL DEFAULT '',
+      is_name INTEGER NOT NULL DEFAULT 0 CHECK(is_name IN (0, 1)),
+      vocabulary_visible INTEGER NOT NULL DEFAULT 1 CHECK(vocabulary_visible IN (0, 1)),
+      UNIQUE(headword, word, reading, is_name)
+`;
+
+// Rebuilt because SQLite cannot alter a UNIQUE constraint. Dropping the table also
+// drops its rollup triggers, which ensureLexicalDailyRollupTables then recreates.
+function migrateWordIdentity(db: DatabaseSync): void {
+  const columns = `id, headword, word, reading, part_of_speech, pos1, pos2, pos3,
+    first_seen, last_seen, frequency, frequency_rank, vocabulary_visible`;
+  const sequence = db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'imm_words'").get() as {
+    seq: number;
+  } | null;
+  db.exec(`CREATE TABLE imm_words_new(${WORDS_TABLE_COLUMNS_SQL});
+    INSERT INTO imm_words_new(${columns}, is_name)
+      SELECT ${columns}, COALESCE(pos2, '') LIKE '%固有名詞%' FROM imm_words;
+    DROP TABLE imm_words;
+    ALTER TABLE imm_words_new RENAME TO imm_words;`);
+  if (sequence) {
+    db.prepare("UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'imm_words'").run(
+      sequence.seq,
+    );
+  }
+
+  // Old rows take their dictionary-form reading from a sighting of the dictionary form
+  // itself. Left blank when that is missing, partial (よ for この世) or ambiguous.
+  const readings = new Map<string, string | null>();
+  const dictionaryForms = db
+    .prepare("SELECT headword, reading FROM imm_words WHERE word = headword AND reading <> ''")
+    .all() as Array<{ headword: string; reading: string }>;
+  for (const { headword, reading } of dictionaryForms) {
+    if (!isCompleteReadingForSurface(headword, reading)) continue;
+    readings.set(headword, readings.has(headword) ? null : reading);
+  }
+  const setReading = db.prepare('UPDATE imm_words SET headword_reading = ? WHERE headword = ?');
+  for (const [headword, reading] of readings) {
+    if (reading !== null) setReading.run(reading, headword);
+  }
+}
+
 // Older builds can create channel rows with the default anime kind even after
 // the schema upgrade. Repair classification on every startup without moving videos.
 function classifyYoutubeChannels(db: DatabaseSync): void {
@@ -1276,22 +1333,7 @@ function applySchema(db: DatabaseSync, source: DatabaseSync | null): boolean {
     );
   `);
   db.exec(`
-    CREATE TABLE IF NOT EXISTS imm_words(
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      headword TEXT,
-      word TEXT,
-      reading TEXT,
-      part_of_speech TEXT,
-      pos1 TEXT,
-      pos2 TEXT,
-      pos3 TEXT,
-      first_seen REAL,
-      last_seen REAL,
-      frequency INTEGER,
-      frequency_rank INTEGER,
-      vocabulary_visible INTEGER NOT NULL DEFAULT 1 CHECK(vocabulary_visible IN (0, 1)),
-      UNIQUE(headword, word, reading)
-    );
+    CREATE TABLE IF NOT EXISTS imm_words(${WORDS_TABLE_COLUMNS_SQL});
   `);
   db.exec(`
     CREATE TABLE IF NOT EXISTS imm_kanji(
@@ -1677,6 +1719,8 @@ function applySchema(db: DatabaseSync, source: DatabaseSync | null): boolean {
     );
   }
 
+  if (!hasColumn(db, 'imm_words', 'is_name')) migrateWordIdentity(db);
+
   migrateAnimeTableConstraints(db);
   classifyYoutubeChannels(db);
   migrateSessionEventTimestampsToText(db);
@@ -1835,6 +1879,9 @@ function applySchema(db: DatabaseSync, source: DatabaseSync | null): boolean {
   return imported;
 }
 
+const ADOPT_INCOMING_POS_SQL =
+  '(imm_words.vocabulary_visible = 0 AND excluded.vocabulary_visible = 1)';
+
 export function createTrackerPreparedStatements(db: DatabaseSync): TrackerPreparedStatements {
   return {
     telemetryInsertStmt: db.prepare(`
@@ -1863,24 +1910,38 @@ export function createTrackerPreparedStatements(db: DatabaseSync): TrackerPrepar
         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
       )
     `),
+    // The first sighting's POS sticks, except that a sighting that counts as vocabulary
+    // replaces one that didn't: 声 seen first as a suffix must not stay hidden as grammar.
     wordUpsertStmt: db.prepare(`
       INSERT INTO imm_words (
-        headword, word, reading, part_of_speech, pos1, pos2, pos3, first_seen, last_seen,
-        frequency, frequency_rank, vocabulary_visible
+        headword, word, reading, headword_reading, is_name, part_of_speech, pos1, pos2, pos3,
+        first_seen, last_seen, frequency, frequency_rank, vocabulary_visible
       ) VALUES (
-        ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 1
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?
       )
-      ON CONFLICT(headword, word, reading) DO UPDATE SET
+      ON CONFLICT(headword, word, reading, is_name) DO UPDATE SET
         frequency = COALESCE(frequency, 0) + 1,
+        headword_reading = CASE
+          WHEN imm_words.headword_reading = '' OR ${ADOPT_INCOMING_POS_SQL}
+          THEN COALESCE(NULLIF(excluded.headword_reading, ''), imm_words.headword_reading)
+          ELSE imm_words.headword_reading
+        END,
         part_of_speech = CASE
-          WHEN COALESCE(NULLIF(imm_words.part_of_speech, ''), 'other') = 'other'
+          WHEN ${ADOPT_INCOMING_POS_SQL} OR (
+            COALESCE(NULLIF(imm_words.part_of_speech, ''), 'other') = 'other'
             AND COALESCE(NULLIF(excluded.part_of_speech, ''), '') <> ''
+          )
           THEN excluded.part_of_speech
           ELSE imm_words.part_of_speech
         END,
-        pos1 = COALESCE(NULLIF(imm_words.pos1, ''), excluded.pos1),
-        pos2 = COALESCE(NULLIF(imm_words.pos2, ''), excluded.pos2),
-        pos3 = COALESCE(NULLIF(imm_words.pos3, ''), excluded.pos3),
+        ${(['pos1', 'pos2', 'pos3'] as const)
+          .map(
+            (column) => `${column} = CASE
+          WHEN ${ADOPT_INCOMING_POS_SQL} THEN excluded.${column}
+          ELSE COALESCE(NULLIF(imm_words.${column}, ''), excluded.${column})
+        END,`,
+          )
+          .join('\n        ')}
         first_seen = MIN(COALESCE(first_seen, excluded.first_seen), excluded.first_seen),
         last_seen = MAX(COALESCE(last_seen, excluded.last_seen), excluded.last_seen),
         frequency_rank = CASE
@@ -1909,11 +1970,12 @@ export function createTrackerPreparedStatements(db: DatabaseSync): TrackerPrepar
       )
     `),
     wordSelectStmt: db.prepare(`
-      SELECT id, word, headword, reading, part_of_speech AS partOfSpeech,
+      SELECT id, word, headword, reading, headword_reading AS headwordReading,
+        is_name AS isName, part_of_speech AS partOfSpeech,
         pos1, pos2, pos3, frequency_rank AS frequencyRank,
         vocabulary_visible AS vocabularyVisible
       FROM imm_words
-      WHERE headword = ? AND word = ? AND reading = ?
+      WHERE headword = ? AND word = ? AND reading = ? AND is_name = ?
     `),
     wordVisibilityUpdateStmt: db.prepare(`
       UPDATE imm_words SET vocabulary_visible = ? WHERE id = ?
@@ -1949,39 +2011,38 @@ export function createTrackerPreparedStatements(db: DatabaseSync): TrackerPrepar
   };
 }
 
-function incrementWordAggregate(
-  stmts: TrackerPreparedStatements,
-  occurrence: Extract<QueuedWrite, { kind: 'subtitleLine' }>['wordOccurrences'][number],
-  firstSeen: number,
-  lastSeen: number,
-): number {
-  for (let i = 0; i < occurrence.occurrenceCount; i += 1) {
-    stmts.wordUpsertStmt.run(
-      occurrence.headword,
-      occurrence.word,
-      occurrence.reading,
-      occurrence.partOfSpeech,
-      occurrence.pos1,
-      occurrence.pos2,
-      occurrence.pos3,
-      firstSeen,
-      lastSeen,
-      occurrence.frequencyRank ?? null,
-    );
-  }
-  return syncStoredWordVisibility(stmts, occurrence);
+type StoredWordWrite = Omit<Extract<QueuedWrite, { kind: 'word' }>, 'kind'>;
+
+/** Upserts one sighting of a word and returns the word's id. */
+function upsertWord(stmts: TrackerPreparedStatements, word: StoredWordWrite): number {
+  stmts.wordUpsertStmt.run(
+    word.headword,
+    word.word,
+    word.reading,
+    word.headwordReading,
+    word.isName ? 1 : 0,
+    word.partOfSpeech,
+    word.pos1,
+    word.pos2,
+    word.pos3,
+    word.firstSeen,
+    word.lastSeen,
+    word.frequencyRank ?? null,
+    isVocabularyStatsRowVisible(word) ? 1 : 0,
+  );
+  return syncStoredWordVisibility(stmts, word);
 }
 
 /**
  * Persists visibility for a word that was just upserted and returns its id. The
- * upsert keeps the first-seen POS metadata, so visibility comes from the stored
- * row (as the vocabulary summary expects) rather than the incoming token.
+ * upsert usually keeps the first-seen POS metadata, so visibility comes from the
+ * stored row (as the vocabulary summary expects) rather than the incoming token.
  */
 function syncStoredWordVisibility(
   stmts: TrackerPreparedStatements,
-  key: Pick<Extract<QueuedWrite, { kind: 'word' }>, 'headword' | 'word' | 'reading'>,
+  key: Pick<StoredWordWrite, 'headword' | 'word' | 'reading' | 'isName'>,
 ): number {
-  const row = stmts.wordSelectStmt.get(key.headword, key.word, key.reading) as
+  const row = stmts.wordSelectStmt.get(key.headword, key.word, key.reading, key.isName ? 1 : 0) as
     | (VocabularyVisibilityRow & { id: number; vocabularyVisible: number })
     | null;
   if (!row?.id) {
@@ -1992,6 +2053,19 @@ function syncStoredWordVisibility(
     stmts.wordVisibilityUpdateStmt.run(visible, row.id);
   }
   return row.id;
+}
+
+function incrementWordAggregate(
+  stmts: TrackerPreparedStatements,
+  occurrence: Extract<QueuedWrite, { kind: 'subtitleLine' }>['wordOccurrences'][number],
+  firstSeen: number,
+  lastSeen: number,
+): number {
+  let wordId = 0;
+  for (let i = 0; i < occurrence.occurrenceCount; i += 1) {
+    wordId = upsertWord(stmts, { ...occurrence, firstSeen, lastSeen });
+  }
+  return wordId;
 }
 
 function incrementKanjiAggregate(
@@ -2057,19 +2131,7 @@ export function executeQueuedWrite(write: QueuedWrite, stmts: TrackerPreparedSta
     return;
   }
   if (write.kind === 'word') {
-    stmts.wordUpsertStmt.run(
-      write.headword,
-      write.word,
-      write.reading,
-      write.partOfSpeech,
-      write.pos1,
-      write.pos2,
-      write.pos3,
-      write.firstSeen,
-      write.lastSeen,
-      write.frequencyRank ?? null,
-    );
-    syncStoredWordVisibility(stmts, write);
+    upsertWord(stmts, write);
     return;
   }
   if (write.kind === 'kanji') {

@@ -38,6 +38,7 @@ function makeDeps(): CharacterDictionaryAssemblyDeps {
     refreshCurrentSubtitle: lazy('refreshCurrentSubtitle'),
     refreshSubtitlePrefetch: lazy('refreshSubtitlePrefetch'),
     refreshCurrentSubtitleAnnotations: lazy('refreshCurrentSubtitleAnnotations'),
+    moveCharacterNamesInStats: lazy('moveCharacterNamesInStats'),
     resetAnilistMediaGuessState: lazy('resetAnilistMediaGuessState'),
   };
 }

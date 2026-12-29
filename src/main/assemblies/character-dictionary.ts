@@ -7,6 +7,7 @@ import {
   upsertYomitanDictionarySettings,
 } from '../../core/services';
 import { guessAnilistMediaInfo } from '../../core/services/anilist/anilist-updater';
+import type { CharacterName } from '../../core/services/immersion-tracker/name-backfill';
 import type { Logger } from '../../logger';
 import type { ResolvedConfig } from '../../types';
 import { createCharacterDictionaryRuntimeService } from '../character-dictionary-runtime';
@@ -76,6 +77,8 @@ export interface CharacterDictionaryAssemblyDeps {
   /** Re-runs subtitle prefetch from the current playback position. */
   refreshSubtitlePrefetch: () => void;
   refreshCurrentSubtitleAnnotations: () => void;
+  /** Resolves to how many stored sightings moved; 0 when tracking is off. */
+  moveCharacterNamesInStats: (mediaId: number, names: readonly CharacterName[]) => Promise<number>;
   /** A manual selection invalidates AniList's guess for the current media. */
   resetAnilistMediaGuessState: () => void;
 }
@@ -238,6 +241,7 @@ export function createCharacterDictionaryAssembly(deps: CharacterDictionaryAssem
           logInfo: (message) => logger.info(message),
         },
       );
+      void fixStoredNames(mediaId);
     },
   });
 
@@ -258,6 +262,19 @@ export function createCharacterDictionaryAssembly(deps: CharacterDictionaryAssem
     userDataPath: deps.userDataPath,
     getCurrentMediaId: () => autoSync.getCurrentMediaId(),
   });
+
+  /** Older sessions of this show may have stored its characters as ordinary words. */
+  async function fixStoredNames(mediaId: number): Promise<void> {
+    try {
+      const names = await nameCandidates.loadNames(mediaId);
+      const moved = await deps.moveCharacterNamesInStats(mediaId, names);
+      if (moved > 0) {
+        logger.info(`[stats:names] moved ${moved} sightings to names (AniList ${mediaId})`);
+      }
+    } catch (error) {
+      logger.warn('Failed to fix character names in older sessions.', error);
+    }
+  }
 
   const selectionDeps = {
     setManualSelection: (request: Parameters<typeof runtime.setManualSelection>[0]) =>

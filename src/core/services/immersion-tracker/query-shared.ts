@@ -10,7 +10,7 @@ const SQL_EXCLUDED_VOCABULARY_TERMS = [...SUBTITLE_ANNOTATION_EXCLUDED_TERMS].ma
 const SQL_EXCLUDED_VOCABULARY_TERMS_LIST =
   SQL_EXCLUDED_VOCABULARY_TERMS.length > 0 ? SQL_EXCLUDED_VOCABULARY_TERMS.join(', ') : "''";
 
-export function visibleWordSql(wordAlias: string): string {
+function visibleWordSql(wordAlias: string): string {
   return `(
     TRIM(COALESCE(${wordAlias}.word, '')) NOT IN (${SQL_EXCLUDED_VOCABULARY_TERMS_LIST})
     AND TRIM(COALESCE(${wordAlias}.headword, '')) NOT IN (${SQL_EXCLUDED_VOCABULARY_TERMS_LIST})
@@ -109,6 +109,18 @@ export const ENDED_SESSIONS_DISPLAY_WORDS_SQL = `(
       )
   )
 )`;
+
+/**
+ * Changes whenever anything writes, so a query result cached against it stays valid until
+ * then: total_changes covers this connection, data_version covers other connections.
+ */
+export function databaseWriteVersion(db: DatabaseSync): string {
+  const { changes } = db.prepare('SELECT total_changes() AS changes').get() as { changes: number };
+  const { data_version: dataVersion } = db.prepare('PRAGMA data_version').get() as {
+    data_version: number;
+  };
+  return `${changes}:${dataVersion}`;
+}
 
 export function makePlaceholders(values: number[]): string {
   return values.map(() => '?').join(',');
@@ -262,7 +274,8 @@ export interface LexicalRemovalPlan {
 
 export const EMPTY_LEXICAL_REMOVAL_PLAN: LexicalRemovalPlan = { words: [], kanji: [] };
 
-function collectLexicalRemovals(
+/** Measures each word or kanji's sightings on the subtitle lines (`sl`) in scope. */
+export function collectLexicalRemovals(
   db: DatabaseSync,
   entity: LexicalEntity,
   lineScopeSql: string,

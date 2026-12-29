@@ -128,7 +128,7 @@ export function TrackingSnapshot({
           </div>
         </Tooltip>
         {knownWordsSummary && knownWordsSummary.totalUniqueWords > 0 && (
-          <Tooltip text="Words matched against your known-words list out of all unique words seen">
+          <Tooltip text="Different words you know in Anki, out of every different word seen. Names and grammar don't count.">
             <div className="rounded-lg bg-ctp-surface1/60 p-3">
               <div className="text-xs uppercase tracking-wide text-ctp-overlay2">Known Words</div>
               <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-ctp-green">

@@ -117,7 +117,7 @@ export function WordDetailPanel({
         detail.reading,
         limit,
         offset,
-        true,
+        detail.isName ? 'name' : 'word',
       );
       if (reqId !== requestIdRef.current) return;
       setOccurrences((prev) => (append ? [...prev, ...rows] : rows));

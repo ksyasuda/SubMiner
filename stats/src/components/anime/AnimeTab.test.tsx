@@ -90,6 +90,8 @@ test('AnimeTab refetches the library after the AniList entry is relinked', async
   apiClient.getAnimeRollups = (async () => []) as typeof apiClient.getAnimeRollups;
   apiClient.getAnimeKnownWordsSummary = (async () => ({
     totalUniqueWords: 0,
+    totalWordsSeen: 0,
+    knownWordsSeen: 0,
     knownWordCount: 0,
   })) as typeof apiClient.getAnimeKnownWordsSummary;
   apiClient.searchAnilist = (async () => [

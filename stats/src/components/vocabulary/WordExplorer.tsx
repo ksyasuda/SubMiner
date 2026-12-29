@@ -135,7 +135,7 @@ export function WordExplorer({
   const [hideKana, setHideKana] = useState(() => readBooleanPreference(HIDE_KANA_KEY, true));
   const [partOfSpeech, setPartOfSpeech] = useState<StatsDictionaryWordPos | null>(null);
   const [page, setPage] = useState(0);
-  const [expandedWord, setExpandedWord] = useState<string | null>(null);
+  const [expandedWordId, setExpandedWordId] = useState<number | null>(null);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -305,10 +305,10 @@ export function WordExplorer({
           </thead>
           <tbody>
             {rows.map((row) => {
-              const expanded = expandedWord === row.headword;
+              const expanded = expandedWordId === row.wordId;
               const reading = rowReading(row);
               return (
-                <Fragment key={row.headword}>
+                <Fragment key={row.wordId}>
                   <tr className="border-b border-ctp-surface1/50 transition-colors last:border-0 hover:bg-ctp-surface1/30">
                     <td className="py-1.5">
                       <div className="flex min-w-0 items-baseline gap-2">
@@ -317,7 +317,7 @@ export function WordExplorer({
                             type="button"
                             aria-expanded={expanded}
                             aria-label={`Show forms of ${row.headword}`}
-                            onClick={() => setExpandedWord(expanded ? null : row.headword)}
+                            onClick={() => setExpandedWordId(expanded ? null : row.wordId)}
                             className={`w-3 shrink-0 text-[9px] text-ctp-overlay2 transition-transform hover:text-ctp-text ${
                               expanded ? 'rotate-90' : ''
                             }`}

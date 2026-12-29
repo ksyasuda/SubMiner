@@ -55,10 +55,23 @@ export interface StatsSessionKnownWordsTimelinePoint {
   totalWordsSeen: number;
 }
 
-export interface StatsKnownWordsSummary {
+/**
+ * Known words out of the different dictionary words seen. Names, grammar and hidden words
+ * are left out. All zero when there is no known-word data.
+ */
+export interface StatsKnownUniqueWords {
   totalUniqueWords: number;
   knownWordCount: number;
 }
+
+/** Also counts every time a word appeared, so frequent words weigh more. */
+export interface StatsKnownWordsSummary extends StatsKnownUniqueWords {
+  totalWordsSeen: number;
+  knownWordsSeen: number;
+}
+
+/** Which stored forms to look up: one exact form, or every form of a word or of a name. */
+export type StatsWordOccurrenceForms = 'exact' | 'word' | 'name';
 
 export interface StatsVocabularySummary {
   uniqueWords: number;
@@ -66,8 +79,8 @@ export interface StatsVocabularySummary {
   uniqueKanji: number;
   newThisWeek: number;
   newThisWeekWithoutNames: number;
+  /** Known words out of `uniqueWordsWithoutNames`; null when there is no known-word data. */
   knownWordCount: number | null;
-  knownWordCountWithoutNames: number | null;
 }
 
 export interface StatsVocabularyCharts {
@@ -281,7 +294,7 @@ export interface StatsJsonResponseMap {
   anilistSearch: StatsAnilistSearchResult[];
   tmdbSearch: StatsTmdbSearchResult[];
   knownWords: string[];
-  knownWordsSummary: StatsKnownWordsSummary;
+  knownWordsSummary: StatsKnownUniqueWords;
   animeKnownWordsSummary: StatsKnownWordsSummary;
   mediaKnownWordsSummary: StatsKnownWordsSummary;
   reassignAnimeAnilist: StatsOkResponse;
@@ -329,7 +342,7 @@ export interface StatsHttpClient {
     reading: string,
     limit?: number,
     offset?: number,
-    allForms?: boolean,
+    forms?: StatsWordOccurrenceForms,
   ) => Promise<VocabularyOccurrenceEntry[]>;
   searchSentences: (
     query: string,
@@ -378,7 +391,7 @@ export interface StatsHttpClient {
   ) => Promise<void>;
   dismissAnimeMergeRecommendation: (recommendationId: number) => Promise<void>;
   getKnownWords: () => Promise<string[]>;
-  getKnownWordsSummary: () => Promise<StatsKnownWordsSummary>;
+  getKnownWordsSummary: () => Promise<StatsKnownUniqueWords>;
   getAnimeKnownWordsSummary: (animeId: number) => Promise<StatsKnownWordsSummary>;
   getMediaKnownWordsSummary: (videoId: number) => Promise<StatsKnownWordsSummary>;
   searchAnilist: (query: string, signal?: AbortSignal) => Promise<StatsAnilistSearchResult[]>;

@@ -47,6 +47,36 @@ together. The [trends guide](./stats-trends-data-flow.md) explains chart aggrega
   `repairLifetimeSummariesFromMedia` over the per-video ledger. Reserve a full
   reconstruction from retained sessions for empty-table bootstrap.
 
+## Words and known words
+
+`imm_words` holds one row per form, unique on (headword, word, reading, is_name).
+`is_name` is set at write time for a character-dictionary match or a MeCab proper noun
+tag, and readers check nothing else. It is part of the key so 唯 the character and 唯
+the adverb keep separate counts through deletes, retention and sync. Names are still recorded, which keeps word totals the same.
+
+[Name backfill](../../src/core/services/immersion-tracker/name-backfill.ts) runs each
+time a show's character dictionary is ready and moves its older matching sightings to
+name rows. It needs spelling and reading to match, and has no "done" marker because a
+repeat run costs about 15 ms and also fixes sessions that arrived by sync.
+
+Two rules in [countable words](../../src/core/services/immersion-tracker/countable-words.ts)
+decide what every page shows:
+
+- Listed: `vocabulary_visible` and not hidden by the user.
+- Countable: listed and not a name. Use `countableWordSql` for any count, percentage
+  or word list. Never filter names by spelling, because a name in one show is a word in another.
+
+[Visibility](../../src/core/services/immersion-tracker/vocabulary-visibility.ts) is
+stored, so a change to its rules needs a `LEXICAL_DAILY_ROLLUP_VERSION` bump. Sync
+derives it again, because a peer may not have rebuilt yet. POS tags
+come from the first sighting unless a later one turns a hidden word into vocabulary.
+
+[Known-word lookups](../../src/core/services/tokenizer/known-word-match.ts) and the
+[known-word index](../../src/anki-integration/known-word-index.ts) are shared with the
+subtitle overlay. Stats wrap them in a
+[matcher](../../src/core/services/immersion-tracker/known-word-matcher.ts). A dictionary
+word is known when any countable form of it is.
+
 ## Stats compaction
 
 Schema 30 keeps automatic known-word totals in session and telemetry rows. Sync skips
@@ -220,7 +250,7 @@ connect the UI and scheduler to [the sync flow](../../src/core/services/stats-sy
    fall back to temp helpers without `--transfer-cache`.
 3. [Merge](../../src/core/services/stats-sync/merge.ts) checks both schemas, opens
    the incoming snapshot read-only and applies a local transaction. Map natural
-   identities to local IDs, copy missing archived days, skip unfinished and known
+   identities (names and words apart) to local IDs, copy missing archived days, skip unfinished and known
    sessions, apply lexical deltas and refresh affected rollups. Replaying the
    same snapshot must leave counts unchanged.
 4. Franchise overrides use the latest `group_override_updated_at`, including

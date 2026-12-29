@@ -12,7 +12,11 @@ import { AnimeOverviewStats } from './AnimeOverviewStats';
 import { LibraryEntryPicker } from './LibraryEntryPicker';
 import { CHART_THEME } from '../../lib/chart-theme';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
-import type { DailyRollup, StatsAnimeGroupOverrideRequest } from '../../types/stats';
+import type {
+  DailyRollup,
+  StatsAnimeGroupOverrideRequest,
+  StatsKnownWordsSummary,
+} from '../../types/stats';
 
 interface AnimeDetailViewProps {
   catalogVersion?: number;
@@ -146,10 +150,7 @@ function AnimeWatchChart({ animeId }: { animeId: number }) {
 }
 
 function useAnimeKnownWords(animeId: number) {
-  const [summary, setSummary] = useState<{
-    totalUniqueWords: number;
-    knownWordCount: number;
-  } | null>(null);
+  const [summary, setSummary] = useState<StatsKnownWordsSummary | null>(null);
   useEffect(() => {
     let cancelled = false;
     getStatsClient()

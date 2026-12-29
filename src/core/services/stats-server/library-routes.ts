@@ -10,7 +10,8 @@ import {
   buildSentenceSearchOptions,
   enrichSessionsWithKnownWordMetrics,
   isPositiveSafeInteger,
-  loadKnownWordsSet,
+  loadKnownWordMatcher,
+  loadKnownWords,
   parseAnimeGroupOverrideBody,
   parseBooleanQuery,
   parseDuplicateLineCleanupBody,
@@ -19,13 +20,13 @@ import {
   parseIntQuery,
   parsePositiveId,
   parsePositiveIdList,
+  type KnownWordOptions,
 } from './route-support.js';
 
 export function registerStatsLibraryRoutes(
   app: Hono,
   tracker: ImmersionTrackerService,
-  options?: {
-    knownWordCachePath?: string;
+  options?: KnownWordOptions & {
     resolveSentenceSearchHeadwords?: (term: string) => Promise<string[]> | string[];
   },
 ): void {
@@ -41,9 +42,7 @@ export function registerStatsLibraryRoutes(
   });
 
   app.get('/api/stats/vocabulary/summary', async (c) => {
-    const summary = await tracker.getVocabularySummary(
-      loadKnownWordsSet(options?.knownWordCachePath),
-    );
+    const summary = await tracker.getVocabularySummary(loadKnownWords(options));
     return c.json(statsJson('vocabularySummary', summary));
   });
 
@@ -53,15 +52,15 @@ export function registerStatsLibraryRoutes(
 
   app.get('/api/stats/vocabulary/words', async (c) => {
     const page = await tracker.getDictionaryWords(
-      loadKnownWordsSet(options?.knownWordCachePath),
+      loadKnownWordMatcher(options),
       parseDictionaryWordQuery((name) => c.req.query(name)),
     );
     return c.json(statsJson('dictionaryWords', page));
   });
 
   app.get('/api/stats/vocabulary/coverage', async (c) => {
-    const knownWords = loadKnownWordsSet(options?.knownWordCachePath);
-    const coverage = knownWords ? await tracker.getVocabularyCoverage(knownWords) : [];
+    const isKnown = loadKnownWordMatcher(options);
+    const coverage = isKnown ? await tracker.getVocabularyCoverage(isKnown) : [];
     return c.json(statsJson('vocabularyCoverage', coverage));
   });
 
@@ -94,11 +93,12 @@ export function registerStatsLibraryRoutes(
     const headword = (c.req.query('headword') ?? '').trim();
     const word = (c.req.query('word') ?? '').trim();
     const reading = (c.req.query('reading') ?? '').trim();
-    const allForms = c.req.query('allForms') === 'true';
+    const requestedForms = c.req.query('forms');
+    const forms = requestedForms === 'word' || requestedForms === 'name' ? requestedForms : 'exact';
     // Legacy rows can lack a headword or form, so an all-forms lookup falls back the same
     // way the word list does. An exact lookup can only match a row that has both.
     const dictionaryWord = headword || word || reading;
-    if (allForms ? !dictionaryWord : !headword || !word) {
+    if (forms === 'exact' ? !headword || !word : !dictionaryWord) {
       return c.json(statsJson('wordOccurrences', []), 400);
     }
     const limit = parseIntQuery(c.req.query('limit'), 50, 500);
@@ -109,7 +109,7 @@ export function registerStatsLibraryRoutes(
       reading,
       limit,
       offset,
-      allForms,
+      forms,
     );
     return c.json(statsJson('wordOccurrences', occurrences));
   });
@@ -178,11 +178,7 @@ export function registerStatsLibraryRoutes(
       tracker.getMediaSessions(videoId, 100),
       tracker.getMediaDailyRollups(videoId, 90),
     ]);
-    const sessions = await enrichSessionsWithKnownWordMetrics(
-      tracker,
-      rawSessions,
-      options?.knownWordCachePath,
-    );
+    const sessions = await enrichSessionsWithKnownWordMetrics(tracker, rawSessions, options);
     return c.json(statsJson('mediaDetail', { detail, sessions, rollups }));
   });
 

@@ -1,4 +1,10 @@
 import type { StatsDayRange } from '../../../types/stats-http-contract';
+import {
+  countableWordSql,
+  DICTIONARY_WORD_KEY_SQL,
+  KNOWN_WORD_TOKEN_SQL,
+  type CountableWord,
+} from './countable-words';
 import type { DatabaseSync } from './sqlite';
 import type {
   ImmersionSessionRollupRow,
@@ -13,7 +19,6 @@ import {
   getLocalEpochDay,
   getShiftedLocalDaySec,
   sessionDisplayWordsExpr,
-  visibleWordSql,
 } from './query-shared';
 
 export function getSessionSummaries(
@@ -102,72 +107,46 @@ export function getSessionTimeline(
   }));
 }
 
-/** Returns all distinct headwords in the vocabulary table (global). */
-export function getAllDistinctHeadwords(db: DatabaseSync): string[] {
-  const rows = db
-    .prepare(`SELECT DISTINCT headword FROM imm_words w WHERE ${visibleWordSql('w')}`)
-    .all() as Array<{
-    headword: string;
-  }>;
-  return rows.map((r) => r.headword);
-}
+export type WordScope = { animeId: number } | { videoId: number };
 
-/** Returns distinct headwords seen for a specific anime. */
-export function getAnimeDistinctHeadwords(db: DatabaseSync, animeId: number): string[] {
-  const rows = db
+/** Every countable word form seen in one title or video, for its known-word totals. */
+export function getCountableWords(db: DatabaseSync, scope: WordScope): CountableWord[] {
+  const [column, id] =
+    'animeId' in scope ? ['anime_id', scope.animeId] : ['video_id', scope.videoId];
+  return db
     .prepare(
       `
-      SELECT DISTINCT w.headword
-      FROM imm_word_line_occurrences o
-      JOIN imm_subtitle_lines sl ON sl.line_id = o.line_id
-      JOIN imm_words w ON w.id = o.word_id
-      WHERE sl.anime_id = ? AND ${visibleWordSql('w')}
+      SELECT ${KNOWN_WORD_TOKEN_SQL}, SUM(o.occurrence_count) AS seen
+      FROM imm_subtitle_lines sl
+      JOIN imm_word_line_occurrences o ON o.line_id = sl.line_id
+      JOIN imm_words ON imm_words.id = o.word_id
+      WHERE sl.${column} = ? AND ${countableWordSql(db)}
+      GROUP BY imm_words.id
     `,
     )
-    .all(animeId) as Array<{ headword: string }>;
-  return rows.map((r) => r.headword);
-}
-
-/** Returns distinct headwords seen for a specific video/media. */
-export function getMediaDistinctHeadwords(db: DatabaseSync, videoId: number): string[] {
-  const rows = db
-    .prepare(
-      `
-      SELECT DISTINCT w.headword
-      FROM imm_word_line_occurrences o
-      JOIN imm_subtitle_lines sl ON sl.line_id = o.line_id
-      JOIN imm_words w ON w.id = o.word_id
-      WHERE sl.video_id = ? AND ${visibleWordSql('w')}
-    `,
-    )
-    .all(videoId) as Array<{ headword: string }>;
-  return rows.map((r) => r.headword);
+    .all(id) as unknown as CountableWord[];
 }
 
 /**
- * Returns the headword for each word seen in a session, grouped by line_index.
- * Used to compute cumulative known-words counts for the session timeline chart.
+ * Countable words seen on each recorded line of a session. Used for the session's
+ * known-word rate and its cumulative timeline chart.
  */
 export function getSessionWordsByLine(
   db: DatabaseSync,
   sessionId: number,
-): Array<{ lineIndex: number; headword: string; occurrenceCount: number }> {
-  const stmt = db.prepare(`
-    SELECT
-      sl.line_index AS lineIndex,
-      w.headword AS headword,
-      wlo.occurrence_count AS occurrenceCount
-    FROM imm_subtitle_lines sl
-    JOIN imm_word_line_occurrences wlo ON wlo.line_id = sl.line_id
-    JOIN imm_words w ON w.id = wlo.word_id
-    WHERE sl.session_id = ? AND ${visibleWordSql('w')}
-    ORDER BY sl.line_index ASC
-  `);
-  return stmt.all(sessionId) as Array<{
-    lineIndex: number;
-    headword: string;
-    occurrenceCount: number;
-  }>;
+): Array<CountableWord & { lineIndex: number }> {
+  return db
+    .prepare(
+      `
+      SELECT sl.line_index AS lineIndex, ${KNOWN_WORD_TOKEN_SQL}, o.occurrence_count AS seen
+      FROM imm_subtitle_lines sl
+      JOIN imm_word_line_occurrences o ON o.line_id = sl.line_id
+      JOIN imm_words ON imm_words.id = o.word_id
+      WHERE sl.session_id = ? AND ${countableWordSql(db)}
+      ORDER BY sl.line_index ASC
+    `,
+    )
+    .all(sessionId) as unknown as Array<CountableWord & { lineIndex: number }>;
 }
 
 function getNewWordCounts(db: DatabaseSync): { newWordsToday: number; newWordsThisWeek: number } {
@@ -175,35 +154,20 @@ function getNewWordCounts(db: DatabaseSync): { newWordsToday: number; newWordsTh
   const todayStartSec = getShiftedLocalDaySec(db, currentTimestamp, 0);
   const weekAgoSec = getShiftedLocalDaySec(db, currentTimestamp, -7);
 
-  const rows = db
+  const words = db
     .prepare(
       `
-    SELECT
-      headword,
-      first_seen AS firstSeen
-    FROM imm_words
-    WHERE first_seen IS NOT NULL
-      AND headword IS NOT NULL
-      AND headword != ''
-  `,
+      SELECT MIN(CAST(first_seen AS REAL)) AS firstSeen
+      FROM imm_words
+      WHERE first_seen IS NOT NULL AND ${countableWordSql(db)}
+      GROUP BY ${DICTIONARY_WORD_KEY_SQL}
+    `,
     )
-    .all() as Array<{ headword: string; firstSeen: number | string }>;
-
-  const firstSeenByHeadword = new Map<string, number>();
-  for (const row of rows) {
-    const firstSeen = Number(row.firstSeen);
-    if (!Number.isFinite(firstSeen)) {
-      continue;
-    }
-    const previous = firstSeenByHeadword.get(row.headword);
-    if (previous === undefined || firstSeen < previous) {
-      firstSeenByHeadword.set(row.headword, firstSeen);
-    }
-  }
+    .all() as Array<{ firstSeen: number }>;
 
   let today = 0;
   let week = 0;
-  for (const firstSeen of firstSeenByHeadword.values()) {
+  for (const { firstSeen } of words) {
     if (firstSeen >= todayStartSec) {
       today += 1;
     }

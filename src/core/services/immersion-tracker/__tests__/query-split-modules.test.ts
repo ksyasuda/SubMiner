@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { recordWord } from '../words-test-support';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -27,11 +28,7 @@ import {
   getStreakCalendar,
   getWatchTimePerAnime,
 } from '../query-library.js';
-import {
-  getAllDistinctHeadwords,
-  getAnimeDistinctHeadwords,
-  getMediaDistinctHeadwords,
-} from '../query-sessions.js';
+import { getCountableWords } from '../query-sessions.js';
 import {
   getKanjiAnimeAppearances,
   getKanjiDetail,
@@ -138,7 +135,7 @@ function insertWordOccurrence(
   },
 ): number {
   const nowMs = 1_000_000 + options.lineIndex;
-  stmts.wordUpsertStmt.run(
+  recordWord(stmts, [
     options.word.headword,
     options.word.word,
     options.word.reading,
@@ -148,7 +145,7 @@ function insertWordOccurrence(
     '',
     nowMs,
     nowMs,
-  );
+  ]);
   const wordRow = db
     .prepare('SELECT id FROM imm_words WHERE headword = ? AND word = ? AND reading = ?')
     .get(options.word.headword, options.word.word, options.word.reading) as { id: number };
@@ -307,9 +304,10 @@ test('split session and lexical helpers return distinct-headword, detail, appear
       1_000_200,
     );
 
-    assert.deepEqual(getAllDistinctHeadwords(db).sort(), ['子猫', '日本', '犬', '猫']);
-    assert.deepEqual(getAnimeDistinctHeadwords(db, animeId).sort(), ['子猫', '日本', '犬', '猫']);
-    assert.deepEqual(getMediaDistinctHeadwords(db, videoId).sort(), ['子猫', '日本', '犬', '猫']);
+    for (const scope of [{ animeId }, { videoId }]) {
+      const headwords = getCountableWords(db, scope).map((word) => word.headword);
+      assert.deepEqual([...new Set(headwords)].sort(), ['子猫', '日本', '犬', '猫']);
+    }
 
     const wordDetail = getWordDetail(db, nekoId);
     assert.ok(wordDetail);

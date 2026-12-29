@@ -15,6 +15,7 @@ import {
   PartOfSpeech,
 } from '../../../types';
 import { shouldIgnoreJlptByTerm, shouldIgnoreJlptForMecabPos1 } from '../jlpt-token-filter';
+import { getKnownWordLookups } from './known-word-match';
 import {
   shouldExcludeTokenFromSubtitleAnnotations as sharedShouldExcludeTokenFromSubtitleAnnotations,
   stripSubtitleAnnotationMetadata as sharedStripSubtitleAnnotationMetadata,
@@ -61,14 +62,6 @@ export interface AnnotationStageOptions {
   pos1Exclusions?: ReadonlySet<string>;
   pos2Exclusions?: ReadonlySet<string>;
   sourceText?: string;
-}
-
-export function resolveKnownWordText(
-  surface: string,
-  headword: string,
-  matchMode: NPlusOneMatchMode,
-): string {
-  return matchMode === 'surface' ? surface : headword;
 }
 
 function resolvePos1Exclusions(options: AnnotationStageOptions): ReadonlySet<string> {
@@ -459,7 +452,7 @@ function isSingleKanaFrequencyNoiseToken(text: string | undefined): boolean {
   return chars.length === 1 && isKanaChar(chars[0]!);
 }
 
-function isKanaOnlyMixedFunctionContentToken(
+function hasKanaOnlyFunctionContentMix(
   token: MergedToken,
   pos1Exclusions: ReadonlySet<string>,
 ): boolean {
@@ -468,20 +461,49 @@ function isKanaOnlyMixedFunctionContentToken(
   }
 
   const pos1Parts = splitPosTag(token.pos1);
-  const hasMixedFunctionContentParts =
+  return (
     pos1Parts.length >= 2 &&
     pos1Parts.some((part) => pos1Exclusions.has(part)) &&
-    pos1Parts.some((part) => !pos1Exclusions.has(part));
-  if (!hasMixedFunctionContentParts) {
+    pos1Parts.some((part) => !pos1Exclusions.has(part))
+  );
+}
+
+function readingCoversDictionaryForm(token: MergedToken): boolean {
+  const reading = normalizeKana(token.reading);
+  return reading.length > 0 && reading === normalizeKana(token.headwordReading ?? '');
+}
+
+function isKanaOnlyMixedFunctionContentToken(
+  token: MergedToken,
+  pos1Exclusions: ReadonlySet<string>,
+): boolean {
+  return (
+    hasKanaOnlyFunctionContentMix(token, pos1Exclusions) && !readingCoversDictionaryForm(token)
+  );
+}
+
+const LEXICAL_KANA_LEAD_POS1: ReadonlySet<string> = new Set(['名詞', '副詞', '接頭詞']);
+const GRAMMATICAL_NOUN_POS2: ReadonlySet<string> = new Set(['代名詞', '非自立', '接尾']);
+
+/**
+ * Kana that mixes function and content parts, so it is grammar and not a word:
+ * それは, のこと, and particle runs the dictionary reads as a rare word (がい as 害,
+ * のと as 能登). A dictionary entry led by a real noun, adverb or prefix is a word
+ * (すぐに, おばあちゃん).
+ *
+ * Stricter than the frequency filter, which keeps a rank for any exact
+ * dictionary reading because a rank on かといって is still useful in subtitles.
+ */
+export function isGrammaticalKanaPhrase(token: MergedToken): boolean {
+  if (!hasKanaOnlyFunctionContentMix(token, resolvePos1Exclusions({}))) {
     return false;
   }
-
-  const normalizedReading = normalizeKana(token.reading);
-  const normalizedHeadwordReading = normalizeKana(token.headwordReading ?? '');
-  return (
-    !normalizedReading ||
-    !normalizedHeadwordReading ||
-    normalizedReading !== normalizedHeadwordReading
+  const leadPos1 = splitPosTag(token.pos1)[0] ?? '';
+  const leadPos2 = splitPosTag(token.pos2)[0] ?? '';
+  return !(
+    LEXICAL_KANA_LEAD_POS1.has(leadPos1) &&
+    !GRAMMATICAL_NOUN_POS2.has(leadPos2) &&
+    readingCoversDictionaryForm(token)
   );
 }
 
@@ -524,114 +546,31 @@ export function stripSubtitleAnnotationMetadata(
   return sharedStripSubtitleAnnotationMetadata(token, options);
 }
 
-// Furigana-derived readings can be partial (kanji readings only, e.g. まあ for
-// 待ち合わせてる); matching those against known words produces false positives,
-// so the reading fallback requires a reading that plausibly covers the surface:
-// at least as many characters as the surface, with the surface's kana appearing
-// in order within the reading.
-function isCompleteReadingForSurface(surface: string, reading: string): boolean {
-  const surfaceChars = [...normalizeKana(surface)];
-  const readingChars = [...normalizeKana(reading)];
-  if (readingChars.length < surfaceChars.length) {
-    return false;
-  }
-
-  let cursor = 0;
-  for (const char of surfaceChars) {
-    if (!isKanaChar(char)) {
-      continue;
-    }
-    const foundAt = readingChars.indexOf(char, cursor);
-    if (foundAt === -1) {
-      return false;
-    }
-    cursor = foundAt + 1;
-  }
-  return true;
-}
-
-// Returns the token's trimmed reading only when it plausibly covers the surface
-// (see isCompleteReadingForSurface); undefined otherwise. Shared so the
-// known-word reading disambiguation and the reading fallback stay in sync if the
-// validity rule changes.
-export function resolveCompleteTokenReading(token: MergedToken): string | undefined {
-  const normalizedReading = token.reading.trim();
-  if (!normalizedReading || !isCompleteReadingForSurface(token.surface, normalizedReading)) {
-    return undefined;
-  }
-  return normalizedReading;
-}
-
-// Reading to disambiguate the known-word text match, or undefined when the
-// token has no reading that describes the match text: in headword mode an
-// inflected surface's reading does not match the dictionary form's reading,
-// and partial furigana readings (see isCompleteReadingForSurface) would cause
-// false negatives. Undefined falls back to text-only matching (fail-open).
-export function resolveKnownWordReadingForMatch(
-  token: MergedToken,
-  knownWordMatchMode: NPlusOneMatchMode,
-): string | undefined {
-  if (knownWordMatchMode === 'headword') {
-    const headwordReading = token.headwordReading?.trim();
-    if (headwordReading) {
-      return headwordReading;
-    }
-    if (token.surface !== token.headword) {
-      return undefined;
-    }
-  }
-
-  return resolveCompleteTokenReading(token);
-}
-
 function computeTokenKnownStatus(
   token: MergedToken,
   isKnownWord: AnnotationStageDeps['isKnownWord'],
   knownWordMatchMode: NPlusOneMatchMode,
 ): boolean {
-  const matchText = resolveKnownWordText(token.surface, token.headword, knownWordMatchMode);
-  const matchReading = resolveKnownWordReadingForMatch(token, knownWordMatchMode);
-  if (token.isKnown || (matchText ? isKnownWord(matchText, matchReading) : false)) {
-    return true;
-  }
-
-  const fallbackReading = resolveCompleteTokenReading(token);
-  if (!fallbackReading) {
-    return false;
-  }
-
-  // This fallback covers words mined in kana (token 大体, mined word だいたい),
-  // so the reading must only match mined word texts — the cache's reading-only
-  // index would let any kanji token match an unrelated note that shares its
-  // reading (渓谷/けいこく vs a mined 警告/けいこく).
   return (
-    fallbackReading !== matchText.trim() &&
-    isKnownWord(fallbackReading, undefined, { allowReadingOnlyMatch: false })
+    token.isKnown ||
+    getKnownWordLookups(token, knownWordMatchMode).some(({ text, reading, options }) =>
+      isKnownWord(text, reading, options),
+    )
   );
 }
 
-// Maturity tier for a token already confirmed known, following the same
-// primary + kana-fallback lookup sequence as computeTokenKnownStatus so the
-// tier always describes a note the boolean match could have come from.
+// Maturity tier for a token already confirmed known. Follows the same lookups
+// so the tier always describes a note the boolean match could have come from.
 function computeTokenKnownMaturity(
   token: MergedToken,
   getKnownWordTier: NonNullable<AnnotationStageDeps['getKnownWordTier']>,
   knownWordMatchMode: NPlusOneMatchMode,
 ): KnownWordMaturityTier | undefined {
-  const matchText = resolveKnownWordText(token.surface, token.headword, knownWordMatchMode);
-  const matchReading = resolveKnownWordReadingForMatch(token, knownWordMatchMode);
-  const primaryTier = matchText ? getKnownWordTier(matchText, matchReading) : null;
-  if (primaryTier) {
-    return primaryTier;
+  for (const { text, reading, options } of getKnownWordLookups(token, knownWordMatchMode)) {
+    const tier = getKnownWordTier(text, reading, options);
+    if (tier) return tier;
   }
-
-  const fallbackReading = resolveCompleteTokenReading(token);
-  if (!fallbackReading || fallbackReading === matchText.trim()) {
-    return undefined;
-  }
-  return (
-    getKnownWordTier(fallbackReading, undefined, { allowReadingOnlyMatch: false }) ?? undefined
-  );
+  return undefined;
 }
 
 function filterTokenFrequencyRank(

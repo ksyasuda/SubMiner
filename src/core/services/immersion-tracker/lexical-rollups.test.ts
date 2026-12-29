@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { knownWordMatcher } from './words-test-support';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -188,7 +189,7 @@ test('lexical rollup rebuild excludes rows hidden by vocabulary persistence rule
   }
 });
 
-test('re-seeing a filtered legacy word keeps charts consistent with the summary', () => {
+test('a hidden word seen again as vocabulary appears in both the charts and the summary', () => {
   const db = createDb();
 
   try {
@@ -203,7 +204,7 @@ test('re-seeing a filtered legacy word keeps charts consistent with the summary'
     ).run(firstSeen, firstSeen);
     rebuildLexicalDailyRollups(db);
 
-    // The incoming token passes the filter, but the upsert keeps the stored POS.
+    // The incoming token passes the filter, so its POS replaces the stored one.
     executeQueuedWrite(
       {
         kind: 'subtitleLine',
@@ -218,6 +219,8 @@ test('re-seeing a filtered legacy word keeps charts consistent with the summary'
             headword: '二死',
             word: 'にし',
             reading: 'にし',
+            headwordReading: 'にし',
+            isName: false,
             partOfSpeech: 'verb',
             pos1: '動詞',
             pos2: '自立',
@@ -237,8 +240,8 @@ test('re-seeing a filtered legacy word keeps charts consistent with the summary'
       (sum, day) => sum + day.wordCount,
       0,
     );
-    assert.equal(getVocabularySummary(db, null).uniqueWords, 0);
-    assert.equal(plotted, 0);
+    assert.equal(getVocabularySummary(db, null).uniqueWords, 1);
+    assert.equal(plotted, 1);
   } finally {
     db.close();
   }
@@ -321,7 +324,7 @@ test('lexical rollup rebuild tolerates nullable legacy vocabulary text', () => {
     assert.doesNotThrow(() => rebuildLexicalDailyRollups(db));
     assert.equal(areLexicalDailyRollupsReady(db), true);
     assert.equal(getVocabularySummary(db, null).uniqueWords, 1);
-    assert.equal(getVocabularySummary(db, new Set(['猫'])).knownWordCount, 1);
+    assert.equal(getVocabularySummary(db, knownWordMatcher('猫')).knownWordCount, 1);
     assert.equal(getVocabularyChartData(db).newWordsTimeline[0]?.wordCount, 1);
   } finally {
     db.close();
@@ -446,7 +449,7 @@ test('current lexical rollup readiness accepts legacy integer state storage', ()
         state_value INTEGER NOT NULL
       );
       INSERT INTO imm_rollup_state(state_key, state_value)
-      VALUES ('lexical_daily_rollups_version', 5);
+      VALUES ('lexical_daily_rollups_version', 6);
     `);
 
     assert.equal(areLexicalDailyRollupsReady(db), true);
@@ -491,6 +494,7 @@ function assertPersistedVisibilityMatchesPredicate(db: DatabaseSync): void {
   const rows = db
     .prepare(
       `SELECT headword, word, reading, part_of_speech AS partOfSpeech, pos1, pos2, pos3,
+         headword_reading AS headwordReading, is_name AS isName,
          frequency_rank AS frequencyRank, vocabulary_visible AS vocabularyVisible
        FROM imm_words`,
     )
@@ -539,6 +543,35 @@ test('cleanupVocabularyStats re-derives visibility for a repaired word', async (
     assertPersistedVisibilityMatchesPredicate(db);
     assert.equal(getVocabularySummary(db, null).uniqueWords, 1);
     assert.equal(getLexicalDailyRollups(db)[0]?.wordCount, 1);
+  } finally {
+    db.close();
+    fs.rmSync(path.dirname(dbPath), { recursive: true, force: true });
+  }
+});
+
+test('cleanupVocabularyStats keeps a kana word whose dictionary reading was never stored', async () => {
+  const dbPath = makeDbPath();
+  const db = new Database(dbPath);
+  try {
+    ensureSchema(db);
+    const word = {
+      headword: 'すぐに',
+      word: 'すぐに',
+      reading: '',
+      partOfSpeech: 'other',
+      pos1: '副詞|助詞',
+      pos2: '助詞類接続|格助詞',
+    };
+    insertWord(db, word, 1_700_000_000);
+    rebuildLexicalDailyRollups(db);
+    assert.equal(getVocabularySummary(db, null).uniqueWords, 0);
+
+    await cleanupVocabularyStats(db, {
+      resolveLegacyPos: async () => ({ ...word, reading: 'すぐに', pos3: '' }),
+    });
+
+    assertPersistedVisibilityMatchesPredicate(db);
+    assert.equal(getVocabularySummary(db, null).uniqueWords, 1);
   } finally {
     db.close();
     fs.rmSync(path.dirname(dbPath), { recursive: true, force: true });
@@ -616,6 +649,8 @@ test('a queued word write persists visibility from the stored row', () => {
         headword: 'は',
         word: 'は',
         reading: 'は',
+        headwordReading: 'は',
+        isName: false,
         partOfSpeech: 'particle',
         pos1: '助詞',
         pos2: '係助詞',

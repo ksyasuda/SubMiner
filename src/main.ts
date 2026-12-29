@@ -1130,6 +1130,8 @@ const characterDictionary = createCharacterDictionaryAssembly({
     getSubtitlePrefetchService()?.onSeek(getLastObservedTimePos());
   },
   refreshCurrentSubtitleAnnotations: () => refreshCurrentSubtitleAnnotations(),
+  moveCharacterNamesInStats: async (mediaId, names) =>
+    (await appState.immersionTracker?.moveCharacterNames(mediaId, names)) ?? 0,
   resetAnilistMediaGuessState: () => anilist.resetAnilistMediaGuessState(),
 });
 

@@ -107,7 +107,10 @@ for (const mode of ['session', 'day', 'anime', 'failed'] as const) {
     };
     apiClient.getKnownWordsSummary = async () => {
       reads.words++;
-      return { totalUniqueWords: 10 + sessions.length, knownWordCount: 5 };
+      return {
+        totalUniqueWords: 10 + sessions.length,
+        knownWordCount: 5,
+      };
     };
     apiClient.getCoverImages = async () => ({ anime: {}, media: {} });
     async function deleteSessions(ids: number[]) {
