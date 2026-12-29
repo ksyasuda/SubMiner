@@ -2106,7 +2106,13 @@ export class ImmersionTrackerService {
     this.sessionState.currentLineIndex += 1;
     this.sessionState.linesSeen += 1;
     this.sessionState.tokensSeen += tokenCount;
-    if (this.sessionState.lastMediaMs === null || endMs > this.sessionState.lastMediaMs) {
+    // Line ends only stand in for progress until mpv reports a position. After that, moving
+    // lastMediaMs ahead of playback would make the next position look like a backward seek.
+    const hasPlaybackPosition = this.sessionState.lastWallClockMs > 0;
+    if (
+      !hasPlaybackPosition &&
+      (this.sessionState.lastMediaMs === null || endMs > this.sessionState.lastMediaMs)
+    ) {
       this.sessionState.lastMediaMs = endMs;
     }
     this.sessionState.pendingTelemetry = true;

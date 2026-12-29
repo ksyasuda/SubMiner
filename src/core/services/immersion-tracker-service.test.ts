@@ -1526,6 +1526,38 @@ test('flushTelemetry checkpoints latest playback position on the active session 
   }
 });
 
+test('subtitle lines during playback are not counted as seeks', async () => {
+  const dbPath = makeDbPath();
+  let tracker: ImmersionTrackerService | null = null;
+
+  try {
+    const Ctor = await loadTrackerCtor();
+    tracker = new Ctor({ dbPath });
+    tracker.handleMediaChange('/tmp/episode-seeks.mkv', 'Episode Seeks');
+    const { sessionState } = tracker as unknown as {
+      sessionState: { seekForwardCount: number; seekBackwardCount: number };
+    };
+
+    // Straight playback through five 3 s lines, sampled every 0.5 s. The first line
+    // arrives before mpv's first position.
+    for (let tick = 0; tick < 30; tick += 1) {
+      const time = tick / 2;
+      if (time % 3 === 0) tracker.recordSubtitleLine(`line ${time}`, time, time + 3, [], null);
+      tracker.recordPlaybackPosition(time);
+    }
+    assert.equal(sessionState.seekForwardCount, 0);
+    assert.equal(sessionState.seekBackwardCount, 0);
+
+    tracker.recordPlaybackPosition(9.5);
+    assert.equal(sessionState.seekBackwardCount, 1);
+    tracker.recordPlaybackPosition(14.5);
+    assert.equal(sessionState.seekForwardCount, 1);
+  } finally {
+    tracker?.destroy();
+    cleanupDbPath(dbPath);
+  }
+});
+
 test('recordSubtitleLine advances session checkpoint progress when playback position is unavailable', async () => {
   const dbPath = makeDbPath();
   let tracker: ImmersionTrackerService | null = null;
