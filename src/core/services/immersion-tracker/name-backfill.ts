@@ -31,6 +31,7 @@ function nameKey(term: string, reading: string | null): string | null {
  * The season's episodes: those filed under its AniList id, going by the episode's own id
  * before its title's because one title can hold several seasons. An id can also be borrowed
  * from another season, so a different season number in the playing title rules an episode out.
+ * In any other title, seasons sharing the id are all left alone, since it could mean any of them.
  * Stats can also file a season under another id than the dictionary uses, so `playingVideoId`,
  * the episode the dictionary was picked for, brings in the episodes filed exactly like it.
  */
@@ -53,10 +54,16 @@ function findSeasonVideoIds(
        LEFT JOIN filed playing ON playing.video_id = ?
        WHERE (
          filed.anilist_id = ?
-         AND NOT (
-           filed.anime_id IS playing.anime_id
-           AND COALESCE(filed.season <> playing.season, 0)
-         )
+         AND NOT CASE
+           WHEN filed.anime_id IS playing.anime_id
+             THEN COALESCE(filed.season <> playing.season, 0)
+           ELSE EXISTS (
+             SELECT 1 FROM filed other
+             WHERE other.anime_id = filed.anime_id
+               AND other.anilist_id = filed.anilist_id
+               AND other.season <> filed.season
+           )
+         END
        ) OR (
          filed.anime_id = playing.anime_id
          AND filed.season IS playing.season

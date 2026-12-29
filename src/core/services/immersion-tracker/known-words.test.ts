@@ -362,6 +362,8 @@ test('a name fix covers the replayed season and nothing else in a title that hol
     const left = () =>
       [first, second, ...third].filter((videoId) => getCountableWords(db, { videoId }).length > 0);
 
+    // Seasons 1 and 3 share an id, so without a playing episode it could mean either.
+    assert.equal(moveCharacterNames(db, 101, names), 0);
     assert.equal(moveCharacterNames(db, 101, names, first), 1);
     assert.deepEqual(left(), [second, ...third]);
     assert.equal(moveCharacterNames(db, 102, names, second), 1);
