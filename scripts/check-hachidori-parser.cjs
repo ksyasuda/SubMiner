@@ -50,6 +50,15 @@ function fixture(name, title, bankName, entries, frequencyMode = 'rank-based') {
   return zipPath;
 }
 
+// Overlapping requests can leave Chromium holding a connection it never used, and
+// close() alone waits on such a connection forever.
+function closeServer(server) {
+  return new Promise((resolve) => {
+    server.close(resolve);
+    server.closeAllConnections();
+  });
+}
+
 // The renderer's popup auto-pause and key routing read this marker because the
 // reader's shadow root is closed. Drives the real reader with real input, since
 // stubbed DOM tests cannot notice an upstream merge that changes what it exposes.
@@ -98,7 +107,7 @@ async function assertPopupOpenMarkerFollowsPane(targetSession) {
     });
   } finally {
     page.destroy();
-    await new Promise((resolve) => server.close(resolve));
+    await closeServer(server);
   }
 }
 
@@ -276,7 +285,7 @@ app
       assert.deepEqual(await readAnki(), anki);
       console.log('Hachidori Anki auto-population, setup preview, apply and rollback passed');
     } finally {
-      await new Promise((resolve) => metadataServer.close(resolve));
+      await closeServer(metadataServer);
     }
     const archives = [
       fixture('terms', 'SubMiner Test Terms', 'term_bank_1.json', [
