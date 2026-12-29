@@ -15,7 +15,6 @@ export function createAnkiConfig(
     fields: { sentence: 'Sentence', audio: 'SentenceAudio', ...overrides.fields },
     media: { generateAudio: false, generateImage: false, ...overrides.media },
     behavior: {},
-    ai: false,
   } as AnkiConnectConfig;
 }
 
@@ -28,7 +27,6 @@ export function createCardCreationDeps(
 ): CardCreationDeps {
   return {
     getConfig: () => createAnkiConfig(),
-    getAiConfig: () => ({}),
     getTimingTracker: () => ({}) as never,
     getMpvClient: () =>
       ({

@@ -85,12 +85,6 @@ function buildAnkiRuntimeConfigPatch(
 ): Partial<AnkiConnectConfig> | null {
   const patch: Partial<AnkiConnectConfig> = {};
 
-  if (diff.hotReloadFields.includes('ankiConnect.ai')) {
-    patch.ai = config.ankiConnect.ai.enabled;
-  }
-  if (diff.hotReloadFields.includes('ankiConnect.ai.enabled')) {
-    patch.ai = config.ankiConnect.ai.enabled;
-  }
   if (diff.hotReloadFields.includes('ankiConnect.behavior.autoUpdateNewCards')) {
     patch.behavior = { autoUpdateNewCards: config.ankiConnect.behavior.autoUpdateNewCards };
   }

@@ -163,14 +163,14 @@ test('buildConfigSettingsSnapshot masks configured secret values', () => {
   const snapshot = buildConfigSettingsSnapshot({
     configPath: '/tmp/config.jsonc',
     rawConfig: {
-      ai: {
+      jimaku: {
         apiKey: 'secret-key',
       },
     },
     resolvedConfig: {
       ...DEFAULT_CONFIG,
-      ai: {
-        ...DEFAULT_CONFIG.ai,
+      jimaku: {
+        ...DEFAULT_CONFIG.jimaku,
         apiKey: 'secret-key',
       },
     },
@@ -178,6 +178,6 @@ test('buildConfigSettingsSnapshot masks configured secret values', () => {
     fields,
   });
 
-  const apiKey = snapshot.values['ai.apiKey'];
+  const apiKey = snapshot.values['jimaku.apiKey'];
   assert.deepEqual(apiKey, { configured: true });
 });

@@ -38,7 +38,7 @@ test('createConfigHotReloadAppliedHandler runs all hot-reload effects', () => {
         'jellyfin.serverUrl',
         'shortcuts',
         'secondarySub.defaultMode',
-        'ankiConnect.ai',
+        'ankiConnect.deck',
         'subtitleStyle.autoPauseVideoOnHover',
       ],
       restartRequiredFields: [],
@@ -53,7 +53,7 @@ test('createConfigHotReloadAppliedHandler runs all hot-reload effects', () => {
   assert.ok(calls.includes(`set:secondary:${config.secondarySub.defaultMode}`));
   assert.ok(calls.some((entry) => entry.startsWith('broadcast:secondary-subtitle:mode:')));
   assert.ok(calls.includes('broadcast:config:hot-reload:object'));
-  assert.deepEqual(ankiPatches, [{ ai: config.ankiConnect.ai.enabled }]);
+  assert.deepEqual(ankiPatches, [{ deck: config.ankiConnect.deck }]);
   assert.deepEqual(sessionBindingWarnings, [['shortcuts.copySubtitle']]);
 });
 

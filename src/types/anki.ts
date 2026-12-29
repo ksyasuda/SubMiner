@@ -1,4 +1,3 @@
-import type { AiFeatureConfig } from './integrations';
 import type { NotificationType } from './notification';
 import type { NPlusOneMatchMode } from './subtitle';
 
@@ -171,7 +170,6 @@ export interface AnkiConnectConfig {
     miscInfo?: string;
     translation?: string;
   };
-  ai?: boolean | AiFeatureConfig;
   media?: {
     generateAudio?: boolean;
     generateImage?: boolean;

@@ -114,7 +114,6 @@ function createIntegration(
     hooks.desktop as never,
     undefined,
     hooks.knownWordCacheStatePath,
-    {},
     undefined,
     hooks.overlay as never,
     hooks.getCachedMediaPath,

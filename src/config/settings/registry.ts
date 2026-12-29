@@ -82,7 +82,7 @@ export const LEGACY_HIDDEN_CONFIG_PATHS = [
   'jellyfin.recentServers',
 ] as const;
 
-const EXCLUDED_PREFIXES = ['ai', 'ankiConnect.ai', 'controller.buttonIndices'] as const;
+const EXCLUDED_PREFIXES = ['controller.buttonIndices'] as const;
 
 const JSON_OBJECT_FIELDS = new Set([
   'keybindings',
@@ -95,12 +95,7 @@ const JSON_OBJECT_FIELDS = new Set([
   'subtitleSidebar.css',
 ]);
 
-export const SECRET_PATHS = new Set([
-  'ai.apiKey',
-  'jimaku.apiKey',
-  'tmdb.apiKey',
-  'anilist.accessToken',
-]);
+export const SECRET_PATHS = new Set(['jimaku.apiKey', 'tmdb.apiKey', 'anilist.accessToken']);
 
 const COLOR_SUFFIXES = new Set(['Color', 'color', 'backgroundColor', 'singleColor']);
 const SUBTITLE_CSS_MANAGED_CONFIG_PATHS = new Set([
@@ -140,7 +135,6 @@ const SECTION_ORDER = new Map<string, number>(
     'Note Fields',
     'Media Capture',
     'Kiku/Lapis/Senren Features',
-    'Anki AI',
     'AnkiConnect Proxy',
     'Jimaku',
     'TMDB',
@@ -346,7 +340,6 @@ function humanizePath(path: string): string {
   const spaced = key
     .replace(/_/g, ' ')
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .replace(/\bai\b/i, 'AI')
     .replace(/\bmpv\b/i, 'mpv')
     .replace(/\byomitan\b/i, 'Yomitan')
     .replace(/\bjimaku\b/i, 'Jimaku')
@@ -448,9 +441,6 @@ function categoryAndSection(path: string): { category: ConfigSettingsCategory; s
   ) {
     return { category: 'mining-anki', section: 'Kiku/Lapis/Senren Features' };
   }
-  if (path.startsWith('ankiConnect.ai.')) {
-    return { category: 'mining-anki', section: 'Anki AI' };
-  }
   if (path.startsWith('ankiConnect.proxy.')) {
     return { category: 'mining-anki', section: 'AnkiConnect Proxy' };
   }
@@ -501,7 +491,6 @@ function categoryAndSection(path: string): { category: ConfigSettingsCategory; s
     return { category: 'input', section: 'Controller' };
   }
   if (
-    path.startsWith('ai.') ||
     path.startsWith('yomitan.') ||
     path.startsWith('jellyfin.') ||
     path.startsWith('discordPresence.') ||
@@ -532,7 +521,6 @@ function categoryAndSection(path: string): { category: ConfigSettingsCategory; s
 function topSection(path: string): string {
   const top = path.split('.')[0] ?? path;
   const labels: Record<string, string> = {
-    ai: 'Shared AI provider',
     anilist: 'AniList',
     annotationWebsocket: 'Annotation WebSocket',
     discordPresence: 'Discord Rich Presence',

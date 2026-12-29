@@ -34,11 +34,6 @@ test('RuntimeOptionsManager returns detached effective Anki config copies', () =
       scope: 'deck' as const,
       allowedFields: [],
     },
-    ai: {
-      enabled: false,
-      model: '',
-      systemPrompt: '',
-    },
   };
 
   const manager = new RuntimeOptionsManager(() => structuredClone(baseConfig), {

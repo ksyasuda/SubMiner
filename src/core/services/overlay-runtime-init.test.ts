@@ -198,37 +198,6 @@ test('initializeOverlayAnkiIntegration can skip starting the Anki integration tr
   assert.equal(state.stored.length, 1);
 });
 
-test('initializeOverlayAnkiIntegration merges shared ai config with Anki overrides', () => {
-  const { options, state } = createAnkiHarness({
-    getResolvedConfig: () => ({
-      ankiConnect: {
-        enabled: true,
-        ai: {
-          enabled: true,
-          model: 'openrouter/anki-model',
-          systemPrompt: 'Translate mined sentence text.',
-        },
-      } as never,
-      ai: {
-        enabled: true,
-        apiKey: 'shared-key',
-        baseUrl: 'https://openrouter.ai/api',
-        model: 'openrouter/shared-model',
-        systemPrompt: 'Legacy shared prompt.',
-        requestTimeoutMs: 15000,
-      },
-    }),
-  });
-
-  initializeOverlayAnkiIntegration(options);
-
-  const aiConfig = state.created[0]!.aiConfig;
-  assert.equal(aiConfig.apiKey, 'shared-key');
-  assert.equal(aiConfig.baseUrl, 'https://openrouter.ai/api');
-  assert.equal(aiConfig.model, 'openrouter/anki-model');
-  assert.equal(aiConfig.systemPrompt, 'Translate mined sentence text.');
-});
-
 test('initializeOverlayRuntime initializes the Anki integration after the window tracker starts', () => {
   const { options: ankiOptions, state } = createAnkiHarness();
   const tracker = createFakeTracker();

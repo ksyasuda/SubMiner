@@ -15,7 +15,6 @@ import { RuntimeOptionsManager } from '../../runtime-options';
 import { ensureDefaultConfigBootstrap, getDefaultConfigFilePaths } from '../../shared/setup-state';
 import { SubtitleTimingTracker } from '../../subtitle-timing-tracker';
 import type { SecondarySubMode, WindowGeometry } from '../../types';
-import { mergeAiConfig } from '../../ai/config';
 import type { OverlayModalRuntime } from '../overlay-runtime';
 import { composeAppReadyRuntime, type AppReadyComposerOptions } from '../runtime/composers';
 import type { createConfigDerivedRuntime } from '../runtime/domains/startup';
@@ -334,7 +333,6 @@ export function createStartupAssembly(deps: StartupAssemblyDeps) {
         cancelled: true,
       }),
       knownWordCacheStatePath,
-      mergeAiConfig(resolvedConfig.ai, resolvedConfig.ankiConnect?.ai),
     );
 
     try {

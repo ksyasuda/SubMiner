@@ -16,9 +16,7 @@ import { createLogger } from '../logger';
 import type { PluginMiningProvenance } from '../plugin-api';
 import type { MediaInput } from '../media-input';
 import { SubtitleTimingTracker } from '../subtitle-timing-tracker';
-import { AiConfig } from '../types/integrations';
 import { MpvClient } from '../types/runtime';
-import { resolveSentenceBackText } from './ai';
 import {
   captureMediaSource,
   captureYoutubeCacheUrl,
@@ -107,7 +105,6 @@ interface CardCreationDeps {
   captureMiningProvenance?: () => PluginMiningProvenance | null;
   onNoteCreated?: (noteId: number, provenance: PluginMiningProvenance | null) => void;
   getConfig: () => AnkiConnectConfig;
-  getAiConfig: () => AiConfig;
   getTimingTracker: () => SubtitleTimingTracker;
   getMpvClient: () => MpvClient;
   getCachedMediaPath?: MediaGenerationInputResolverOptions['getCachedMediaPath'];
@@ -697,23 +694,7 @@ export class CardCreationService {
 
         fields[sentenceField] = sentence;
 
-        const ankiAiConfig = config.ai;
-        const ankiAiEnabled =
-          typeof ankiAiConfig === 'object' && ankiAiConfig !== null
-            ? ankiAiConfig.enabled === true
-            : ankiAiConfig === true;
-
-        const backText = await resolveSentenceBackText(
-          {
-            sentence,
-            secondarySubText,
-            aiEnabled: ankiAiEnabled,
-            aiConfig: this.deps.getAiConfig(),
-          },
-          {
-            logWarning: (message: string) => log.warn(message),
-          },
-        );
+        const backText = secondarySubText?.trim();
         if (backText) {
           fields[translationField] = backText;
         }

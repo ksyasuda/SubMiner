@@ -32,7 +32,6 @@ import {
   type MediaTimingReviewDecision,
   type MediaTimingReviewRequest,
 } from './types/anki';
-import { AiConfig } from './types/integrations';
 import { sanitizeMediaTitle } from './shared/media-identity';
 import type { KnownWordMaturityTier } from './types/subtitle';
 import { MpvClient } from './types/runtime';
@@ -243,7 +242,6 @@ export class AnkiIntegration {
   private noteUpdateWorkflow: NoteUpdateWorkflow;
   private fieldGroupingWorkflow: FieldGroupingWorkflow;
   private runtime: AnkiIntegrationRuntime;
-  private aiConfig: AiConfig;
   private recordCardsMinedCallback: ((count: number, noteIds?: number[]) => void) | null = null;
   private cardsReadyCallback: ((noteIds: number[], notes: PluginMinedNote[]) => void) | null = null;
   private miningProvenanceProvider: (() => PluginMiningProvenance | null) | null = null;
@@ -279,7 +277,6 @@ export class AnkiIntegration {
       duplicate: KikuDuplicateCardInfo;
     }) => Promise<KikuFieldGroupingChoice>,
     knownWordCacheStatePath?: string,
-    aiConfig: AiConfig = {},
     recordCardsMined?: (count: number, noteIds?: number[]) => void,
     overlayNotificationCallback?: (payload: OverlayNotificationPayload) => void,
     getCachedMediaPath?: MediaGenerationInputResolverOptions['getCachedMediaPath'],
@@ -288,7 +285,6 @@ export class AnkiIntegration {
     overlayNotificationDismissCallback?: (id: string) => void,
   ) {
     this.config = normalizeAnkiIntegrationConfig(config);
-    this.aiConfig = { ...aiConfig };
     this.client = new AnkiConnectClient(this.config.url!);
     this.mediaGenerator = new MediaGenerator();
     this.timingTracker = timingTracker;
@@ -579,7 +575,6 @@ export class AnkiIntegration {
   private createCardCreationService(): CardCreationService {
     return new CardCreationService({
       getConfig: () => this.config,
-      getAiConfig: () => this.aiConfig,
       getTimingTracker: () => this.timingTracker,
       getMpvClient: () => this.mpvClient,
       ...(this.getCachedMediaPath ? { getCachedMediaPath: this.getCachedMediaPath } : {}),
@@ -1883,10 +1878,7 @@ export class AnkiIntegration {
     return requiredFields.every((fieldName) => this.hasFieldValue(noteInfo, fieldName));
   }
 
-  applyRuntimeConfigPatch(patch: Partial<AnkiConnectConfig>, aiConfig?: AiConfig): void {
-    if (aiConfig) {
-      this.aiConfig = { ...aiConfig };
-    }
+  applyRuntimeConfigPatch(patch: Partial<AnkiConnectConfig>): void {
     this.runtime.applyRuntimeConfigPatch(patch);
   }
 
