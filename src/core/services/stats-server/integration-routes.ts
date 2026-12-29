@@ -18,7 +18,7 @@ import type { WordScope } from '../immersion-tracker/query-sessions.js';
 import type { ImmersionTrackerService } from '../immersion-tracker-service.js';
 import {
   buildAnkiNotePreview,
-  enrichSessionsWithKnownWordMetrics,
+  enrichSessionsWithWordMetrics,
   isPositiveSafeInteger,
   loadKnownWordMatcher,
   loadKnownWords,
@@ -191,7 +191,7 @@ export function registerStatsIntegrationRoutes(
     const rawSessions = await tracker.getEpisodeSessions(videoId);
     const words = await tracker.getEpisodeWords(videoId);
     const cardEvents = await tracker.getEpisodeCardEvents(videoId);
-    const sessions = await enrichSessionsWithKnownWordMetrics(tracker, rawSessions, options);
+    const sessions = await enrichSessionsWithWordMetrics(tracker, rawSessions, options);
     return c.json(statsJson('episodeDetail', { sessions, words, cardEvents }));
   });
 

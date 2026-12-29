@@ -30,7 +30,6 @@ import {
   type SessionEventNoteInfo,
   type SessionChartPlotArea,
 } from '../../lib/session-events';
-import { getSessionDisplayWordCount } from '../../lib/session-word-count';
 import { buildLookupRateDisplay } from '../../lib/yomitan-lookup';
 import type { SessionEvent, SessionSummary } from '../../types/stats';
 import { SessionEventOverlay } from './SessionEventOverlay';
@@ -217,7 +216,7 @@ export function buildSessionStatTiles(session: SessionSummary): Array<{
   detail: string;
   colorClass: string;
 }> {
-  const words = getSessionDisplayWordCount(session);
+  const words = session.wordsSeen;
   const activeMin = session.activeWatchedMs / 60_000;
   const wordsPerMin = activeMin > 0 ? words / activeMin : 0;
   const linesPerMin = activeMin > 0 ? session.linesSeen / activeMin : 0;

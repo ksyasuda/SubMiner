@@ -16,8 +16,10 @@ export interface SessionSummary {
   lookupCount: number;
   lookupHits: number;
   yomitanLookupCount: number;
+  /** Times a countable word appeared: no particles, grammar, names or hidden words. */
+  wordsSeen: number;
   knownWordsSeen: number;
-  /** Percent of the session's words seen that are known; null without known-word data. */
+  /** Percent of `wordsSeen` that is known; null without known-word data. */
   knownWordRate: number | null;
 }
 

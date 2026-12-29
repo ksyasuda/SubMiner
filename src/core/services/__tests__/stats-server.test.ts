@@ -310,6 +310,7 @@ function createMockTracker(
       newWordsThisWeek: 0,
     }),
     getSessionTimeline: async () => [],
+    getSessionWordsByLine: async () => [],
     getSessionEvents: async () => [],
     getVocabularyStats: async () => VOCABULARY_STATS,
     getVocabularySummary: async () => ({
@@ -901,11 +902,34 @@ describe('stats server API routes', () => {
         const res = await app.request('/api/stats/sessions?limit=5');
         assert.equal(res.status, 200);
         const [first] = await res.json();
+        assert.equal(first.wordsSeen, 3);
         assert.equal(first.knownWordsSeen, knownWordsSeen);
         assert.equal(first.knownWordRate, knownWordsSeen > 0 ? 66.7 : null);
       });
     });
   }
+
+  it('session word totals need no known-word data, and fall back to raw tokens', async () => {
+    const app = createStatsApp(
+      createMockTracker({
+        getSessionSummaries: async () => [
+          SESSION_SUMMARIES[0]!,
+          { ...SESSION_SUMMARIES[0]!, sessionId: 2 },
+        ],
+        getSessionWordsByLine: async (sessionId: number) =>
+          sessionId === 1 ? [{ lineIndex: 1, ...seenWord('猫', 3) }] : [],
+      }),
+    );
+    const res = await app.request('/api/stats/sessions?limit=5');
+    const sessions: Array<{ wordsSeen: number; knownWordRate: number | null }> = await res.json();
+    assert.deepEqual(
+      sessions.map(({ wordsSeen, knownWordRate }) => ({ wordsSeen, knownWordRate })),
+      [
+        { wordsSeen: 3, knownWordRate: null },
+        { wordsSeen: 80, knownWordRate: null },
+      ],
+    );
+  });
 
   it('the overview known-word total matches the vocabulary summary', async () => {
     await withTempDir(async (dir) => {

@@ -2,6 +2,7 @@ import type {
   DailyRollup,
   KanjiEntry,
   OverviewData,
+  SessionSummary,
   StreakCalendarDay,
   VocabularyEntry,
 } from '../types/stats';
@@ -27,7 +28,7 @@ export interface OverviewSummary {
   activeDays: number;
   totalSessions: number;
   lookupRate: LookupRateDisplay | null;
-  todayTokens: number;
+  todayWords: number;
   newWordsToday: number;
   newWordsThisWeek: number;
   recentWatchTime: ChartPoint[];
@@ -131,8 +132,10 @@ function buildAggregatedDailyRows(rollups: DailyRollup[]) {
     }));
 }
 
+/** `recentSessions` is the list shown under the totals, so Words Today adds up its rows. */
 export function buildOverviewSummary(
   overview: OverviewData,
+  recentSessions: SessionSummary[],
   nowMs: number = Date.now(),
 ): OverviewSummary {
   const today = localDayFromMs(nowMs);
@@ -186,9 +189,9 @@ export function buildOverviewSummary(
       overview.hints.totalYomitanLookupCount,
       overview.hints.totalTokensSeen,
     ),
-    todayTokens: Math.max(
-      todayRow?.words ?? 0,
-      sumBy(todaySessions, (session) => session.tokensSeen),
+    todayWords: sumBy(
+      recentSessions.filter((session) => localDayFromMs(session.startedAtMs) === today),
+      (session) => session.wordsSeen,
     ),
     newWordsToday: overview.hints.newWordsToday ?? 0,
     newWordsThisWeek: overview.hints.newWordsThisWeek ?? 0,

@@ -88,7 +88,7 @@ test('EpisodeList renders per-episode Yomitan lookup rate', () => {
   assert.doesNotMatch(markup, /90%/);
 });
 
-test('SessionRow prefers word-based count when available', () => {
+test('SessionRow shows countable words, not raw tokens', () => {
   const markup = renderToStaticMarkup(
     <SessionRow
       session={{
@@ -102,7 +102,8 @@ test('SessionRow prefers word-based count when available', () => {
         totalWatchedMs: 0,
         activeWatchedMs: 0,
         linesSeen: 12,
-        tokensSeen: 42,
+        tokensSeen: 90,
+        wordsSeen: 42,
         cardsMined: 0,
         lookupCount: 0,
         lookupHits: 0,
@@ -118,5 +119,5 @@ test('SessionRow prefers word-based count when available', () => {
   );
 
   assert.match(markup, />42</);
-  assert.doesNotMatch(markup, />12</);
+  assert.doesNotMatch(markup, />(12|90)</);
 });

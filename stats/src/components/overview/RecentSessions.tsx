@@ -8,7 +8,7 @@ import {
 import { CoverThumbnail } from './CoverThumbnail';
 import { useCoverImages } from '../../hooks/useCoverImages';
 import type { CoverImageMap } from '../../lib/cover-images';
-import { formatKnownWordsSeen, getSessionDisplayWordCount } from '../../lib/session-word-count';
+import { formatKnownWordsSeen } from '../../lib/session-word-count';
 import { getSessionNavigationTarget } from '../../lib/stats-navigation';
 import type { SessionSummary } from '../../types/stats';
 
@@ -62,11 +62,10 @@ function groupSessionsByAnime(sessions: SessionSummary[]): AnimeGroup[] {
           : `session-${session.sessionId}`;
 
     const existing = map.get(key);
-    const displayWordCount = getSessionDisplayWordCount(session);
     if (existing) {
       existing.sessions.push(session);
       existing.totalCards += session.cardsMined;
-      existing.totalWords += displayWordCount;
+      existing.totalWords += session.wordsSeen;
       existing.totalActiveMs += session.activeWatchedMs;
     } else {
       map.set(key, {
@@ -76,7 +75,7 @@ function groupSessionsByAnime(sessions: SessionSummary[]): AnimeGroup[] {
         videoId: session.videoId,
         sessions: [session],
         totalCards: session.cardsMined,
-        totalWords: displayWordCount,
+        totalWords: session.wordsSeen,
         totalActiveMs: session.activeWatchedMs,
       });
     }
@@ -100,7 +99,6 @@ function SessionItem({
   deleteDisabled: boolean;
   coverImages: CoverImageMap;
 }) {
-  const displayWordCount = getSessionDisplayWordCount(session);
   const navigationTarget = getSessionNavigationTarget(session);
 
   return (
@@ -140,7 +138,7 @@ function SessionItem({
           </div>
           <div>
             <div className="text-ctp-mauve font-medium font-mono tabular-nums">
-              {formatNumber(displayWordCount)}
+              {formatNumber(session.wordsSeen)}
             </div>
             <div className="text-ctp-overlay2">words</div>
           </div>
@@ -311,7 +309,7 @@ function AnimeGroupRow({
                     </div>
                     <div>
                       <div className="text-ctp-mauve font-medium font-mono tabular-nums">
-                        {formatNumber(getSessionDisplayWordCount(s))}
+                        {formatNumber(s.wordsSeen)}
                       </div>
                       <div className="text-ctp-overlay2">words</div>
                     </div>

@@ -2,7 +2,7 @@ import type { Hono } from 'hono';
 import { statsJson } from '../../../types/stats-http-contract.js';
 import type { ImmersionTrackerService } from '../immersion-tracker-service.js';
 import {
-  enrichSessionsWithKnownWordMetrics,
+  enrichSessionsWithWordMetrics,
   loadKnownWordMatcher,
   parseEventTypesQuery,
   parseDayRange,
@@ -25,7 +25,7 @@ export function registerStatsAnalyticsRoutes(
       tracker.getDailyRollups(14),
       tracker.getQueryHints(),
     ]);
-    const sessions = await enrichSessionsWithKnownWordMetrics(tracker, rawSessions, options);
+    const sessions = await enrichSessionsWithWordMetrics(tracker, rawSessions, options);
     return c.json(statsJson('overview', { sessions, rollups, hints }));
   });
 
@@ -82,7 +82,7 @@ export function registerStatsAnalyticsRoutes(
     const limit = parseIntQuery(c.req.query('limit'), 50, 500);
     const dayRange = parseDayRange(c.req.query('fromDay'), c.req.query('toDay')) ?? undefined;
     const rawSessions = await tracker.getSessionSummaries(limit, dayRange);
-    const sessions = await enrichSessionsWithKnownWordMetrics(tracker, rawSessions, options);
+    const sessions = await enrichSessionsWithWordMetrics(tracker, rawSessions, options);
     return c.json(statsJson('sessions', sessions));
   });
 

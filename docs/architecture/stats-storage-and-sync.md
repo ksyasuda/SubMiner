@@ -77,6 +77,9 @@ subtitle overlay. Stats wrap them in a
 [matcher](../../src/core/services/immersion-tracker/known-word-matcher.ts). A dictionary
 word is known when any countable form of it is.
 
+Session rows, their details and Words Today show `wordsSeen`, the countable words in the
+session's stored lines. `tokensSeen` is the raw token counter and includes grammar.
+
 ## Stats compaction
 
 Schema 30 keeps automatic known-word totals in session and telemetry rows. Sync skips

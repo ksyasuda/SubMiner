@@ -22,6 +22,7 @@ function session(sessionId: number): SessionSummary {
     activeWatchedMs: 60_000,
     linesSeen: 1,
     tokensSeen: 10,
+    wordsSeen: 5,
     cardsMined: 2,
     lookupCount: 0,
     lookupHits: 0,
@@ -133,6 +134,7 @@ for (const mode of ['session', 'day', 'anime', 'failed'] as const) {
       );
       const count = sessions.length;
       assert.match(metric(container, 'Cards Mined Today'), new RegExp(`^${count * 2}`));
+      assert.equal(metric(container, 'Words Today'), String(count * 5));
       assert.match(metric(container, 'Known Words'), new RegExp(`^${40 + count}% ?of words seen`));
       assert.equal(container.querySelectorAll('.bg-ctp-green\\/30').length, 1);
       const prefix =

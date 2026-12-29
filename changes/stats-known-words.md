@@ -5,6 +5,7 @@ area: stats
 - Playing a show again now also fixes its older sessions: names found in its character dictionary no longer count as ordinary words there.
 - Titles and episodes now show both percentages: known unique words, and known words out of all words seen.
 - Overview's Known Words tile now shows the share of all words seen that you know, with your number of known words below it. It used to show the share of different words, which stays low because most of them only come up a few times.
+- Session word counts and Overview's Words Today now leave out the same particles, grammar, names, and hidden words, so they are about half of what they were, and a session's words per minute drops to match. Its lookups per 100 words go up.
 - Fixed common words such as 声 missing from Vocabulary when they were first seen as part of another word.
 - Fixed inflected words such as 食べた not being colored as known when the card is written in kana.
 - The stats database upgrades to schema 31. Update SubMiner on every machine before syncing.
