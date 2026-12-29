@@ -48,6 +48,21 @@ function buildDb(
   return dbPath;
 }
 
+/** Adds a session with one sighting of a word. The same id is the same session on every machine. */
+function addSession(dbPath: string, id: number, seenMs: number, wordId = 1): void {
+  const db = new Database(dbPath);
+  db.exec(`
+    INSERT INTO imm_sessions(session_id, session_uuid, video_id, started_at_ms, ended_at_ms, status, CREATED_DATE, LAST_UPDATE_DATE)
+      VALUES (${id}, 'uuid-new-${id}', 1, '${seenMs}', '${seenMs + 1000}', 2, ${BASE_MS}, ${BASE_MS});
+    INSERT INTO imm_subtitle_lines(line_id, session_id, video_id, anime_id, line_index, text, CREATED_DATE, LAST_UPDATE_DATE)
+      VALUES (${id}, ${id}, 1, 1, 0, 'line', ${seenMs}, ${seenMs});
+    INSERT INTO imm_word_line_occurrences(line_id, word_id, occurrence_count, seen_ms)
+      VALUES (${id}, ${wordId}, 1, ${seenMs});
+    UPDATE imm_words SET frequency = frequency + 1, last_seen = ${seenMs / 1000} WHERE id = ${wordId};
+  `);
+  db.close();
+}
+
 function mergedOccurrences(dbPath: string): Array<{ word: string; seenMs: number | null }> {
   const db = new Database(dbPath);
   try {
@@ -191,19 +206,6 @@ test('sync counts and dates a shared session once when only one machine made its
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-sync-shared-'));
   try {
     const options = { word: '唯', seenMs: BASE_MS, legacyOccurrences: false };
-    const addSession = (dbPath: string, id: number, seenMs: number) => {
-      const db = new Database(dbPath);
-      db.exec(`
-        INSERT INTO imm_sessions(session_id, session_uuid, video_id, started_at_ms, ended_at_ms, status, CREATED_DATE, LAST_UPDATE_DATE)
-          VALUES (${id}, 'uuid-new-${id}', 1, '${seenMs}', '${seenMs + 1000}', 2, ${BASE_MS}, ${BASE_MS});
-        INSERT INTO imm_subtitle_lines(line_id, session_id, video_id, anime_id, line_index, text, CREATED_DATE, LAST_UPDATE_DATE)
-          VALUES (${id}, ${id}, 1, 1, 0, 'line', ${seenMs}, ${seenMs});
-        INSERT INTO imm_word_line_occurrences(line_id, word_id, occurrence_count, seen_ms)
-          VALUES (${id}, 1, 1, ${seenMs});
-        UPDATE imm_words SET frequency = frequency + 1, last_seen = ${seenMs / 1000};
-      `);
-      db.close();
-    };
     const words = (dbPath: string) => {
       const db = new Database(dbPath);
       try {
@@ -243,6 +245,45 @@ test('sync counts and dates a shared session once when only one machine made its
       addSession(remote, 3, BASE_MS + 2 * DAY_MS);
       mergeSnapshotIntoDb(local, remote);
       assert.deepEqual(words(local), expected(2), `${fixed}, later session`);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('sync ignores the last date of a session stored here under a name', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-sync-last-'));
+  try {
+    const options = { word: '唯', seenMs: BASE_MS, legacyOccurrences: false };
+    const local = buildDb(dir, 'local.sqlite', options);
+    const remote = buildDb(dir, 'remote.sqlite', options);
+    const setUp = new Database(local);
+    setUp.exec(
+      "INSERT INTO imm_words(id, headword, word, reading, is_name, frequency) VALUES (2, '唯', '唯', '', 1, 0)",
+    );
+    setUp.close();
+    addSession(local, 2, BASE_MS + 2 * DAY_MS, 2);
+    addSession(remote, 3, BASE_MS + DAY_MS);
+    addSession(remote, 2, BASE_MS + 2 * DAY_MS);
+
+    mergeSnapshotIntoDb(local, remote);
+
+    const db = new Database(local);
+    try {
+      assert.deepEqual(
+        db
+          .prepare(
+            `SELECT is_name AS isName, (last_seen - ${BASE_MS / 1000}) / 86400 AS lastDay
+             FROM imm_words ORDER BY is_name`,
+          )
+          .all(),
+        [
+          { isName: 0, lastDay: 1 },
+          { isName: 1, lastDay: 2 },
+        ],
+      );
+    } finally {
+      db.close();
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

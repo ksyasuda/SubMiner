@@ -555,16 +555,17 @@ export class LexiconResolver {
 
     const existing = selectOne(
       this.local,
-      `SELECT id, first_seen FROM imm_words
+      `SELECT id, first_seen, last_seen FROM imm_words
        WHERE headword IS ? AND word IS ? AND reading IS ? AND is_name = ?`,
       [row.headword, row.word, row.reading, row.is_name],
     );
     let entry: { localId: number; isNew: boolean };
     if (existing) {
       entry = { localId: Number(existing.id), isNew: false };
-      // An earlier date can come from a session that is stored here under the word's other row.
+      // A wider date range can come from a session stored here under the word's other row.
       const { first_seen: firstSeen, last_seen: lastSeen } =
-        Number(row.first_seen ?? Infinity) < Number(existing.first_seen ?? Infinity)
+        Number(row.first_seen ?? Infinity) < Number(existing.first_seen ?? Infinity) ||
+        Number(row.last_seen ?? 0) > Number(existing.last_seen ?? 0)
           ? this.withoutSkippedSessions(row, 'imm_word_line_occurrences', 'word_id', remoteWordId)
           : row;
       // The latest sighting's dictionary reading wins, as it does live.
