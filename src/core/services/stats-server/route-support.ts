@@ -251,39 +251,23 @@ export function summarizeKnownWords(
   };
 }
 
-/**
- * Adds each session's word totals. A session without stored words, such as one that just
- * started, shows its raw token count instead.
- */
-export async function enrichSessionsWithWordMetrics<
-  Session extends { sessionId: number; tokensSeen: number },
->(
+export async function enrichSessionsWithKnownWordMetrics<Session extends { sessionId: number }>(
   tracker: ImmersionTrackerService,
   sessions: Session[],
   options: KnownWordOptions | undefined,
-): Promise<
-  Array<Session & { wordsSeen: number; knownWordsSeen: number; knownWordRate: number | null }>
-> {
+): Promise<Array<Session & { knownWordsSeen: number; knownWordRate: number | null }>> {
   const isKnown = loadKnownWordMatcher(options);
   return Promise.all(
     sessions.map(async (session) => {
-      const words = await tracker.getSessionWordsByLine(session.sessionId).catch(() => []);
-      if (words.length === 0) {
-        return {
-          ...session,
-          wordsSeen: session.tokensSeen,
-          knownWordsSeen: 0,
-          knownWordRate: null,
-        };
-      }
-      if (!isKnown) {
-        const wordsSeen = words.reduce((sum, word) => sum + word.seen, 0);
-        return { ...session, wordsSeen, knownWordsSeen: 0, knownWordRate: null };
+      const words = isKnown
+        ? await tracker.getSessionWordsByLine(session.sessionId).catch(() => [])
+        : [];
+      if (!isKnown || words.length === 0) {
+        return { ...session, knownWordsSeen: 0, knownWordRate: null };
       }
       const { knownWordsSeen, totalWordsSeen } = summarizeKnownWords(words, isKnown);
       return {
         ...session,
-        wordsSeen: totalWordsSeen,
         knownWordsSeen,
         knownWordRate: Number(((knownWordsSeen / totalWordsSeen) * 100).toFixed(1)),
       };

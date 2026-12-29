@@ -8,7 +8,7 @@ import {
 import type { ImmersionTrackerService } from '../immersion-tracker-service.js';
 import {
   buildSentenceSearchOptions,
-  enrichSessionsWithWordMetrics,
+  enrichSessionsWithKnownWordMetrics,
   isPositiveSafeInteger,
   loadKnownWordMatcher,
   loadKnownWords,
@@ -178,7 +178,7 @@ export function registerStatsLibraryRoutes(
       tracker.getMediaSessions(videoId, 100),
       tracker.getMediaDailyRollups(videoId, 90),
     ]);
-    const sessions = await enrichSessionsWithWordMetrics(tracker, rawSessions, options);
+    const sessions = await enrichSessionsWithKnownWordMetrics(tracker, rawSessions, options);
     return c.json(statsJson('mediaDetail', { detail, sessions, rollups }));
   });
 

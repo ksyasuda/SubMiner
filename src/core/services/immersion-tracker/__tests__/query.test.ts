@@ -1508,7 +1508,7 @@ test('getQueryHints computes weekly new-word cutoff from calendar midnights', ()
   });
 });
 
-test('word-count read models use filtered persisted occurrences with raw fallback', () => {
+test('word totals use stored countable words, or raw tokens for sessions without lines', () => {
   const dbPath = makeDbPath();
   const db = openTestDb(dbPath);
 
@@ -1569,6 +1569,7 @@ test('word-count read models use filtered persisted occurrences with raw fallbac
       pos2: '*|自立',
       pos3: '*',
     });
+    db.exec("UPDATE imm_words SET vocabulary_visible = 0 WHERE headword = 'じゃない'");
 
     db.prepare(
       `
@@ -1579,29 +1580,26 @@ test('word-count read models use filtered persisted occurrences with raw fallbac
       `,
     ).run(Math.floor(startedAtMs / 86_400_000), videoId, 2, 1, 2, 12, 0);
 
-    const summaries = getSessionSummaries(db, 10);
-    assert.equal(
-      summaries.find((session) => session.sessionId === withOccurrences.sessionId)?.tokensSeen,
-      5,
+    const summaries = new Map(
+      getSessionSummaries(db, 10).map((session) => [session.sessionId, session]),
     );
-    assert.equal(
-      summaries.find((session) => session.sessionId === fallbackOnly.sessionId)?.tokensSeen,
-      7,
-    );
+    assert.equal(summaries.get(withOccurrences.sessionId)?.tokensSeen, 5);
+    assert.equal(summaries.get(withOccurrences.sessionId)?.wordsSeen, 2);
+    assert.equal(summaries.get(fallbackOnly.sessionId)?.wordsSeen, 7);
 
     const hints = getQueryHints(db);
     assert.equal(hints.totalTokensSeen, 9);
 
     const rollup = getDailyRollups(db, 1)[0]!;
-    assert.equal(rollup.totalTokensSeen, 12);
-    assert.equal(rollup.tokensPerMin, 12);
+    assert.equal(rollup.totalTokensSeen, 9);
+    assert.equal(rollup.tokensPerMin, 9);
   } finally {
     db.close();
     cleanupDbPath(dbPath);
   }
 });
 
-test('rollups keep persisted totals when retained-session word counts are partial', () => {
+test('rollups keep the raw tokens of sessions that are no longer stored', () => {
   const dbPath = makeDbPath();
   const db = openTestDb(dbPath);
 
@@ -5025,7 +5023,7 @@ test('getTrendsDashboard librarySummary returns null lookupsPerHundred when word
   }
 });
 
-test('getTrendsDashboard rollup word metrics keep persisted totals over partial session counts', () => {
+test('getTrendsDashboard counts the words of stored sessions, not their raw tokens', () => {
   const dbPath = makeDbPath();
   const db = openTestDb(dbPath);
 
@@ -5124,14 +5122,14 @@ test('getTrendsDashboard rollup word metrics keep persisted totals over partial 
     const dashboard = getTrendsDashboard(db, 'all', 'day');
     assert.deepEqual(
       dashboard.activity.words.map((point) => point.value),
-      [10, 20],
+      [2, 3],
     );
     assert.deepEqual(
       dashboard.progress.words.map((point) => point.value),
-      [10, 30],
+      [2, 5],
     );
-    assert.equal(dashboard.librarySummary[0]?.words, 30);
-    assert.equal(dashboard.librarySummary[0]?.lookupsPerHundred, 33.3);
+    assert.equal(dashboard.librarySummary[0]?.words, 5);
+    assert.equal(dashboard.librarySummary[0]?.lookupsPerHundred, 200);
   } finally {
     db.close();
     cleanupDbPath(dbPath);

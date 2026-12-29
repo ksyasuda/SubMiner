@@ -27,7 +27,7 @@ to [storage](./stats-storage-and-sync.md) so `TrendsTab` can render from one req
 - session-metric-backed:
   - lookups and lookup rate
   - `watchTimeByDayHour`, attributed to the hour each session started
-- rollup word counts and session metrics share one session query per request (`getTrendSessionRows`), so the per-session display-word count runs once instead of once per rollup query
+- rollup word counts and session metrics share one session query per request (`getTrendSessionRows`), so the per-session word count runs once instead of once per rollup query
 - `imm_videos.watched`-backed:
   - finished episodes count each watched video once, on the last day it has a rollup, even if marked watched on another day
 - vocabulary-backed:
@@ -42,7 +42,7 @@ to [storage](./stats-storage-and-sync.md) so `TrendsTab` can render from one req
 
 ## Rates
 
-Time-based rates need 30 active minutes. Word-based rates need 2,000 words. Below the applicable threshold the API returns `null` and charts show a gap. Daily views rate a trailing 7 calendar days, volume-weighted, which is why the query loads days before the range. Week and month views rate each bucket.
+Time-based rates need 30 active minutes. Word-based rates need 1,000 words. Below the applicable threshold the API returns `null` and charts show a gap. Daily views rate a trailing 7 calendar days, volume-weighted, which is why the query loads days before the range. Week and month views rate each bucket.
 
 ## Title Filter
 
@@ -51,7 +51,7 @@ Time-based rates need 30 active minutes. Word-based rates need 2,000 words. Belo
 ## Metric Semantics
 
 - subtitle-count stats now use merged-token counts from the active parser as the source of truth
-- `tokensSeen` is the only active subtitle-count metric in tracker/session/rollup/query paths
+- `tokensSeen` is what the tracker, sessions and rollups store. Pages show [countable words](./stats-storage-and-sync.md#words-and-known-words) instead, including where a response still calls the total `totalTokensSeen`
 - no whitespace/CJK-character fallback remains in the live stats path
 
 ## Contract

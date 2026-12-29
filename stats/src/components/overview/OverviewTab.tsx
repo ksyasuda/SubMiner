@@ -147,7 +147,7 @@ export function OverviewTab({
   if (loading && !data) return <div className="text-ctp-overlay2 p-4">Loading...</div>;
   if (!data) return errorNotice;
 
-  const summary = buildOverviewSummary(data, sessions);
+  const summary = buildOverviewSummary(data);
   const streakData = buildStreakCalendar(calendar);
   const showTrackedCardNote = summary.totalTrackedCards === 0 && summary.activeDays > 0;
 

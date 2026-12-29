@@ -786,6 +786,7 @@ export class ImmersionTrackerService {
     totalLookupCount: number;
     totalLookupHits: number;
     totalYomitanLookupCount: number;
+    wordsToday: number;
     newWordsToday: number;
     newWordsThisWeek: number;
   }> {

@@ -252,6 +252,7 @@ export interface SessionSummaryQueryRow {
   activeWatchedMs: number;
   linesSeen: number;
   tokensSeen: number;
+  wordsSeen: number;
   cardsMined: number;
   lookupCount: number;
   lookupHits: number;

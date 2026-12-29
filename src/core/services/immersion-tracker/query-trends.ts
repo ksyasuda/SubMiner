@@ -21,8 +21,8 @@ import {
   currentDbTimestamp,
   getLocalEpochDay,
   makePlaceholders,
-  sessionDisplayWordsExpr,
 } from './query-shared';
+import { sessionWordsSeenSql } from './countable-words';
 import {
   addRollupWordCount,
   applyRollupWordCounts,
@@ -43,7 +43,8 @@ interface TrendSessionRow {
   canonicalTitle: string | null;
   animeTitle: string | null;
   activeWatchedMs: number;
-  tokensSeen: number;
+  rawTokens: number;
+  words: number;
   cardsMined: number;
   yomitanLookupCount: number;
   ended: number;
@@ -91,7 +92,7 @@ const TREND_DAY_LIMITS: Record<Exclude<StatsTrendPresetRange, 'all'>, number> = 
 // this much underlying data before it is shown at all.
 const ROLLING_RATE_DAYS = 7;
 const MIN_RATE_ACTIVE_MIN = 30;
-const MIN_RATE_WORDS = 2_000;
+const MIN_RATE_WORDS = 1_000;
 
 const MONTH_NAMES = [
   'Jan',
@@ -250,15 +251,15 @@ function getVideoTitleMap(db: DatabaseSync, videoIds: Array<number | null>): Map
 }
 
 /**
- * One pass over the sessions the dashboard needs. Each row's display word count
- * also feeds the rollup word merge, so it is computed once per request.
+ * One pass over the sessions the dashboard needs. Each row's word count also
+ * feeds the rollup recount, so it is computed once per request.
  */
 function getTrendSessionRows(
   db: DatabaseSync,
   startDay: number | null,
   endDay: number,
 ): TrendSessionRow[] {
-  const wordsExpr = sessionDisplayWordsExpr('s', 'COALESCE(asm.tokensSeen, s.tokens_seen)');
+  const wordsExpr = sessionWordsSeenSql(db, 's', 'COALESCE(asm.tokensSeen, s.tokens_seen)');
   return db
     .prepare(
       `
@@ -268,7 +269,8 @@ function getTrendSessionRows(
       v.canonical_title AS canonicalTitle,
       a.canonical_title AS animeTitle,
       COALESCE(asm.activeWatchedMs, s.active_watched_ms, 0) AS activeWatchedMs,
-      ${wordsExpr} AS tokensSeen,
+      COALESCE(asm.tokensSeen, s.tokens_seen, 0) AS rawTokens,
+      ${wordsExpr} AS words,
       COALESCE(asm.cardsMined, s.cards_mined, 0) AS cardsMined,
       COALESCE(asm.yomitanLookupCount, s.yomitan_lookup_count, 0) AS yomitanLookupCount,
       CASE WHEN s.ended_at_ms IS NOT NULL THEN 1 ELSE 0 END AS ended,
@@ -520,8 +522,8 @@ export function getTrendsDashboard(
   const monthlyWordCounts: RollupWordCounts = new Map();
   for (const row of sessionRows) {
     if (row.ended !== 1) continue;
-    addRollupWordCount(dailyWordCounts, row.epochDay, row.videoId, row.tokensSeen);
-    addRollupWordCount(monthlyWordCounts, row.monthKey, row.videoId, row.tokensSeen);
+    addRollupWordCount(dailyWordCounts, row.epochDay, row.videoId, row);
+    addRollupWordCount(monthlyWordCounts, row.monthKey, row.videoId, row);
   }
   const allDailyRollups = applyRollupWordCounts(
     selectDailyRollupRowsBetween(db, loadFromDay, endDay),

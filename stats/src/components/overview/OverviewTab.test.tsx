@@ -66,6 +66,7 @@ function overview(sessions: SessionSummary[]): OverviewData {
       totalLookupCount: 0,
       totalLookupHits: 0,
       totalYomitanLookupCount: 0,
+      wordsToday: count * 5,
       newWordsToday: count,
       newWordsThisWeek: count,
     },

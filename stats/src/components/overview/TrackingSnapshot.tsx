@@ -98,7 +98,7 @@ export function TrackingSnapshot({
           <div className="h-full rounded-lg bg-ctp-surface1/60 p-3">
             <div className="text-xs uppercase tracking-wide text-ctp-overlay2">Words Today</div>
             <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-ctp-sky">
-              {formatNumber(summary.todayWords)}
+              {formatNumber(summary.wordsToday)}
             </div>
           </div>
         </Tooltip>

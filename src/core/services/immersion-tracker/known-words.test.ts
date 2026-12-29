@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { getAnimeWords, getEpisodeWords } from './query-library';
+import {
+  getAnimeDailyRollups,
+  getAnimeDetail,
+  getAnimeEpisodes,
+  getAnimeWords,
+  getEpisodeSessions,
+  getEpisodeWords,
+  getMediaDailyRollups,
+  getMediaDetail,
+  getMediaSessions,
+} from './query-library';
 import {
   getVocabularyChartData,
   getVocabularyStats,
@@ -11,8 +21,16 @@ import {
   replaceStatsExcludedWords,
 } from './query-lexical';
 import { deleteSession } from './query-maintenance';
-import { getCountableWords, getQueryHints, getSessionWordsByLine } from './query-sessions';
-import { getShiftedLocalDaySec } from './query-shared';
+import {
+  getCountableWords,
+  getDailyRollups,
+  getMonthlyRollups,
+  getQueryHints,
+  getSessionSummaries,
+  getSessionWordsByLine,
+} from './query-sessions';
+import { getLocalEpochDay, getShiftedLocalDaySec } from './query-shared';
+import { getTrendsDashboard } from './query-trends';
 import { getDictionaryWordPage } from './query-vocabulary-words';
 import { rebuildLexicalDailyRollups } from './lexical-rollups';
 import { createKnownWordMatcher } from './known-word-matcher';
@@ -158,6 +176,74 @@ test('every page counts the same words', () => {
     assert.equal(summary.knownWordsSeen, 2);
     assert.equal(getQueryHints(db).newWordsThisWeek, 2);
     assert.equal(getVocabularyChartData(db).newWordsTimelineWithoutNames[0]?.wordCount, 2);
+  });
+});
+
+test('word totals count the same words on every page and keep the raw count of expired sessions', () => {
+  withDb((db) => {
+    const { animeId, videoId, sessionId } = recordLine(db, 'Show', [
+      seen('猫', 'ねこ', 2),
+      seen('犬', 'いぬ', 3),
+      seen('唯', 'ゆい', 7, { isName: true }),
+    ]);
+    const rawTokens = 40;
+    const expiredTokens = 100;
+    const saved = rawTokens + expiredTokens;
+    const nowMs = Date.now();
+    const day = getLocalEpochDay(db, nowMs);
+    const month = Number(new Date(day * 86_400_000).toISOString().slice(0, 7).replace('-', ''));
+    db.prepare(
+      'UPDATE imm_sessions SET ended_at_ms = ?, status = 2, tokens_seen = ? WHERE session_id = ?',
+    ).run(nowMs, rawTokens, sessionId);
+    for (const [table, column, id] of [
+      ['imm_lifetime_anime', 'anime_id', animeId],
+      ['imm_lifetime_media', 'video_id', videoId],
+    ] as const) {
+      db.prepare(
+        `INSERT INTO ${table}(${column}, total_sessions, total_tokens_seen) VALUES (?, 2, ?)`,
+      ).run(id, saved);
+    }
+    for (const [table, column, bucket] of [
+      ['imm_daily_rollups', 'rollup_day', day],
+      ['imm_monthly_rollups', 'rollup_month', month],
+    ] as const) {
+      db.prepare(
+        `INSERT INTO ${table}(${column}, video_id, total_sessions, total_active_min, total_lines_seen, total_tokens_seen, total_cards)
+         VALUES (?, ?, 2, 10, 2, ?, 0)`,
+      ).run(bucket, videoId, saved);
+    }
+
+    const storedTotals = () => {
+      const hints = getQueryHints(db);
+      return [
+        getSessionSummaries(db)[0]?.wordsSeen,
+        getMediaSessions(db, videoId)[0]?.wordsSeen,
+        getEpisodeSessions(db, videoId)[0]?.wordsSeen,
+        getAnimeEpisodes(db, animeId)[0]?.totalTokensSeen,
+        hints.totalTokensSeen,
+        hints.wordsToday,
+      ];
+    };
+    const savedTotals = () => [
+      getAnimeDetail(db, animeId)?.totalTokensSeen,
+      getMediaDetail(db, videoId)?.totalTokensSeen,
+      getDailyRollups(db)[0]?.totalTokensSeen,
+      getMonthlyRollups(db)[0]?.totalTokensSeen,
+      getAnimeDailyRollups(db, animeId)[0]?.totalTokensSeen,
+      getMediaDailyRollups(db, videoId)[0]?.totalTokensSeen,
+      getTrendsDashboard(db, '7d', 'day').summary.current.words,
+      getTrendsDashboard(db, 'all', 'month').summary.current.words,
+    ];
+    assert.deepEqual(storedTotals(), Array(6).fill(5));
+    assert.deepEqual(savedTotals(), Array(8).fill(expiredTokens + 5));
+
+    // Hiding every word leaves zero, not the raw tokens.
+    replaceStatsExcludedWords(db, [
+      { headword: '猫', word: '猫', reading: '' },
+      { headword: '犬', word: '犬', reading: '' },
+    ]);
+    assert.deepEqual(storedTotals(), Array(6).fill(0));
+    assert.deepEqual(savedTotals(), Array(8).fill(expiredTokens));
   });
 });
 

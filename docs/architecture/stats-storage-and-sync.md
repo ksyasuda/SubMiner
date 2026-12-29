@@ -77,8 +77,11 @@ subtitle overlay. Stats wrap them in a
 [matcher](../../src/core/services/immersion-tracker/known-word-matcher.ts). A dictionary
 word is known when any countable form of it is.
 
-Session rows, their details and Words Today show `wordsSeen`, the countable words in the
-session's stored lines. `tokensSeen` is the raw token counter and includes grammar.
+Every word total shown is countable words. `sessionWordsSeenSql` counts them from a
+session's stored lines, and uses its raw `tokens_seen` only when it has no lines. Lifetime
+rows and rollups save raw tokens, because they outlive their sessions, so readers swap in the
+countable words of each session still stored (`recountSavedTokens`). Expired sessions keep
+their raw count, which is about twice as high.
 
 ## Stats compaction
 

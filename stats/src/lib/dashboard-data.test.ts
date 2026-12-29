@@ -66,14 +66,13 @@ test('buildOverviewSummary aggregates tracked totals and recent windows', () => 
       totalLookupHits: 80,
       totalTokensSeen: 1000,
       totalYomitanLookupCount: 23,
+      wordsToday: 40,
       newWordsToday: 5,
       newWordsThisWeek: 20,
     },
   };
 
-  const yesterday = { ...sessions[0]!, sessionId: 2, startedAtMs: now - 86_400_000 };
-  const summary = buildOverviewSummary(overview, [...sessions, ...sessions, yesterday], now);
-  assert.equal(summary.todayWords, 80);
+  const summary = buildOverviewSummary(overview, now);
   assert.equal(summary.todayCards, 2);
   assert.equal(summary.totalTrackedCards, 9);
   assert.equal(summary.episodesToday, 2);
@@ -142,12 +141,13 @@ test('buildOverviewSummary prefers lifetime totals from hints when provided', ()
       totalLookupHits: 0,
       totalTokensSeen: 0,
       totalYomitanLookupCount: 0,
+      wordsToday: 0,
       newWordsToday: 0,
       newWordsThisWeek: 0,
     },
   };
 
-  const summary = buildOverviewSummary(overview, overview.sessions, now);
+  const summary = buildOverviewSummary(overview, now);
   assert.equal(summary.totalTrackedCards, 5);
   assert.equal(summary.allTimeMinutes, 120);
   assert.equal(summary.activeDays, 40);

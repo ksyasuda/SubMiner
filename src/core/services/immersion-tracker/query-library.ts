@@ -4,7 +4,7 @@ import {
   localEpisodeLabel,
 } from '../../../shared/library-media';
 import { libraryFileMatch } from './library-schema';
-import { countableWordSql } from './countable-words';
+import { countableWordSql, recountedWordsSql, sessionWordsSeenSql } from './countable-words';
 import type { DatabaseSync } from './sqlite';
 import type {
   AnimeAnilistEntryRow,
@@ -23,12 +23,8 @@ import type {
   StreakCalendarRow,
   WatchTimePerAnimeRow,
 } from './types';
-import {
-  ACTIVE_SESSION_METRICS_CTE,
-  fromDbTimestamp,
-  resolvedCoverBlobExpr,
-  sessionDisplayWordsExpr,
-} from './query-shared';
+import { ACTIVE_SESSION_METRICS_CTE, fromDbTimestamp, resolvedCoverBlobExpr } from './query-shared';
+import { getScopedDailyRollups } from './query-sessions';
 
 export function getAnimeLibrary(db: DatabaseSync): AnimeLibraryRow[] {
   const rows = db
@@ -81,7 +77,7 @@ export function getAnimeDetail(db: DatabaseSync, animeId: number): AnimeDetailRo
       COALESCE(lm.total_sessions, 0) AS totalSessions,
       COALESCE(lm.total_active_ms, 0) AS totalActiveMs,
       COALESCE(lm.total_cards, 0) AS totalCards,
-      COALESCE(lm.total_tokens_seen, 0) AS totalTokensSeen,
+      ${recountedWordsSql(db, 'lm.total_tokens_seen', 's')} AS totalTokensSeen,
       COALESCE(lm.total_lines_seen, 0) AS totalLinesSeen,
       COALESCE(SUM(COALESCE(asm.lookupCount, s.lookup_count, 0)), 0) AS totalLookupCount,
       COALESCE(SUM(COALESCE(asm.lookupHits, s.lookup_hits, 0)), 0) AS totalLookupHits,
@@ -127,7 +123,7 @@ export function getAnimeAnilistEntries(db: DatabaseSync, animeId: number): Anime
 }
 
 export function getAnimeEpisodes(db: DatabaseSync, animeId: number): AnimeEpisodeRow[] {
-  const wordsExpr = sessionDisplayWordsExpr('s', 'COALESCE(asm.tokensSeen, s.tokens_seen)');
+  const wordsExpr = sessionWordsSeenSql(db, 's', 'COALESCE(asm.tokensSeen, s.tokens_seen)');
   const rows = db
     .prepare(
       `
@@ -268,7 +264,7 @@ export function getMediaLibrary(db: DatabaseSync): MediaLibraryRow[] {
 }
 
 export function getMediaDetail(db: DatabaseSync, videoId: number): MediaDetailRow | null {
-  const wordsExpr = sessionDisplayWordsExpr('s', 'COALESCE(asm.tokensSeen, s.tokens_seen)');
+  const wordsExpr = sessionWordsSeenSql(db, 's', 'COALESCE(asm.tokensSeen, s.tokens_seen)');
   return db
     .prepare(
       `
@@ -290,7 +286,7 @@ export function getMediaDetail(db: DatabaseSync, videoId: number): MediaDetailRo
         ELSE COALESCE(SUM(COALESCE(asm.cardsMined, s.cards_mined, 0)), 0)
       END AS totalCards,
       CASE
-        WHEN lm.video_id IS NOT NULL THEN COALESCE(lm.total_tokens_seen, 0)
+        WHEN lm.video_id IS NOT NULL THEN ${recountedWordsSql(db, 'lm.total_tokens_seen', 's')}
         ELSE COALESCE(SUM(${wordsExpr}), 0)
       END AS totalTokensSeen,
       CASE
@@ -329,7 +325,7 @@ export function getMediaSessions(
   videoId: number,
   limit = 100,
 ): SessionSummaryQueryRow[] {
-  const wordsExpr = sessionDisplayWordsExpr('s', 'COALESCE(asm.tokensSeen, s.tokens_seen)');
+  const wordsExpr = sessionWordsSeenSql(db, 's', 'COALESCE(asm.tokensSeen, s.tokens_seen)');
   const rows = db
     .prepare(
       `
@@ -343,7 +339,8 @@ export function getMediaSessions(
       COALESCE(asm.totalWatchedMs, s.total_watched_ms, 0) AS totalWatchedMs,
       COALESCE(asm.activeWatchedMs, s.active_watched_ms, 0) AS activeWatchedMs,
       COALESCE(asm.linesSeen, s.lines_seen, 0) AS linesSeen,
-      ${wordsExpr} AS tokensSeen,
+      COALESCE(asm.tokensSeen, s.tokens_seen, 0) AS tokensSeen,
+      ${wordsExpr} AS wordsSeen,
       COALESCE(asm.cardsMined, s.cards_mined, 0) AS cardsMined,
       COALESCE(asm.lookupCount, s.lookup_count, 0) AS lookupCount,
       COALESCE(asm.lookupHits, s.lookup_hits, 0) AS lookupHits,
@@ -374,65 +371,7 @@ export function getMediaDailyRollups(
   videoId: number,
   limit = 90,
 ): ImmersionSessionRollupRow[] {
-  return db
-    .prepare(
-      `
-    WITH recent_days AS (
-      SELECT DISTINCT rollup_day
-      FROM imm_daily_rollups
-      WHERE video_id = ?
-      ORDER BY rollup_day DESC
-      LIMIT ?
-    ),
-    daily_word_counts AS (
-      SELECT
-        CAST(
-          julianday(CAST(s.started_at_ms AS REAL) / 1000, 'unixepoch', 'localtime') - 2440587.5
-          AS INTEGER
-        ) AS rollupDay,
-        s.video_id AS videoId,
-        SUM(${sessionDisplayWordsExpr('s')}) AS totalTokensSeen
-      FROM imm_sessions s
-      WHERE s.ended_at_ms IS NOT NULL
-        AND s.video_id = ?
-        AND CAST(
-            julianday(CAST(s.started_at_ms AS REAL) / 1000, 'unixepoch', 'localtime') - 2440587.5
-            AS INTEGER
-          ) >= (SELECT MIN(rollup_day) FROM recent_days)
-      GROUP BY rollupDay, s.video_id
-    )
-    SELECT
-      rollup_day AS rollupDayOrMonth,
-      video_id AS videoId,
-      total_sessions AS totalSessions,
-      total_active_min AS totalActiveMin,
-      total_lines_seen AS totalLinesSeen,
-      CASE
-        WHEN dwc.totalTokensSeen IS NOT NULL AND dwc.totalTokensSeen > total_tokens_seen THEN dwc.totalTokensSeen
-        ELSE total_tokens_seen
-      END AS totalTokensSeen,
-      total_cards AS totalCards,
-      cards_per_hour AS cardsPerHour,
-      CASE
-        WHEN total_active_min > 0 THEN (
-          CASE
-            WHEN dwc.totalTokensSeen IS NOT NULL AND dwc.totalTokensSeen > total_tokens_seen THEN dwc.totalTokensSeen
-            ELSE total_tokens_seen
-          END
-        ) * 1.0 / total_active_min
-        ELSE NULL
-      END AS tokensPerMin,
-      lookup_hit_rate AS lookupHitRate
-    FROM imm_daily_rollups
-    LEFT JOIN daily_word_counts dwc
-      ON dwc.rollupDay = rollup_day
-      AND dwc.videoId = video_id
-    WHERE video_id = ?
-    AND rollup_day IN (SELECT rollup_day FROM recent_days)
-    ORDER BY rollup_day DESC, video_id DESC
-    `,
-    )
-    .all(videoId, limit, videoId, videoId) as unknown as ImmersionSessionRollupRow[];
+  return getScopedDailyRollups(db, { videoId }, limit);
 }
 
 export function getAnimeDailyRollups(
@@ -440,64 +379,7 @@ export function getAnimeDailyRollups(
   animeId: number,
   limit = 90,
 ): ImmersionSessionRollupRow[] {
-  return db
-    .prepare(
-      `
-    WITH recent_days AS (
-      SELECT DISTINCT r.rollup_day
-      FROM imm_daily_rollups r
-      JOIN imm_videos v ON v.video_id = r.video_id
-      WHERE v.anime_id = ?
-      ORDER BY r.rollup_day DESC
-      LIMIT ?
-    ),
-    daily_word_counts AS (
-      SELECT
-        CAST(
-          julianday(CAST(s.started_at_ms AS REAL) / 1000, 'unixepoch', 'localtime') - 2440587.5
-          AS INTEGER
-        ) AS rollupDay,
-        s.video_id AS videoId,
-        SUM(${sessionDisplayWordsExpr('s')}) AS totalTokensSeen
-      FROM imm_sessions s
-      WHERE s.ended_at_ms IS NOT NULL
-        AND s.video_id IN (SELECT video_id FROM imm_videos WHERE anime_id = ?)
-        AND CAST(
-            julianday(CAST(s.started_at_ms AS REAL) / 1000, 'unixepoch', 'localtime') - 2440587.5
-            AS INTEGER
-          ) >= (SELECT MIN(rollup_day) FROM recent_days)
-      GROUP BY rollupDay, s.video_id
-    )
-    SELECT r.rollup_day AS rollupDayOrMonth, r.video_id AS videoId,
-           r.total_sessions AS totalSessions, r.total_active_min AS totalActiveMin,
-           r.total_lines_seen AS totalLinesSeen,
-           CASE
-             WHEN dwc.totalTokensSeen IS NOT NULL AND dwc.totalTokensSeen > r.total_tokens_seen THEN dwc.totalTokensSeen
-             ELSE r.total_tokens_seen
-           END AS totalTokensSeen,
-           r.total_cards AS totalCards,
-           r.cards_per_hour AS cardsPerHour,
-           CASE
-             WHEN r.total_active_min > 0 THEN (
-               CASE
-                 WHEN dwc.totalTokensSeen IS NOT NULL AND dwc.totalTokensSeen > r.total_tokens_seen THEN dwc.totalTokensSeen
-                 ELSE r.total_tokens_seen
-               END
-             ) * 1.0 / r.total_active_min
-             ELSE NULL
-           END AS tokensPerMin,
-           r.lookup_hit_rate AS lookupHitRate
-    FROM imm_daily_rollups r
-    JOIN imm_videos v ON v.video_id = r.video_id
-    LEFT JOIN daily_word_counts dwc
-      ON dwc.rollupDay = r.rollup_day
-      AND dwc.videoId = r.video_id
-    WHERE v.anime_id = ?
-    AND r.rollup_day IN (SELECT rollup_day FROM recent_days)
-    ORDER BY r.rollup_day DESC, r.video_id DESC
-    `,
-    )
-    .all(animeId, limit, animeId, animeId) as unknown as ImmersionSessionRollupRow[];
+  return getScopedDailyRollups(db, { animeId }, limit);
 }
 
 export function getAnimeCoverArt(db: DatabaseSync, animeId: number): MediaArtRow | null {
@@ -673,7 +555,7 @@ export function getEpisodeWords(db: DatabaseSync, videoId: number, limit = 50): 
 }
 
 export function getEpisodeSessions(db: DatabaseSync, videoId: number): SessionSummaryQueryRow[] {
-  const wordsExpr = sessionDisplayWordsExpr('s', 'COALESCE(asm.tokensSeen, s.tokens_seen)');
+  const wordsExpr = sessionWordsSeenSql(db, 's', 'COALESCE(asm.tokensSeen, s.tokens_seen)');
   const rows = db
     .prepare(
       `
@@ -685,7 +567,8 @@ export function getEpisodeSessions(db: DatabaseSync, videoId: number): SessionSu
       COALESCE(asm.totalWatchedMs, s.total_watched_ms, 0) AS totalWatchedMs,
       COALESCE(asm.activeWatchedMs, s.active_watched_ms, 0) AS activeWatchedMs,
       COALESCE(asm.linesSeen, s.lines_seen, 0) AS linesSeen,
-      ${wordsExpr} AS tokensSeen,
+      COALESCE(asm.tokensSeen, s.tokens_seen, 0) AS tokensSeen,
+      ${wordsExpr} AS wordsSeen,
       COALESCE(asm.cardsMined, s.cards_mined, 0) AS cardsMined,
       COALESCE(asm.lookupCount, s.lookup_count, 0) AS lookupCount,
       COALESCE(asm.lookupHits, s.lookup_hits, 0) AS lookupHits,

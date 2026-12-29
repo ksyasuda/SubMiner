@@ -86,7 +86,9 @@ Every page uses the same rules. A word is known when the subtitle overlay would 
 There are two percentages, and they answer different questions:
 
 - **Unique words** counts each dictionary word once. Titles, episodes, and Vocabulary use it to show how much of the vocabulary you know.
-- **Words seen** counts every appearance, so common words weigh more. Overview and sessions use it, and titles and episodes show it next to the unique percentage. It is closer to how much of the dialogue you know. Session rows and **Words Today** show this count too.
+- **Words seen** counts every appearance, so common words weigh more. Overview and sessions use it, and titles and episodes show it next to the unique percentage. It is closer to how much of the dialogue you know. Word totals, words per minute, and lookups per 100 words use this count on every page.
+
+Sessions that expired under a [retention](#retention) limit have no lines left to count. Totals still include them, but with every token counted, so those periods look about twice as high.
 
 A name is a word that matched the [character dictionary](/character-dictionary) while you watched, or that the tokenizer tagged as a proper noun. Older sessions only have the tokenizer's tag until you play that season again: once its character dictionary is ready, SubMiner moves its characters out of the words in those sessions. Name matching has to be on, and the season has to be matched on AniList.
 
