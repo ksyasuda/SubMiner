@@ -166,6 +166,8 @@ test('sync takes the dictionary reading of the latest sighting', () => {
       ] as const) {
         const db = new Database(dbPath);
         db.prepare('UPDATE imm_words SET headword_reading = ?').run(reading);
+        // Becoming visible through the peer's POS must not bring its older reading along.
+        if (dbPath === local) db.exec("UPDATE imm_words SET pos2 = '接尾', vocabulary_visible = 0");
         db.close();
       }
 

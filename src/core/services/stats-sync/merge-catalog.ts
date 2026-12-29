@@ -566,18 +566,11 @@ export class LexiconResolver {
         this.local
           .query(
             `UPDATE imm_words
-             SET headword_reading = COALESCE(NULLIF(?, ''), headword_reading), part_of_speech = ?, pos1 = ?, pos2 = ?, pos3 = ?,
+             SET part_of_speech = ?, pos1 = ?, pos2 = ?, pos3 = ?,
                  vocabulary_visible = 1
              WHERE id = ? AND vocabulary_visible = 0`,
           )
-          .run(
-            row.headword_reading,
-            row.part_of_speech,
-            row.pos1,
-            row.pos2,
-            row.pos3,
-            entry.localId,
-          );
+          .run(row.part_of_speech, row.pos1, row.pos2, row.pos3, entry.localId);
       }
     } else {
       const frequency = this.adoptedFrequency(
