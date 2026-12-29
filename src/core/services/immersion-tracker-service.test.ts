@@ -1112,6 +1112,45 @@ test('recordYomitanLookup persists a dedicated lookup counter without changing a
   }
 });
 
+test('moveCharacterNames covers lines still waiting to be written', async () => {
+  const dbPath = makeDbPath();
+  let tracker: ImmersionTrackerService | null = null;
+
+  try {
+    const Ctor = await loadTrackerCtor();
+    tracker = new Ctor({ dbPath });
+    tracker.handleMediaChange('/tmp/K-ON S01E01.mkv', 'Episode 1');
+    await waitForPendingAnimeMetadata(tracker);
+    const privateApi = tracker as unknown as {
+      db: DatabaseSync;
+      flushTelemetry: (force?: boolean) => void;
+      flushNow: () => void;
+    };
+    privateApi.flushTelemetry(true);
+    privateApi.flushNow();
+    privateApi.db.exec('UPDATE imm_anime SET anilist_id = 5680');
+
+    tracker.recordSubtitleLine('唯', 0, 1, [
+      makeMergedToken({
+        surface: '唯',
+        headword: '唯',
+        reading: 'ゆい',
+        partOfSpeech: PartOfSpeech.noun,
+        pos1: '名詞',
+        pos2: '一般',
+      }),
+    ]);
+
+    assert.equal(await tracker.moveCharacterNames(5680, [{ term: '唯', reading: 'ゆい' }]), 1);
+    assert.deepEqual(privateApi.db.prepare('SELECT word, is_name FROM imm_words').all(), [
+      { word: '唯', is_name: 1 },
+    ]);
+  } finally {
+    tracker?.destroy();
+    cleanupDbPath(dbPath);
+  }
+});
+
 test('recordSubtitleLine persists counted allowed tokenized vocabulary rows and subtitle-line occurrences', async () => {
   const dbPath = makeDbPath();
   let tracker: ImmersionTrackerService | null = null;

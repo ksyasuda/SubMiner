@@ -344,6 +344,25 @@ for (const { name, row, visible } of [
   });
 }
 
+test('a word moved into a hidden name row stays listed', () => {
+  withDb((db) => {
+    const { animeId } = recordLine(db, 'Show', [
+      seen('ああ', 'ああ', 1, { isName: true, pos2: '固有名詞|一般' }),
+      seen('ああ', 'ああ', 2),
+    ]);
+    db.prepare('UPDATE imm_anime SET anilist_id = 1 WHERE anime_id = ?').run(animeId);
+    const names = () =>
+      getDictionaryWordPage(db, null, wordQuery)
+        .rows.filter((row) => row.isName)
+        .map((row) => row.seen);
+    assert.deepEqual(names(), []);
+
+    moveCharacterNames(db, 1, [{ term: 'ああ', reading: 'ああ' }]);
+
+    assert.deepEqual(names(), [3]);
+  });
+});
+
 test('a character name is vocabulary whatever MeCab tagged it as', () => {
   const kaguya = { word: 'かぐや', headword: 'かぐや', reading: 'かぐや', pos1: '動詞|助詞' };
   assert.equal(isVocabularyStatsRowVisible({ ...kaguya, isName: 1 }), true);
@@ -361,6 +380,7 @@ test('stored words match Anki by the overlay rules', () => {
       '3': [{ word: '猫', reading: 'ねこ' }],
       '4': [{ word: '警告', reading: 'けいこく' }],
       '5': [{ word: 'かえって', reading: 'かえって' }],
+      '6': [{ word: 'ください', reading: 'ください' }],
     },
   };
   const word = (surface: string, headword: string, reading: string, headwordReading: string) => ({
@@ -376,6 +396,8 @@ test('stored words match Anki by the overlay rules', () => {
   assert.equal(isKnown(word('床', '床', '', '')), true, 'an old row without a reading');
   assert.equal(isKnown(word('食べた', '食べる', 'たべた', 'たべる')), true, 'mined in kana');
   assert.equal(isKnown(word('帰って', '帰る', 'かえって', 'かえる')), false, 'sounds like another');
+  assert.equal(isKnown(word('帰って', '帰る', 'かえって', '')), false, 'an old inflected row');
+  assert.equal(isKnown(word('ください', '下さい', 'ください', '')), true, 'an old kana spelling');
   assert.equal(isKnown(word('ネコ', 'ネコ', 'ネコ', 'ネコ')), true, 'seen in kana');
   assert.equal(isKnown(word('渓谷', '渓谷', 'けいこく', 'けいこく')), false, 'same reading only');
 

@@ -97,7 +97,7 @@ export function createCharacterNameCandidateLookup(deps: {
   now?: () => number;
 }): {
   get: (mediaId?: number | null) => CharacterNameCandidateSet | null;
-  /** Waits for the current rebuild, then returns the show's names with their readings. */
+  /** Returns the show's names with their readings, as they are on disk now. */
   loadNames: (mediaId: number) => Promise<readonly CharacterName[]>;
   invalidate: () => void;
 } {
@@ -175,6 +175,9 @@ export function createCharacterNameCandidateLookup(deps: {
       };
     },
     async loadNames(mediaId: number): Promise<readonly CharacterName[]> {
+      // A rebuild already running may have read the files before the last sync wrote them.
+      await refreshInFlight;
+      lastSignatureCheckAtMs = 0;
       refreshIfNeeded();
       await refreshInFlight;
       return namesByMediaId.get(mediaId)?.names ?? [];

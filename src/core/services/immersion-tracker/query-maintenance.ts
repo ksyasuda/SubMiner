@@ -169,9 +169,14 @@ async function maybeResolveLegacyVocabularyPos(
 
   const resolved = await options.resolveLegacyPos(row);
   if (resolved) {
+    const headword = normalizePosField(resolved.headword) || normalizePosField(row.word);
+    // The recorded reading comes from the subtitle line. The resolver only sees the word
+    // alone, so it would guess あく for a 開く that was read ひらく.
+    const recordedReading =
+      row.word === headword && row.headword === headword ? row.headword_reading : '';
     return {
-      headword: normalizePosField(resolved.headword) || normalizePosField(row.word),
-      reading: normalizePosField(resolved.reading),
+      headword,
+      reading: recordedReading || normalizePosField(resolved.reading),
       hasPosMetadata: true,
       partOfSpeech: deriveStoredPartOfSpeech({
         partOfSpeech: resolved.partOfSpeech,

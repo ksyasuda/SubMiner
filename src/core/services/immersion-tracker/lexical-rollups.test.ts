@@ -578,6 +578,35 @@ test('cleanupVocabularyStats keeps a kana word whose dictionary reading was neve
   }
 });
 
+test('cleanupVocabularyStats keeps the reading recorded from the subtitle line', async () => {
+  const dbPath = makeDbPath();
+  const db = new Database(dbPath);
+  try {
+    ensureSchema(db);
+    const word = {
+      headword: '開く',
+      word: '開く',
+      reading: 'ひらく',
+      partOfSpeech: 'verb',
+      pos1: '動詞',
+      pos2: '自立',
+    };
+    const id = insertWord(db, word, 1_700_000_000);
+    db.prepare("UPDATE imm_words SET headword_reading = 'ひらく' WHERE id = ?").run(id);
+
+    await cleanupVocabularyStats(db, {
+      resolveLegacyPos: async () => ({ ...word, reading: 'あく', pos3: '' }),
+    });
+
+    assert.deepEqual(db.prepare('SELECT reading, headword_reading FROM imm_words').all(), [
+      { reading: 'ひらく', headword_reading: 'ひらく' },
+    ]);
+  } finally {
+    db.close();
+    fs.rmSync(path.dirname(dbPath), { recursive: true, force: true });
+  }
+});
+
 test('cleanupVocabularyStats removes excluded merged duplicates from vocabulary and rollups', async () => {
   const dbPath = makeDbPath();
   const db = new Database(dbPath);

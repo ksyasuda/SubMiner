@@ -848,9 +848,15 @@ export class ImmersionTrackerService {
     await this.retryTransaction(() => replaceStatsExcludedWords(this.db, words));
   }
 
-  /** Fixes older sessions of a show once its character dictionary is ready. */
+  /**
+   * Fixes older sessions of a show once its character dictionary is ready. Lines played
+   * before then may still be queued, so they are written first.
+   */
   async moveCharacterNames(anilistId: number, names: readonly CharacterName[]): Promise<number> {
-    return this.waitForWriter(() => moveCharacterNames(this.db, anilistId, names));
+    return this.retryTransaction(() => {
+      this.requireWriteQueueDrained('moving character names');
+      return immediateTransaction(this.db, () => moveCharacterNames(this.db, anilistId, names));
+    });
   }
 
   async cleanupVocabularyStats(): Promise<VocabularyCleanupSummary> {

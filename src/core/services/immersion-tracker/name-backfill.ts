@@ -59,7 +59,9 @@ export function moveCharacterNames(
     return key !== null && keys.has(key);
   });
 
-  // A name match stores the matched text as its own dictionary form.
+  // A name match stores the matched text as its own dictionary form. A hidden name row
+  // takes a listed word's tags, as when recording a sighting, so the word stays listed.
+  const adoptTags = '(imm_words.vocabulary_visible = 0 AND excluded.vocabulary_visible = 1)';
   const addName = db.prepare(`
     INSERT INTO imm_words(
       headword, word, reading, headword_reading, is_name, part_of_speech, pos1, pos2, pos3,
@@ -68,7 +70,11 @@ export function moveCharacterNames(
     ON CONFLICT(headword, word, reading, is_name) DO UPDATE SET
       frequency = COALESCE(frequency, 0) + excluded.frequency,
       first_seen = MIN(COALESCE(first_seen, excluded.first_seen), excluded.first_seen),
-      last_seen = MAX(COALESCE(last_seen, excluded.last_seen), excluded.last_seen)
+      last_seen = MAX(COALESCE(last_seen, excluded.last_seen), excluded.last_seen),
+      ${['part_of_speech', 'pos1', 'pos2', 'pos3']
+        .map((tag) => `${tag} = CASE WHEN ${adoptTags} THEN excluded.${tag} ELSE ${tag} END,`)
+        .join('\n      ')}
+      vocabulary_visible = MAX(vocabulary_visible, excluded.vocabulary_visible)
     RETURNING id
   `);
   const scope = `word_id = ? AND line_id IN (SELECT sl.line_id FROM imm_subtitle_lines sl WHERE ${inShow})`;

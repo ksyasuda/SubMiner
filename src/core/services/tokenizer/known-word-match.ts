@@ -77,10 +77,16 @@ export function getKnownWordLookups(
   // Words mined in kana (token 大体, mined word だいたい; token 食べた, mined
   // word たべる). The reading must only match mined word texts: the cache's
   // reading-only index would let any kanji token match an unrelated note that
-  // shares its reading (渓谷/けいこく vs a mined 警告/けいこく). The surface's own
-  // reading is only for tokens without a dictionary-form one, since an inflected
-  // form can spell another word (帰って vs a mined かえって).
-  const kanaReading = matchReading ?? resolveCompleteTokenReading(token);
+  // shares its reading (渓谷/けいこく vs a mined 警告/けいこく). Without a
+  // dictionary-form reading, the surface's own counts only if it can also be read
+  // for the headword (ください for 下さい): an inflected form can spell another
+  // word (帰って vs a mined かえって).
+  const surfaceReading = resolveCompleteTokenReading(token);
+  const kanaReading =
+    matchReading ??
+    (surfaceReading && isCompleteReadingForSurface(token.headword, surfaceReading)
+      ? surfaceReading
+      : undefined);
   if (kanaReading && kanaReading !== text.trim()) {
     lookups.push({ text: kanaReading, options: { allowReadingOnlyMatch: false } });
   }

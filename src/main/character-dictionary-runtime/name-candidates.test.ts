@@ -147,6 +147,44 @@ test('invalidate picks up a snapshot change within the recheck interval and chan
   });
 });
 
+test('loadNames returns the synced names when an older rebuild is still running', async () => {
+  await withTempDir(async (dir) => {
+    writeSnapshot(dir, 1, [['ミナト', 'みなと']]);
+    const lookup = createCharacterNameCandidateLookup({ outputDir: dir });
+
+    // Hold the first rebuild after it has read the old file, until the sync is done.
+    const { readFile } = fs.promises;
+    let finishSync = () => {};
+    const synced = new Promise<void>((resolve) => (finishSync = resolve));
+    let markOldFileRead = () => {};
+    const oldFileRead = new Promise<void>((resolve) => (markOldFileRead = resolve));
+    fs.promises.readFile = (async (...args: Parameters<typeof readFile>) => {
+      const content = await readFile(...args);
+      markOldFileRead();
+      await synced;
+      return content;
+    }) as typeof readFile;
+    try {
+      lookup.get(1);
+      await oldFileRead;
+      writeSnapshot(dir, 1, [
+        ['ミナト', 'みなと'],
+        ['アクア', 'あくあ'],
+      ]);
+      lookup.invalidate();
+      const names = lookup.loadNames(1);
+      finishSync();
+
+      assert.deepEqual(
+        (await names).map((name) => name.term),
+        ['ミナト', 'アクア'],
+      );
+    } finally {
+      fs.promises.readFile = readFile;
+    }
+  });
+});
+
 // The lookup runs once per subtitle line, so it must not stat the snapshot
 // directory every call. Asserted behaviorally: an unannounced on-disk change is
 // invisible until the recheck interval elapses, which can only be true if the
