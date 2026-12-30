@@ -2,6 +2,7 @@ import { isLogFileEnabled } from '../../shared/log-files';
 import { canConnectSocket } from '../../shared/socket-probe';
 import { buildMpvLaunchModeArgs } from '../../shared/mpv-launch-mode';
 import { buildMpvMsgLevel } from '../../shared/mpv-logging-args';
+import { buildMpvYtdlPathArgs } from '../../shared/mpv-ytdl-args';
 import { buildSubminerPluginRuntimeScriptOptParts } from '../../shared/subminer-plugin-script-opts';
 import type { MpvLaunchMode } from '../../types/config';
 import type { SubminerPluginRuntimeScriptOptConfig } from '../../shared/subminer-plugin-script-opts';
@@ -234,7 +235,7 @@ export async function launchWindowsMpv(
     const inputIpcServer = resolveWindowsMpvInputIpcServer(extraArgs);
     const launchArgs = buildWindowsMpvLaunchArgs(
       targets,
-      extraArgs,
+      [...buildMpvYtdlPathArgs(deps.getEnv('SUBMINER_YTDLP_BIN'), 'win32'), ...extraArgs],
       binaryPath,
       runtimePluginEntrypointPath,
       launchMode,

@@ -9,7 +9,7 @@ Play a YouTube URL and SubMiner downloads its Japanese subtitles and loads them 
 
 ## Setup
 
-Install [yt-dlp](https://github.com/yt-dlp/yt-dlp) and make sure it is on your `PATH`. If it is somewhere else, set `SUBMINER_YTDLP_BIN` to the full path of the binary.
+Install [yt-dlp](https://github.com/yt-dlp/yt-dlp) and make sure it is on your `PATH`. If it is somewhere else, set `SUBMINER_YTDLP_BIN` to the full path of the binary. SubMiner also passes that path to every mpv it starts. If you start mpv yourself, yt-dlp must be on your `PATH`.
 
 ## Usage
 

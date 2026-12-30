@@ -341,6 +341,25 @@ test('launchWindowsMpv spawns the resolved mpv with the bundled plugin and targe
   assert.match(logs[0] ?? '', /installedPlugin=none/);
 });
 
+test('launchWindowsMpv points mpv at SUBMINER_YTDLP_BIN after its script opts', async () => {
+  let args: string[] = [];
+  await launch(
+    createResolvedDeps({
+      getEnv: (name) =>
+        ({ SUBMINER_MPV_PATH: MPV_PATH, SUBMINER_YTDLP_BIN: 'D:\\tools\\yt-dlp.exe' })[name],
+      spawnDetached: async (_command, spawnedArgs) => {
+        args = spawnedArgs;
+      },
+    }),
+  );
+
+  // `--script-opts=` replaces the whole list, so the append only survives after it.
+  const appended = args.indexOf(
+    '--script-opts-append=ytdl_hook-ytdl_path=D:\\tools\\yt-dlp.exe;yt-dlp',
+  );
+  assert.ok(appended > args.findIndex((arg) => arg.startsWith('--script-opts=')));
+});
+
 test('launchWindowsMpv forwards runtime logging config to mpv and plugin', async () => {
   let spawned: { args: string[]; env?: NodeJS.ProcessEnv } | null = null;
   const result = await launch(

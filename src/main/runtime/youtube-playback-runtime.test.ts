@@ -8,7 +8,6 @@ import {
 function makeRuntime(overrides: Partial<YoutubePlaybackRuntimeDeps> = {}) {
   return createYoutubePlaybackRuntime({
     platform: 'linux',
-    directPlaybackFormat: 'best',
     mpvYtdlFormat: 'bestvideo+bestaudio',
     autoLaunchTimeoutMs: 2_000,
     connectTimeoutMs: 1_000,
@@ -17,9 +16,6 @@ function makeRuntime(overrides: Partial<YoutubePlaybackRuntimeDeps> = {}) {
     invalidatePendingAutoplayReadyFallbacks: () => {},
     setAppOwnedFlowInFlight: () => {},
     ensureYoutubePlaybackRuntimeReady: async () => {},
-    resolveYoutubePlaybackUrl: async () => {
-      throw new Error('only windows resolves direct playback urls');
-    },
     launchWindowsMpv: async () => ({ ok: false }),
     waitForYoutubeMpvConnected: async () => true,
     prepareYoutubePlaybackInMpv: async () => true,
@@ -65,62 +61,34 @@ test('youtube playback runtime releases flow ownership and arms quit-on-disconne
   assert.equal(runtime.getQuitOnDisconnectArmed(), true);
 });
 
-test('youtube playback runtime resolves the socket path lazily for windows startup', async () => {
+test('youtube playback runtime starts windows mpv with the page url and current socket path', async () => {
+  const url = 'https://www.youtube.com/watch?v=abcdefghijk';
   let socketPath = '/tmp/initial.sock';
-  const launchArgs: string[][] = [];
-  const prepared: Array<{ url: string; sourceUrl: string }> = [];
+  const launches: Array<{ url: string; args: string[] }> = [];
+  const prepared: string[] = [];
 
   const runtime = makeRuntime({
     platform: 'win32',
     getSocketPath: () => socketPath,
     getMpvConnected: () => false,
-    resolveYoutubePlaybackUrl: async () => 'https://example.com/direct',
-    launchWindowsMpv: async (_playbackUrl, args) => {
-      launchArgs.push(args);
-      return { ok: true, mpvPath: '/usr/bin/mpv' };
+    launchWindowsMpv: async (playbackUrl, args) => {
+      launches.push({ url: playbackUrl, args });
+      return { ok: true, mpvPath: 'C:\\mpv\\mpv.exe' };
     },
     prepareYoutubePlaybackInMpv: async (request) => {
-      prepared.push(request);
+      prepared.push(request.url);
       return true;
     },
   });
 
   socketPath = '/tmp/updated.sock';
-  await runtime.runYoutubePlaybackFlow({ url: 'https://youtu.be/demo', source: 'initial' });
+  await runtime.runYoutubePlaybackFlow({ url, source: 'initial' });
 
-  assert.ok(launchArgs[0]?.includes('--input-ipc-server=/tmp/updated.sock'));
-  // The page URL rides along so prepare can swap a queued entry for the direct stream in place.
-  assert.deepEqual(prepared, [
-    { url: 'https://example.com/direct', sourceUrl: 'https://youtu.be/demo' },
-  ]);
-});
-
-test('youtube playback runtime maps resolved windows streams back to their page urls', async () => {
-  const streamFor = (url: string) =>
-    `https://rr1---sn.example.googlevideo.com/videoplayback?src=${encodeURIComponent(url)}`;
-  const firstUrl = 'https://www.youtube.com/watch?v=abcdefghijk';
-  const secondUrl = 'https://www.youtube.com/watch?v=bcdefghijkl';
-  const runtime = makeRuntime({
-    platform: 'win32',
-    directPlaybackFormat: 'b',
-    resolveYoutubePlaybackUrl: async (url) => streamFor(url),
-    // The second video never loads, so the first stream keeps playing.
-    prepareYoutubePlaybackInMpv: async ({ url }) => url === streamFor(firstUrl),
-  });
-
-  assert.equal(runtime.getYoutubeSourceUrlForStream(streamFor(firstUrl)), null);
-  await runtime.runYoutubePlaybackFlow({ url: firstUrl, source: 'second-instance' });
-  await runtime
-    .runYoutubePlaybackFlow({ url: secondUrl, source: 'second-instance' })
-    .catch(() => {});
-
-  assert.equal(runtime.getYoutubeSourceUrlForStream(streamFor(firstUrl)), firstUrl);
-  assert.equal(runtime.getYoutubeSourceUrlForStream(streamFor(secondUrl)), secondUrl);
-  assert.equal(
-    runtime.getYoutubeSourceUrlForStream('https://rr2---sn.example.googlevideo.com/other'),
-    null,
-  );
-  assert.equal(runtime.getYoutubeSourceUrlForStream('/video/episode.mkv'), null);
+  assert.equal(launches.length, 1);
+  assert.equal(launches[0]?.url, url);
+  assert.ok(launches[0]?.args.includes('--input-ipc-server=/tmp/updated.sock'));
+  assert.ok(launches[0]?.args.includes('--ytdl-format=bestvideo+bestaudio'));
+  assert.deepEqual(prepared, [url]);
 });
 
 test('youtube playback runtime starts media cache without blocking the subtitle flow', async () => {

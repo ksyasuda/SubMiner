@@ -3,7 +3,7 @@
 # Playback lifecycle
 
 Status: active
-Last verified: 2026-12-21
+Last verified: 2026-12-29
 Owner: Kyle Yasuda
 Read when: tracing the launcher handoff, app lifecycle, or subtitle prefetch
 
@@ -57,6 +57,14 @@ The sockets in this flow are described in [IPC + runtime contracts](../../docs-s
 4. `startupWarmups` controls MeCab, the selected dictionary backend and subtitle dictionaries. `jellyfin.castingMode` controls discovery at startup and sign-in. Both `discovery` and `auto` start a remote session, and only `auto` selects it in Home. The tray overrides discovery for the current process. Discord, AniList, and the Anki proxy have separate settings.
 5. The playback assembly routes mpv property changes to the subtitle pipeline. `SubtitleProcessingController` normalizes, tokenizes, and merges text for the renderer. See [overlay priming](./subtitle-overlay-priming.md) when the overlay opens on an existing cue.
 6. On quit, unload plugins before their dependencies. Cleanup closes windows, shortcuts, watchers, sockets, and integration services and flushes immersion writes to SQLite.
+
+## YouTube playback
+
+mpv loads the YouTube page URL on every platform and resolves streams through its own ytdl hook.
+Do not resolve the stream first. YouTube's combined audio and video stream is usually 360p, some
+are refused with a 403, and stats, the media cache and the subtitle picker identify the video by
+mpv's path. [`buildMpvYtdlPathArgs`](../../src/shared/mpv-ytdl-args.ts) passes
+`SUBMINER_YTDLP_BIN` to each mpv SubMiner starts, because mpv does not read it.
 
 ## Jellyfin playlist handoff
 
