@@ -289,6 +289,20 @@ export class FieldGroupingMergeCollaborator {
     return matches || [];
   }
 
+  /**
+   * Joins a merged picture field: images first, because templates pair them with scenes by position,
+   * then whatever else the original fields held, such as a caption.
+   */
+  private joinPictureContent(images: string[], sources: string[]): string {
+    const captions = sources
+      .map((value) => value.replace(/<img\b[^>]*>/gi, '').trim())
+      .filter((rest) => {
+        const { media, text } = extractContentParts(rest);
+        return media.length > 0 || text.length > 0;
+      });
+    return images.join('') + captions.join('<br>');
+  }
+
   private ensureImageGroupId(imageTag: string, groupId: number): string {
     if (!imageTag) return '';
     if (/data-group-id=/i.test(imageTag)) {
@@ -520,8 +534,7 @@ export class FieldGroupingMergeCollaborator {
   ): string {
     if (this.isPictureField(fieldName)) {
       const tags = [...this.extractImageTags(existingValue), ...this.extractImageTags(newValue)];
-      if (tags.length === 0) return existingValue || newValue;
-      return tags.join('');
+      return this.joinPictureContent(tags, [existingValue, newValue]) || existingValue || newValue;
     }
 
     if (this.isSentenceAudioField(fieldName)) {
@@ -563,12 +576,12 @@ export class FieldGroupingMergeCollaborator {
       if (this.isPictureField(fieldName)) {
         const keepEntries = this.parsePictureEntries(existingValue, keepGroupId);
         const sourceEntries = this.parsePictureEntries(newValue, sourceGroupId);
-        if (keepEntries.length === 0 && sourceEntries.length === 0) {
-          return existingValue || newValue;
-        }
-        return this.sortEntriesByGroupIdDescending([...keepEntries, ...sourceEntries])
-          .map((entry) => entry.tag)
-          .join('');
+        const tags = this.sortEntriesByGroupIdDescending([...keepEntries, ...sourceEntries]).map(
+          (entry) => entry.tag,
+        );
+        return (
+          this.joinPictureContent(tags, [existingValue, newValue]) || existingValue || newValue
+        );
       }
 
       const keepEntries = this.parseStrictEntries(existingValue, keepGroupId, fieldName);

@@ -591,24 +591,68 @@ for (const fieldGroupingProvider of ['kiku', 'senren'] as const) {
       'SentenceAudio',
       'Picture',
     ]);
-    // Picture merging keeps only images, so other content in that field would vanish.
-    assert.deepEqual(
-      await findUnmerged(
-        { Sentence: 'old', Picture: '<img src="old.png">' },
-        { Sentence: 'new', Picture: '<img src="new.png">caption' },
-      ),
-      ['Picture'],
-    );
     // A caption that also appears in a kept file name is still lost.
+    const { collaborator } = createCollaborator({ fieldGroupingProvider });
     assert.deepEqual(
-      await findUnmerged(
-        { Sentence: 'old', Picture: '<img src="old.png">' },
-        { Sentence: 'new', Picture: '<img src="caption.png">caption' },
+      collaborator.findUnmergedFields(
+        makeNote(1, { Picture: '' }),
+        makeNote(2, { Picture: '<img src="caption.png">caption' }),
+        { Picture: '<img src="caption.png">' },
       ),
       ['Picture'],
     );
   });
 }
+
+test('picture merges keep captions from both notes after the images', async () => {
+  const mergePicture = async (
+    fieldGroupingProvider: 'kiku' | 'senren',
+    keep: string,
+    source: string,
+    imageValue?: string,
+  ) => {
+    const { collaborator } = createCollaborator({
+      fieldGroupingProvider,
+      generatedMedia: { imageField: 'Picture', imageValue },
+    });
+    const merged = await collaborator.computeFieldGroupingMergedFields(
+      1,
+      2,
+      makeNote(1, { Picture: keep }),
+      makeNote(2, { Picture: source }),
+      true,
+    );
+    return merged.Picture;
+  };
+  const kiku = '<img data-group-id="2" src="new.png"><img data-group-id="1" src="old.png">';
+  const senren = '<img src="old.png"><img src="new.png">';
+
+  for (const [provider, images] of [
+    ['kiku', kiku],
+    ['senren', senren],
+  ] as const) {
+    const old = '<img src="old.png">My caption';
+    assert.equal(
+      await mergePicture(provider, old, '<img src="new.png"><br>'),
+      `${images}My caption`,
+    );
+    assert.equal(
+      await mergePicture(provider, old, '<img src="new.png"><i>new</i>'),
+      `${images}My caption<br><i>new</i>`,
+    );
+  }
+
+  // Merging again keeps images in front and the caption once.
+  assert.equal(
+    await mergePicture('senren', `${senren}My caption`, '<img src="third.png">'),
+    `${senren}<img src="third.png">My caption`,
+  );
+  // An image generated for a note whose picture field holds only text.
+  assert.equal(
+    await mergePicture('kiku', 'My caption', '', '<img src="generated.png">'),
+    '<img data-group-id="2" src="generated.png">My caption',
+  );
+});
 
 test('findUnmergedFields covers a configured audio field that grouping does not merge', () => {
   const { collaborator } = createCollaborator({
