@@ -97,7 +97,6 @@ export function composeJellyfinRemoteHandlers(
   const handleFailed = createHandleFailedJellyfinPlaybackHandler({
     getActivePlayback: options.getActivePlayback,
     clearActivePlayback: options.clearActivePlayback,
-    getMpvClient: options.getMpvClient,
     reportTracker,
     onPlaybackFailed: options.onPlaybackFailed,
     logDebug: options.logDebug,
@@ -119,8 +118,8 @@ export function composeJellyfinRemoteHandlers(
     reportJellyfinRemoteProgress,
     reportJellyfinRemoteStopped,
     reportJellyfinPlaybackSuperseded,
-    handleJellyfinPlaybackFailed: (error) => {
-      const report = handleFailed(error);
+    handleJellyfinPlaybackFailed: (error, playlistEntryId) => {
+      const report = handleFailed(error, playlistEntryId);
       transitionReportTracker.track(report, null);
       return report;
     },

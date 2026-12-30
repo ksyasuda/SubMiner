@@ -18,6 +18,8 @@ export type ActiveJellyfinRemotePlaybackState = {
   subtitleStreamIndex?: number | null;
   playMethod: 'DirectPlay' | 'Transcode';
   loadedMediaPath?: string | null;
+  /** mpv's id for this playback's playlist entry, once mpv has started opening it. */
+  playlistEntryId?: number | null;
   stopReportsAfterMs?: number;
   lastKnownPositionSeconds?: number;
   title?: string;

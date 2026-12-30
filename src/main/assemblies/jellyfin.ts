@@ -30,6 +30,7 @@ import {
   mergeJellyfinRecentServers,
   parseJellyfinSetupSubmissionUrl,
   persistJellyfinAuthSession,
+  createJellyfinPlaylistEntryTracker,
   markJellyfinRemotePlaybackLoaded,
   type ActiveJellyfinRemotePlaybackState,
 } from '../runtime/domains/jellyfin';
@@ -131,6 +132,9 @@ export function createJellyfinAssembly(deps: JellyfinAssemblyDeps) {
   let jellyfinPlayQuitOnDisconnectArmed = false;
   const discovery = createJellyfinTrayDiscovery(getJellyfinTrayDiscoveryDeps);
   let activeJellyfinRemotePlayback: ActiveJellyfinRemotePlaybackState | null = null;
+  const jellyfinPlaylistEntryTracker = createJellyfinPlaylistEntryTracker(
+    () => activeJellyfinRemotePlayback,
+  );
   let jellyfinRemoteLastProgressAtMs = 0;
   let jellyfinMpvAutoLaunchInFlight: Promise<boolean> | null = null;
 
@@ -540,9 +544,12 @@ export function createJellyfinAssembly(deps: JellyfinAssemblyDeps) {
      * playlist, otherwise marks the active playback loaded. Must run before the immersion sync.
      */
     handleMediaPathLoaded: (path: string) => {
-      if (playJellyfinItemInMpv.adoptQueuedEpisode(path)) return;
-      markJellyfinRemotePlaybackLoaded(activeJellyfinRemotePlayback, path);
+      if (!playJellyfinItemInMpv.adoptQueuedEpisode(path)) {
+        markJellyfinRemotePlaybackLoaded(activeJellyfinRemotePlayback, path);
+      }
+      jellyfinPlaylistEntryTracker.handlePathLoaded();
     },
+    handleMediaLoadStarted: jellyfinPlaylistEntryTracker.handleLoadStarted,
     handleMediaLoadFailed: handleJellyfinPlaybackFailed,
     handlePlaybackTimePos: () => playJellyfinItemInMpv.handlePlaybackTimePos(),
     getQuitOnDisconnectArmed: () => jellyfinPlayQuitOnDisconnectArmed,

@@ -83,7 +83,8 @@ export function createMpvMainEventBindingDeps(deps: {
   syncImmersionMediaState: () => void;
   signalAutoplayReadyIfWarm?: (path: string) => void;
   handleJellyfinMediaPathLoaded?: (path: string) => void;
-  onMediaLoadFailed?: (error: string | null) => void;
+  onMediaLoadStarted?: (playlistEntryId: number | null) => void;
+  onMediaLoadFailed?: (error: string | null, playlistEntryId: number | null) => void;
   scheduleCharacterDictionarySync?: () => void;
   getCharacterDictionarySyncTarget?: () => string | null;
   updateCurrentMediaTitle: (title: string) => void;
@@ -332,7 +333,10 @@ export function createMpvMainEventBindingDeps(deps: {
     syncImmersionMediaState: () => deps.syncImmersionMediaState(),
     signalAutoplayReadyIfWarm: (path: string) => deps.signalAutoplayReadyIfWarm?.(path),
     handleJellyfinMediaPathLoaded: (path: string) => deps.handleJellyfinMediaPathLoaded?.(path),
-    onMediaLoadFailed: (error: string | null) => deps.onMediaLoadFailed?.(error),
+    onMediaLoadStarted: (playlistEntryId: number | null) =>
+      deps.onMediaLoadStarted?.(playlistEntryId),
+    onMediaLoadFailed: (error: string | null, playlistEntryId: number | null) =>
+      deps.onMediaLoadFailed?.(error, playlistEntryId),
     scheduleCharacterDictionarySync: () => deps.scheduleCharacterDictionarySync?.(),
     getCharacterDictionarySyncTarget: () => deps.getCharacterDictionarySyncTarget?.() ?? null,
     updateCurrentMediaTitle: (title: string) => deps.updateCurrentMediaTitle(title),

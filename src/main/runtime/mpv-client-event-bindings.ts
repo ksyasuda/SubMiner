@@ -10,6 +10,7 @@ type MpvBindingEventName =
   | 'subtitle-track-list-change'
   | 'subtitle-timing'
   | 'media-path-change'
+  | 'start-file'
   | 'end-file'
   | 'media-title-change'
   | 'time-pos-change'
@@ -98,6 +99,7 @@ export function createBindMpvClientEventHandlers(deps: {
   onSubtitleTrackListChange: (payload: { trackList: unknown[] | null }) => void;
   onSubtitleTiming: (payload: { text: string; start: number; end: number }) => void;
   onMediaPathChange: (payload: { path: string | null }) => void;
+  onStartFile: (payload: { playlistEntryId: number | null }) => void;
   onEndFile: (payload: MpvEndFileEvent) => void;
   onMediaTitleChange: (payload: { title: string | null }) => void;
   onTimePosChange: (payload: { time: number }) => void;
@@ -117,6 +119,7 @@ export function createBindMpvClientEventHandlers(deps: {
     mpvClient.on('subtitle-track-list-change', deps.onSubtitleTrackListChange);
     mpvClient.on('subtitle-timing', deps.onSubtitleTiming);
     mpvClient.on('media-path-change', deps.onMediaPathChange);
+    mpvClient.on('start-file', deps.onStartFile);
     mpvClient.on('end-file', deps.onEndFile);
     mpvClient.on('media-title-change', deps.onMediaTitleChange);
     mpvClient.on('time-pos-change', deps.onTimePosChange);

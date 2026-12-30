@@ -162,6 +162,7 @@ export interface PlaybackAssemblyDeps {
     | 'reportJellyfinRemoteProgress'
     | 'getActivePlayback'
     | 'handleMediaPathLoaded'
+    | 'handleMediaLoadStarted'
     | 'handleMediaLoadFailed'
     | 'handleTrackListChange'
     | 'handlePlaybackTimePos'
@@ -842,8 +843,11 @@ export function createPlaybackAssembly(deps: PlaybackAssemblyDeps) {
       handleJellyfinMediaPathLoaded: (path) => {
         jellyfin.handleMediaPathLoaded(path);
       },
-      onMediaLoadFailed: (error) => {
-        void jellyfin.handleMediaLoadFailed(error);
+      onMediaLoadStarted: (playlistEntryId) => {
+        jellyfin.handleMediaLoadStarted(playlistEntryId);
+      },
+      onMediaLoadFailed: (error, playlistEntryId) => {
+        void jellyfin.handleMediaLoadFailed(error, playlistEntryId);
       },
       scheduleCharacterDictionarySync: () => {
         if (

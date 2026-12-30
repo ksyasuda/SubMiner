@@ -24,11 +24,15 @@ export type MpvEndFileReason = PluginMpvEventMap['end-file']['reason'];
 /** mpv's `end-file` event: why the current file stopped, and mpv's error text when it failed. */
 export type MpvEndFileEvent = PluginMpvEventMap['end-file'];
 
+function parsePlaylistEntryId(msg: MpvMessage): number | null {
+  return typeof msg.playlist_entry_id === 'number' ? msg.playlist_entry_id : null;
+}
+
 function parseEndFileEvent(msg: MpvMessage): MpvEndFileEvent {
   const reason = MPV_END_FILE_REASONS.find((known) => known === msg.reason) ?? 'unknown';
   return {
     reason,
-    playlistEntryId: typeof msg.playlist_entry_id === 'number' ? msg.playlist_entry_id : null,
+    playlistEntryId: parsePlaylistEntryId(msg),
     error: typeof msg.file_error === 'string' && msg.file_error ? msg.file_error : null,
   };
 }
@@ -130,6 +134,7 @@ export interface MpvProtocolHandleMessageDeps {
   shouldQuitOnMpvShutdown: () => boolean;
   requestAppQuit: () => void;
   emitClientMessage?: (payload: { args: string[] }) => void;
+  emitStartFile?: (payload: { playlistEntryId: number | null }) => void;
   emitEndFile?: (payload: MpvEndFileEvent) => void;
   emitFileLoaded?: () => void;
 }
@@ -476,6 +481,8 @@ export async function dispatchMpvProtocolMessage(
       return;
     }
     deps.emitFileLoaded?.();
+  } else if (msg.event === 'start-file') {
+    deps.emitStartFile?.({ playlistEntryId: parsePlaylistEntryId(msg) });
   } else if (msg.event === 'end-file') {
     deps.emitEndFile?.(parseEndFileEvent(msg));
     if (deps.getCurrentVideoPath()) {

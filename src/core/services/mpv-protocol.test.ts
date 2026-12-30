@@ -507,6 +507,15 @@ test('dispatchMpvProtocolMessage emits end-file with reason, entry id, and error
   ]);
 });
 
+test('dispatchMpvProtocolMessage emits start-file with the entry id', async () => {
+  const received: unknown[] = [];
+  const { deps } = createDeps({ emitStartFile: (payload) => received.push(payload) });
+
+  await dispatchMpvProtocolMessage({ event: 'start-file', playlist_entry_id: 3 }, deps);
+
+  assert.deepEqual(received, [{ playlistEntryId: 3 }]);
+});
+
 const CLIP = '/media/clip.mkv';
 
 // Plays a reload's message sequence against real path state. The timeline holds each path change
