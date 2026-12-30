@@ -7,6 +7,7 @@ import {
   upsertYomitanDictionarySettings,
 } from '../../core/services';
 import { guessAnilistMediaInfo } from '../../core/services/anilist/anilist-updater';
+import type { CharacterName } from '../../core/services/immersion-tracker/name-backfill';
 import type { Logger } from '../../logger';
 import type { ResolvedConfig } from '../../types';
 import { createCharacterDictionaryRuntimeService } from '../character-dictionary-runtime';
@@ -76,6 +77,14 @@ export interface CharacterDictionaryAssemblyDeps {
   /** Re-runs subtitle prefetch from the current playback position. */
   refreshSubtitlePrefetch: () => void;
   refreshCurrentSubtitleAnnotations: () => void;
+  /** Resolves to how many stored sightings moved; 0 when tracking is off. */
+  moveCharacterNamesInStats: (
+    mediaId: number,
+    names: readonly CharacterName[],
+    playingVideoId: number | null,
+  ) => Promise<number>;
+  /** The stats video being tracked, or null when nothing is. */
+  getPlayingStatsVideoId: () => number | null;
   /** A manual selection invalidates AniList's guess for the current media. */
   resetAnilistMediaGuessState: () => void;
 }
@@ -109,6 +118,10 @@ export function createCharacterDictionaryAssembly(deps: CharacterDictionaryAssem
     logWarn: (message) => logger.warn(message),
   });
 
+  // The episode each show was last picked for. Kept per show, because a manual sync can start
+  // while another show is still being built.
+  const playingVideoIds = new Map<number, number | null>();
+
   const autoSync = createCharacterDictionaryAutoSyncRuntimeService({
     userDataPath: deps.userDataPath,
     getConfig: () => {
@@ -123,8 +136,19 @@ export function createCharacterDictionaryAssembly(deps: CharacterDictionaryAssem
         profileScope: config.profileScope,
       };
     },
-    getOrCreateCurrentSnapshot: (targetPath, progress) =>
-      runtime.getOrCreateCurrentSnapshot(targetPath, progress),
+    getOrCreateCurrentSnapshot: (targetPath, progress) => {
+      const videoIdBefore = deps.getPlayingStatsVideoId();
+      return runtime.getOrCreateCurrentSnapshot(targetPath, {
+        ...progress,
+        onChecking: (media) => {
+          // Building and importing can outlast the episode, so its video is noted here. If it
+          // changed while the show was looked up, there is no telling which one this is for.
+          const videoId = deps.getPlayingStatsVideoId();
+          playingVideoIds.set(media.mediaId, videoId === videoIdBefore ? videoId : null);
+          progress?.onChecking?.(media);
+        },
+      });
+    },
     buildMergedDictionary: (mediaIds) => runtime.buildMergedDictionary(mediaIds),
     waitForYomitanMutationReady: () =>
       deps.waitForMediaTokenizationReady(
@@ -238,6 +262,7 @@ export function createCharacterDictionaryAssembly(deps: CharacterDictionaryAssem
           logInfo: (message) => logger.info(message),
         },
       );
+      void fixStoredNames(mediaId);
     },
   });
 
@@ -258,6 +283,20 @@ export function createCharacterDictionaryAssembly(deps: CharacterDictionaryAssem
     userDataPath: deps.userDataPath,
     getCurrentMediaId: () => autoSync.getCurrentMediaId(),
   });
+
+  /** Older sessions of this show may have stored its characters as ordinary words. */
+  async function fixStoredNames(mediaId: number): Promise<void> {
+    try {
+      const playingVideoId = playingVideoIds.get(mediaId) ?? null;
+      const names = await nameCandidates.loadNames(mediaId);
+      const moved = await deps.moveCharacterNamesInStats(mediaId, names, playingVideoId);
+      if (moved > 0) {
+        logger.info(`[stats:names] moved ${moved} sightings to names (AniList ${mediaId})`);
+      }
+    } catch (error) {
+      logger.warn('Failed to fix character names in older sessions.', error);
+    }
+  }
 
   const selectionDeps = {
     setManualSelection: (request: Parameters<typeof runtime.setManualSelection>[0]) =>

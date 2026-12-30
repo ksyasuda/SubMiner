@@ -27,7 +27,7 @@ export interface OverviewSummary {
   activeDays: number;
   totalSessions: number;
   lookupRate: LookupRateDisplay | null;
-  todayTokens: number;
+  wordsToday: number;
   newWordsToday: number;
   newWordsThisWeek: number;
   recentWatchTime: ChartPoint[];
@@ -186,10 +186,7 @@ export function buildOverviewSummary(
       overview.hints.totalYomitanLookupCount,
       overview.hints.totalTokensSeen,
     ),
-    todayTokens: Math.max(
-      todayRow?.words ?? 0,
-      sumBy(todaySessions, (session) => session.tokensSeen),
-    ),
+    wordsToday: overview.hints.wordsToday ?? 0,
     newWordsToday: overview.hints.newWordsToday ?? 0,
     newWordsThisWeek: overview.hints.newWordsThisWeek ?? 0,
     recentWatchTime: aggregated

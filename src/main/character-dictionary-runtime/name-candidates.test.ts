@@ -77,6 +77,22 @@ test('collects terms and readings for the current media', async () => {
   });
 });
 
+test('loadNames waits for the snapshot and pairs each name with its reading', async () => {
+  await withTempDir(async (dir) => {
+    writeSnapshot(dir, 1, [
+      ['湊', 'みなと'],
+      ['子', ''],
+    ]);
+    const lookup = createCharacterNameCandidateLookup({ outputDir: dir });
+
+    assert.deepEqual(await lookup.loadNames(1), [
+      { term: '湊', reading: 'みなと' },
+      { term: '子', reading: '' },
+    ]);
+    assert.deepEqual(await lookup.loadNames(2), []);
+  });
+});
+
 test('returns null without a media scope so the scanner stays exhaustive', async () => {
   await withTempDir(async (dir) => {
     writeSnapshot(dir, 1, [['ミナト', 'みなと']]);
@@ -128,6 +144,44 @@ test('invalidate picks up a snapshot change within the recheck interval and chan
     });
 
     assert.notEqual(first.key, second.key);
+  });
+});
+
+test('loadNames returns the synced names when an older rebuild is still running', async () => {
+  await withTempDir(async (dir) => {
+    writeSnapshot(dir, 1, [['ミナト', 'みなと']]);
+    const lookup = createCharacterNameCandidateLookup({ outputDir: dir });
+
+    // Hold the first rebuild after it has read the old file, until the sync is done.
+    const { readFile } = fs.promises;
+    let finishSync = () => {};
+    const synced = new Promise<void>((resolve) => (finishSync = resolve));
+    let markOldFileRead = () => {};
+    const oldFileRead = new Promise<void>((resolve) => (markOldFileRead = resolve));
+    fs.promises.readFile = (async (...args: Parameters<typeof readFile>) => {
+      const content = await readFile(...args);
+      markOldFileRead();
+      await synced;
+      return content;
+    }) as typeof readFile;
+    try {
+      lookup.get(1);
+      await oldFileRead;
+      writeSnapshot(dir, 1, [
+        ['ミナト', 'みなと'],
+        ['アクア', 'あくあ'],
+      ]);
+      lookup.invalidate();
+      const names = lookup.loadNames(1);
+      finishSync();
+
+      assert.deepEqual(
+        (await names).map((name) => name.term),
+        ['ミナト', 'アクア'],
+      );
+    } finally {
+      fs.promises.readFile = readFile;
+    }
   });
 });
 

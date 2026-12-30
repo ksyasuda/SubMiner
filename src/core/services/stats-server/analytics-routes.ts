@@ -3,7 +3,7 @@ import { statsJson } from '../../../types/stats-http-contract.js';
 import type { ImmersionTrackerService } from '../immersion-tracker-service.js';
 import {
   enrichSessionsWithKnownWordMetrics,
-  loadKnownWordsSet,
+  loadKnownWordMatcher,
   parseEventTypesQuery,
   parseDayRange,
   parseIntQuery,
@@ -11,12 +11,13 @@ import {
   parseTrendFillEmpty,
   parseTrendGroupBy,
   parseTrendRange,
+  type KnownWordOptions,
 } from './route-support.js';
 
 export function registerStatsAnalyticsRoutes(
   app: Hono,
   tracker: ImmersionTrackerService,
-  options?: { knownWordCachePath?: string },
+  options?: KnownWordOptions,
 ): void {
   app.get('/api/stats/overview', async (c) => {
     const [rawSessions, rollups, hints] = await Promise.all([
@@ -24,11 +25,7 @@ export function registerStatsAnalyticsRoutes(
       tracker.getDailyRollups(14),
       tracker.getQueryHints(),
     ]);
-    const sessions = await enrichSessionsWithKnownWordMetrics(
-      tracker,
-      rawSessions,
-      options?.knownWordCachePath,
-    );
+    const sessions = await enrichSessionsWithKnownWordMetrics(tracker, rawSessions, options);
     return c.json(statsJson('overview', { sessions, rollups, hints }));
   });
 
@@ -85,11 +82,7 @@ export function registerStatsAnalyticsRoutes(
     const limit = parseIntQuery(c.req.query('limit'), 50, 500);
     const dayRange = parseDayRange(c.req.query('fromDay'), c.req.query('toDay')) ?? undefined;
     const rawSessions = await tracker.getSessionSummaries(limit, dayRange);
-    const sessions = await enrichSessionsWithKnownWordMetrics(
-      tracker,
-      rawSessions,
-      options?.knownWordCachePath,
-    );
+    const sessions = await enrichSessionsWithKnownWordMetrics(tracker, rawSessions, options);
     return c.json(statsJson('sessions', sessions));
   });
 
@@ -115,26 +108,17 @@ export function registerStatsAnalyticsRoutes(
     const id = parsePositiveId(c.req.param('id'));
     if (id === null) return c.json(statsJson('sessionKnownWordsTimeline', []), 400);
 
-    const knownWordsSet = loadKnownWordsSet(options?.knownWordCachePath) ?? new Set<string>();
-
-    // Get per-line word occurrences for the session.
-    const wordsByLine = await tracker.getSessionWordsByLine(id);
+    const isKnown = loadKnownWordMatcher(options);
 
     // Build cumulative filtered occurrence counts per recorded line index.
     // The stats UI uses line-count progress to align this series with the session
     // timeline, so preserve the stored line position rather than compressing gaps.
     const totalLineGroups = new Map<number, number>();
     const knownLineGroups = new Map<number, number>();
-    for (const row of wordsByLine) {
-      totalLineGroups.set(
-        row.lineIndex,
-        (totalLineGroups.get(row.lineIndex) ?? 0) + row.occurrenceCount,
-      );
-      if (knownWordsSet.has(row.headword)) {
-        knownLineGroups.set(
-          row.lineIndex,
-          (knownLineGroups.get(row.lineIndex) ?? 0) + row.occurrenceCount,
-        );
+    for (const word of await tracker.getSessionWordsByLine(id)) {
+      totalLineGroups.set(word.lineIndex, (totalLineGroups.get(word.lineIndex) ?? 0) + word.seen);
+      if (isKnown?.(word)) {
+        knownLineGroups.set(word.lineIndex, (knownLineGroups.get(word.lineIndex) ?? 0) + word.seen);
       }
     }
 
@@ -143,7 +127,7 @@ export function registerStatsAnalyticsRoutes(
     let totalWordsSeen = 0;
     const knownByLinesSeen: Array<{
       linesSeen: number;
-      knownWordsSeen: number;
+      knownWordsSeen: number | null;
       totalWordsSeen: number;
     }> = [];
 
@@ -152,7 +136,7 @@ export function registerStatsAnalyticsRoutes(
       totalWordsSeen += totalLineGroups.get(lineIdx) ?? 0;
       knownByLinesSeen.push({
         linesSeen: lineIdx,
-        knownWordsSeen,
+        knownWordsSeen: isKnown ? knownWordsSeen : null,
         totalWordsSeen,
       });
     }

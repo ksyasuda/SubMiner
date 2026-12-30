@@ -51,14 +51,25 @@ export interface StatsDuplicateLineCleanupRequest {
 
 export interface StatsSessionKnownWordsTimelinePoint {
   linesSeen: number;
-  knownWordsSeen: number;
+  /** Null when there is no known-word data. */
+  knownWordsSeen: number | null;
   totalWordsSeen: number;
 }
 
+/**
+ * Known words out of the different dictionary words seen, and out of every time a word
+ * appeared, where frequent words weigh more. Names, grammar and hidden words are left out.
+ * All zero when there is no known-word data.
+ */
 export interface StatsKnownWordsSummary {
   totalUniqueWords: number;
   knownWordCount: number;
+  totalWordsSeen: number;
+  knownWordsSeen: number;
 }
+
+/** Which stored forms to look up: one exact form, or every form of a word or of a name. */
+export type StatsWordOccurrenceForms = 'exact' | 'word' | 'name';
 
 export interface StatsVocabularySummary {
   uniqueWords: number;
@@ -66,8 +77,11 @@ export interface StatsVocabularySummary {
   uniqueKanji: number;
   newThisWeek: number;
   newThisWeekWithoutNames: number;
+  /** Known words out of `uniqueWordsWithoutNames`; null when there is no known-word data. */
   knownWordCount: number | null;
-  knownWordCountWithoutNames: number | null;
+  /** The same two totals counting every time a word appeared. */
+  totalWordsSeen: number;
+  knownWordsSeen: number | null;
 }
 
 export interface StatsVocabularyCharts {
@@ -329,7 +343,7 @@ export interface StatsHttpClient {
     reading: string,
     limit?: number,
     offset?: number,
-    allForms?: boolean,
+    forms?: StatsWordOccurrenceForms,
   ) => Promise<VocabularyOccurrenceEntry[]>;
   searchSentences: (
     query: string,

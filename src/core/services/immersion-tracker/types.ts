@@ -5,7 +5,9 @@ import type { MediaKind, TmdbMediaType } from '../../../shared/media-kind';
 // 28: shared Home and Stats catalog, season links, episode titles, poster references and synced dismissals.
 // 29: sync the time of the last watched or unwatched decision for Home playback.
 // 30: automatic known-word checks are counters only. Retire legacy events off-thread.
-export const SCHEMA_VERSION = 30;
+// 31: words store their dictionary-form reading, and a character name is a separate row from
+//     the ordinary word it is spelled like.
+export const SCHEMA_VERSION = 31;
 export const DEFAULT_QUEUE_CAP = 1_000;
 export const DEFAULT_BATCH_SIZE = 25;
 export const DEFAULT_FLUSH_INTERVAL_MS = 500;
@@ -139,6 +141,9 @@ interface QueuedWordWrite {
   headword: string;
   word: string;
   reading: string;
+  headwordReading: string;
+  /** Matched the character dictionary. */
+  isName: boolean;
   partOfSpeech: string;
   pos1: string;
   pos2: string;
@@ -159,6 +164,9 @@ export interface CountedWordOccurrence {
   headword: string;
   word: string;
   reading: string;
+  headwordReading: string;
+  /** Matched the character dictionary. */
+  isName: boolean;
   partOfSpeech: string;
   pos1: string;
   pos2: string;
@@ -244,12 +252,13 @@ export interface SessionSummaryQueryRow {
   activeWatchedMs: number;
   linesSeen: number;
   tokensSeen: number;
+  wordsSeen: number;
   cardsMined: number;
   lookupCount: number;
   lookupHits: number;
   yomitanLookupCount: number;
   knownWordsSeen?: number;
-  knownWordRate?: number;
+  knownWordRate?: number | null;
 }
 
 export interface LifetimeGlobalRow {
@@ -320,8 +329,11 @@ export interface VocabularyStatsSummary {
   uniqueKanji: number;
   newThisWeek: number;
   newThisWeekWithoutNames: number;
+  /** Known words out of `uniqueWordsWithoutNames`; null when there is no known-word data. */
   knownWordCount: number | null;
-  knownWordCountWithoutNames: number | null;
+  /** The same two totals counting every time a word appeared. */
+  totalWordsSeen: number;
+  knownWordsSeen: number | null;
 }
 
 export interface StatsExcludedWordRow {
@@ -629,6 +641,8 @@ export interface WordDetailRow {
   pos1: string | null;
   pos2: string | null;
   pos3: string | null;
+  /** A character-dictionary name, so totals leave out an ordinary word spelled the same. */
+  isName: boolean;
   /** Times seen across every form of this dictionary word. */
   frequency: number;
   frequencyRank: number | null;

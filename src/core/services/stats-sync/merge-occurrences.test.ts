@@ -48,6 +48,21 @@ function buildDb(
   return dbPath;
 }
 
+/** Adds a session with one sighting of a word. The same id is the same session on every machine. */
+function addSession(dbPath: string, id: number, seenMs: number, wordId = 1): void {
+  const db = new Database(dbPath);
+  db.exec(`
+    INSERT INTO imm_sessions(session_id, session_uuid, video_id, started_at_ms, ended_at_ms, status, CREATED_DATE, LAST_UPDATE_DATE)
+      VALUES (${id}, 'uuid-new-${id}', 1, '${seenMs}', '${seenMs + 1000}', 2, ${BASE_MS}, ${BASE_MS});
+    INSERT INTO imm_subtitle_lines(line_id, session_id, video_id, anime_id, line_index, text, CREATED_DATE, LAST_UPDATE_DATE)
+      VALUES (${id}, ${id}, 1, 1, 0, 'line', ${seenMs}, ${seenMs});
+    INSERT INTO imm_word_line_occurrences(line_id, word_id, occurrence_count, seen_ms)
+      VALUES (${id}, ${wordId}, 1, ${seenMs});
+    UPDATE imm_words SET frequency = frequency + 1, last_seen = ${seenMs / 1000} WHERE id = ${wordId};
+  `);
+  db.close();
+}
+
 function mergedOccurrences(dbPath: string): Array<{ word: string; seenMs: number | null }> {
   const db = new Database(dbPath);
   try {
@@ -91,6 +106,214 @@ test('sync imports lookup counters and user events while a peer still has legacy
             'SELECT 1 FROM imm_sessions s JOIN imm_session_events e USING(session_id) WHERE s.lookup_count=12 AND s.lookup_hits=5 AND e.event_type=9',
           )
           .get(),
+      );
+    } finally {
+      db.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('sync keeps names apart from words and adopts POS tags that make a word vocabulary', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-sync-names-'));
+  try {
+    const options = { word: '声', seenMs: BASE_MS, legacyOccurrences: false };
+    const local = buildDb(dir, 'local.sqlite', options);
+    const remote = buildDb(dir, 'remote.sqlite', options);
+    const seed = (dbPath: string, sql: string) => {
+      const db = new Database(dbPath);
+      db.exec(sql);
+      db.close();
+    };
+    seed(local, "UPDATE imm_words SET pos2 = '接尾', vocabulary_visible = 0");
+    seed(
+      remote,
+      `UPDATE imm_words SET pos2 = '一般', headword_reading = 'こえ';
+      INSERT INTO imm_words(id, headword, word, reading, is_name, frequency)
+        VALUES (2, '声', '声', '', 1, 3);
+      INSERT INTO imm_word_line_occurrences(line_id, word_id, occurrence_count) VALUES (1, 2, 3);`,
+    );
+
+    mergeSnapshotIntoDb(local, remote);
+
+    const db = new Database(local);
+    try {
+      assert.deepEqual(
+        db
+          .prepare(
+            `SELECT is_name, pos2, headword_reading, vocabulary_visible, frequency
+             FROM imm_words ORDER BY is_name`,
+          )
+          .all(),
+        [
+          {
+            is_name: 0,
+            pos2: '一般',
+            headword_reading: 'こえ',
+            vocabulary_visible: 1,
+            frequency: 2,
+          },
+          { is_name: 1, pos2: null, headword_reading: '', vocabulary_visible: 1, frequency: 3 },
+        ],
+      );
+    } finally {
+      db.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('sync takes the dictionary reading of the latest sighting', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-sync-reading-'));
+  try {
+    for (const [localSeenMs, expected] of [
+      [BASE_MS - DAY_MS, 'はいる'],
+      [BASE_MS + DAY_MS, 'いる'],
+    ] as const) {
+      const options = { word: '入る', legacyOccurrences: false };
+      const local = buildDb(dir, `local-${expected}`, { ...options, seenMs: localSeenMs });
+      const remote = buildDb(dir, `remote-${expected}`, { ...options, seenMs: BASE_MS });
+      for (const [dbPath, reading] of [
+        [local, 'いる'],
+        [remote, 'はいる'],
+      ] as const) {
+        const db = new Database(dbPath);
+        db.prepare('UPDATE imm_words SET headword_reading = ?').run(reading);
+        // Becoming visible through the peer's POS must not bring its older reading along.
+        if (dbPath === local) db.exec("UPDATE imm_words SET pos2 = '接尾', vocabulary_visible = 0");
+        db.close();
+      }
+
+      mergeSnapshotIntoDb(local, remote);
+
+      const db = new Database(local);
+      try {
+        assert.deepEqual(db.prepare('SELECT headword_reading AS reading FROM imm_words').all(), [
+          { reading: expected },
+        ]);
+      } finally {
+        db.close();
+      }
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('sync counts and dates a shared session once when only one machine made its word a name', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-sync-shared-'));
+  try {
+    const options = { word: '唯', seenMs: BASE_MS, legacyOccurrences: false };
+    const words = (dbPath: string) => {
+      const db = new Database(dbPath);
+      try {
+        return db
+          .prepare(
+            `SELECT is_name AS isName, frequency, SUM(occurrence_count) AS sightings,
+               (first_seen - ${BASE_MS / 1000}) / 86400 AS firstDay
+             FROM imm_words w JOIN imm_word_line_occurrences o ON o.word_id = w.id
+             GROUP BY w.id ORDER BY is_name`,
+          )
+          .all();
+      } finally {
+        db.close();
+      }
+    };
+    for (const fixed of ['local', 'remote']) {
+      const local = buildDb(dir, `local-${fixed}.sqlite`, options);
+      const remote = buildDb(dir, `remote-${fixed}.sqlite`, options);
+      const db = new Database(fixed === 'local' ? local : remote);
+      db.exec('UPDATE imm_words SET is_name = 1');
+      db.close();
+      const peer = new Database(remote);
+      peer.exec(`UPDATE imm_sessions SET session_uuid = 'uuid-local-${fixed}.sqlite'`);
+      peer.close();
+
+      const shared = { isName: fixed === 'local' ? 1 : 0, frequency: 1, sightings: 1, firstDay: 0 };
+      const expected = (sightings: number) => {
+        const synced = { isName: 1 - shared.isName, frequency: sightings, sightings, firstDay: 1 };
+        return fixed === 'local' ? [synced, shared] : [shared, synced];
+      };
+      addSession(remote, 2, BASE_MS + DAY_MS);
+      for (let run = 0; run < 2; run += 1) {
+        mergeSnapshotIntoDb(local, remote);
+        assert.deepEqual(words(local), expected(1), `${fixed}, sync ${run + 1}`);
+      }
+      // The row exists now, so this goes through the update instead of the insert.
+      addSession(remote, 3, BASE_MS + 2 * DAY_MS);
+      mergeSnapshotIntoDb(local, remote);
+      assert.deepEqual(words(local), expected(2), `${fixed}, later session`);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('sync ignores the last date of a session stored here under a name', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-sync-last-'));
+  try {
+    const options = { word: '唯', seenMs: BASE_MS, legacyOccurrences: false };
+    const local = buildDb(dir, 'local.sqlite', options);
+    const remote = buildDb(dir, 'remote.sqlite', options);
+    const setUp = new Database(local);
+    setUp.exec(
+      "INSERT INTO imm_words(id, headword, word, reading, is_name, frequency) VALUES (2, '唯', '唯', '', 1, 0)",
+    );
+    setUp.close();
+    addSession(local, 2, BASE_MS + 2 * DAY_MS, 2);
+    addSession(remote, 3, BASE_MS + DAY_MS);
+    addSession(remote, 2, BASE_MS + 2 * DAY_MS);
+
+    mergeSnapshotIntoDb(local, remote);
+
+    const db = new Database(local);
+    try {
+      assert.deepEqual(
+        db
+          .prepare(
+            `SELECT is_name AS isName, (last_seen - ${BASE_MS / 1000}) / 86400 AS lastDay
+             FROM imm_words ORDER BY is_name`,
+          )
+          .all(),
+        [
+          { isName: 0, lastDay: 1 },
+          { isName: 1, lastDay: 2 },
+        ],
+      );
+    } finally {
+      db.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('sync applies the current vocabulary rules to a peer that has not rechecked its words', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-sync-visibility-'));
+  try {
+    const local = buildDb(dir, 'local.sqlite', {
+      word: '猫',
+      seenMs: BASE_MS,
+      legacyOccurrences: false,
+    });
+    const remote = buildDb(dir, 'remote.sqlite', {
+      word: 'それは',
+      seenMs: BASE_MS,
+      legacyOccurrences: false,
+    });
+    const peer = new Database(remote);
+    peer.exec("UPDATE imm_words SET pos1 = '名詞|助詞', pos2 = '代名詞|係助詞'");
+    peer.close();
+
+    mergeSnapshotIntoDb(local, remote);
+
+    const db = new Database(local);
+    try {
+      assert.deepEqual(
+        db.prepare("SELECT vocabulary_visible FROM imm_words WHERE word = 'それは'").all(),
+        [{ vocabulary_visible: 0 }],
       );
     } finally {
       db.close();

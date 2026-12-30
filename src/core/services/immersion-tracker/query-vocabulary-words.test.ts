@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { knownWordMatcher } from './words-test-support';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,6 +14,7 @@ import {
   replaceStatsExcludedWords,
   searchSubtitleSentences,
 } from './query-lexical';
+import { isProperNoun } from './countable-words';
 import { markLexicalDailyRollupsReady } from './lexical-rollups';
 import { getDictionaryWordPage, getVocabularyCoverage } from './query-vocabulary-words';
 import { startSessionRecord } from './session';
@@ -49,8 +51,8 @@ function addWord(db: DatabaseSync, word: WordFixture): number {
     .prepare(
       `INSERT INTO imm_words (
          headword, word, reading, part_of_speech, pos1, pos2, pos3, first_seen, last_seen,
-         frequency, frequency_rank
-       ) VALUES (?, ?, ?, ?, '', ?, '', ?, ?, ?, ?)`,
+         frequency, frequency_rank, is_name
+       ) VALUES (?, ?, ?, ?, '', ?, '', ?, ?, ?, ?, ?)`,
     )
     .run(
       word.headword,
@@ -62,6 +64,7 @@ function addWord(db: DatabaseSync, word: WordFixture): number {
       firstSeen,
       word.seen ?? 1,
       word.rank ?? null,
+      isProperNoun(word.pos2) ? 1 : 0,
     );
   return Number(result.lastInsertRowid);
 }
@@ -221,7 +224,7 @@ for (const c of [
       addWord(db, { headword: '田中', seen: 20, rank: 800, pos2: '固有名詞|一般' });
       addWord(db, { headword: 'なる', seen: 10, rank: 16, partOfSpeech: 'verb' });
 
-      const rows = getDictionaryWordPage(db, new Set(['山']), query(c.filter)).rows;
+      const rows = getDictionaryWordPage(db, knownWordMatcher('山'), query(c.filter)).rows;
       assert.deepEqual(
         rows.map((row) => row.headword),
         c.expected,
@@ -230,14 +233,20 @@ for (const c of [
   });
 }
 
-test('a word with a non-name form is not a name and ranks as that form', () => {
+test('a surname and the word it is spelled like are separate entries', () => {
   withDb((db) => {
     addWord(db, { headword: '白', word: 'しろ', rank: 49_000, pos2: '固有名詞' });
     addWord(db, { headword: '白', word: '白', rank: 1_500, pos2: '一般' });
 
-    const row = getDictionaryWordPage(db, null, query({ hideNames: true })).rows[0];
-    assert.equal(row?.isName, false);
-    assert.equal(row?.rank, 1_500);
+    assert.deepEqual(
+      getDictionaryWordPage(db, null, query({ sort: 'rank', descending: false })).rows.map(
+        (row) => [row.isName, row.rank],
+      ),
+      [
+        [false, 1_500],
+        [true, 49_000],
+      ],
+    );
   });
 });
 
@@ -330,7 +339,9 @@ test('lines that can be mined come first in examples and search, newest first wi
 
     const expected = ['File new', 'File old', 'Stream newest', 'File untimed'];
     assert.deepEqual(
-      getWordOccurrences(db, '言う', '言った', 'いった', 10, 0, true).map((row) => row.videoTitle),
+      getWordOccurrences(db, '言う', '言った', 'いった', 10, 0, 'word').map(
+        (row) => row.videoTitle,
+      ),
       expected,
     );
     assert.deepEqual(
@@ -386,9 +397,10 @@ test('the summary counts a word as known when any of its forms is known', () => 
     addWord(db, { headword: '見る', word: '見て', reading: 'みて' });
     addWord(db, { headword: '海' });
 
-    assert.equal(getVocabularySummary(db, new Set(['見て'])).knownWordCount, 1);
+    assert.equal(getVocabularySummary(db, knownWordMatcher('見る')).knownWordCount, 1);
     assert.equal(
-      getDictionaryWordPage(db, new Set(['見て']), query()).rows.filter((row) => row.known).length,
+      getDictionaryWordPage(db, knownWordMatcher('見る'), query()).rows.filter((row) => row.known)
+        .length,
       1,
     );
   });
@@ -403,7 +415,7 @@ test('coverage counts seen and known words per frequency band, without names', (
     addWord(db, { headword: '田中', rank: 700, pos2: '固有名詞' });
     addWord(db, { headword: '無', rank: null });
 
-    assert.deepEqual(getVocabularyCoverage(db, new Set(['一', '三', '田中'])), [
+    assert.deepEqual(getVocabularyCoverage(db, knownWordMatcher('一', '三', '田中')), [
       { band: 'top1k', seen: 2, known: 1 },
       { band: 'top5k', seen: 1, known: 1 },
       { band: 'top10k', seen: 0, known: 0 },
@@ -545,7 +557,7 @@ test('all-forms examples include legacy rows stored without a headword', () => {
        VALUES (?, ?, ?, 1700000000, 1700000000, 1)`,
     );
     const titlesFor = (headword: string): string[] =>
-      getWordOccurrences(db, headword, '', '', 10, 0, true)
+      getWordOccurrences(db, headword, '', '', 10, 0, 'word')
         .map((row) => row.videoTitle)
         .sort();
 

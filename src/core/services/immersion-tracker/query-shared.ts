@@ -1,27 +1,5 @@
 import type { DatabaseSync } from './sqlite';
-import { SUBTITLE_ANNOTATION_EXCLUDED_TERMS } from '../tokenizer/subtitle-annotation-filter';
 import { nowMs } from './time';
-
-function quoteSqlString(value: string): string {
-  return `'${value.replaceAll("'", "''")}'`;
-}
-
-const SQL_EXCLUDED_VOCABULARY_TERMS = [...SUBTITLE_ANNOTATION_EXCLUDED_TERMS].map(quoteSqlString);
-const SQL_EXCLUDED_VOCABULARY_TERMS_LIST =
-  SQL_EXCLUDED_VOCABULARY_TERMS.length > 0 ? SQL_EXCLUDED_VOCABULARY_TERMS.join(', ') : "''";
-
-export function visibleWordSql(wordAlias: string): string {
-  return `(
-    TRIM(COALESCE(${wordAlias}.word, '')) NOT IN (${SQL_EXCLUDED_VOCABULARY_TERMS_LIST})
-    AND TRIM(COALESCE(${wordAlias}.headword, '')) NOT IN (${SQL_EXCLUDED_VOCABULARY_TERMS_LIST})
-    AND TRIM(COALESCE(${wordAlias}.reading, '')) NOT IN (${SQL_EXCLUDED_VOCABULARY_TERMS_LIST})
-  )`;
-}
-
-// Hidden words are a small set, so SQLite builds this list once per statement
-// and checks occurrences against it instead of re-evaluating the term filter
-// for every occurrence row.
-const HIDDEN_WORD_IDS_SQL = `SELECT hidden_word.id FROM imm_words hidden_word WHERE NOT ${visibleWordSql('hidden_word')}`;
 
 export const ACTIVE_SESSION_METRICS_CTE = `
   WITH active_session_metrics AS (
@@ -43,72 +21,16 @@ export const ACTIVE_SESSION_METRICS_CTE = `
 `;
 
 /**
- * Display word count for the session row `sessionAlias`: visible persisted word
- * occurrences when the session has persisted subtitle lines, otherwise the raw
- * token counter `rawTokensExpr`.
- *
- * The subqueries are correlated on `session_id`, so a query only reads the
- * lines of the sessions it actually returns. Do not replace this with a CTE
- * aggregated over every subtitle line; that costs a full scan of the
- * occurrence table on every stats request.
+ * Changes whenever anything writes, so a query result cached against it stays valid until
+ * then: total_changes covers this connection, data_version covers other connections.
  */
-export function sessionDisplayWordsExpr(
-  sessionAlias: string,
-  rawTokensExpr = `${sessionAlias}.tokens_seen`,
-): string {
-  return `CASE
-    WHEN EXISTS (
-      SELECT 1 FROM imm_subtitle_lines display_line
-      WHERE display_line.session_id = ${sessionAlias}.session_id
-    ) THEN (
-      SELECT COALESCE(SUM(display_occurrence.occurrence_count), 0)
-      FROM imm_subtitle_lines display_line
-      JOIN imm_word_line_occurrences display_occurrence
-        ON display_occurrence.line_id = display_line.line_id
-      WHERE display_line.session_id = ${sessionAlias}.session_id
-        AND display_occurrence.word_id NOT IN (${HIDDEN_WORD_IDS_SQL})
-    )
-    ELSE COALESCE(${rawTokensExpr}, 0)
-  END`;
+export function databaseWriteVersion(db: DatabaseSync): string {
+  const { changes } = db.prepare('SELECT total_changes() AS changes').get() as { changes: number };
+  const { data_version: dataVersion } = db.prepare('PRAGMA data_version').get() as {
+    data_version: number;
+  };
+  return `${changes}:${dataVersion}`;
 }
-
-/**
- * `SUM(sessionDisplayWordsExpr(s))` over every ended session, as one scalar
- * expression that avoids walking each session's lines: all visible
- * occurrences, minus those on lines outside ended sessions, plus the raw token
- * counter of ended sessions without persisted lines. Relies on occurrences
- * cascading with their line (foreign keys are on for every connection), so
- * every occurrence belongs to an existing line.
- */
-export const ENDED_SESSIONS_DISPLAY_WORDS_SQL = `(
-  (SELECT COALESCE(SUM(occurrence_count), 0) FROM imm_word_line_occurrences)
-  - (
-    SELECT COALESCE(SUM(hidden_occurrence.occurrence_count), 0)
-    FROM imm_word_line_occurrences hidden_occurrence
-    WHERE hidden_occurrence.word_id IN (${HIDDEN_WORD_IDS_SQL})
-  )
-  - (
-    SELECT COALESCE(SUM(open_occurrence.occurrence_count), 0)
-    FROM imm_subtitle_lines open_line
-    JOIN imm_word_line_occurrences open_occurrence ON open_occurrence.line_id = open_line.line_id
-    WHERE (
-        open_line.session_id IS NULL
-        OR open_line.session_id NOT IN (
-          SELECT ended.session_id FROM imm_sessions ended WHERE ended.ended_at_ms IS NOT NULL
-        )
-      )
-      AND open_occurrence.word_id NOT IN (${HIDDEN_WORD_IDS_SQL})
-  )
-  + (
-    SELECT COALESCE(SUM(COALESCE(lineless.tokens_seen, 0)), 0)
-    FROM imm_sessions lineless
-    WHERE lineless.ended_at_ms IS NOT NULL
-      AND NOT EXISTS (
-        SELECT 1 FROM imm_subtitle_lines lineless_line
-        WHERE lineless_line.session_id = lineless.session_id
-      )
-  )
-)`;
 
 export function makePlaceholders(values: number[]): string {
   return values.map(() => '?').join(',');
@@ -262,7 +184,8 @@ export interface LexicalRemovalPlan {
 
 export const EMPTY_LEXICAL_REMOVAL_PLAN: LexicalRemovalPlan = { words: [], kanji: [] };
 
-function collectLexicalRemovals(
+/** Measures each word or kanji's sightings on the subtitle lines (`sl`) in scope. */
+export function collectLexicalRemovals(
   db: DatabaseSync,
   entity: LexicalEntity,
   lineScopeSql: string,

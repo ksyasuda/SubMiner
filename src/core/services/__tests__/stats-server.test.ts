@@ -27,6 +27,7 @@ const SESSION_SUMMARIES = [
     activeWatchedMs: 50_000,
     linesSeen: 10,
     tokensSeen: 80,
+    wordsSeen: 40,
     cardsMined: 2,
     lookupCount: 5,
     lookupHits: 4,
@@ -306,6 +307,7 @@ function createMockTracker(
       totalLookupCount: 5,
       totalLookupHits: 4,
       totalYomitanLookupCount: 5,
+      wordsToday: 0,
       newWordsToday: 0,
       newWordsThisWeek: 0,
     }),
@@ -319,7 +321,8 @@ function createMockTracker(
       newThisWeek: 7,
       newThisWeekWithoutNames: 6,
       knownWordCount: 250,
-      knownWordCountWithoutNames: 249,
+      totalWordsSeen: 9000,
+      knownWordsSeen: 4500,
     }),
     getVocabularyChartData: async () => ({
       ready: true,
@@ -596,6 +599,14 @@ function fakeMedia(
   });
   return { create, audioCalls, callCount: () => audioCalls.length + imageCalls };
 }
+
+const seenWord = (headword: string, seen: number) => ({
+  headword,
+  surface: headword,
+  reading: '',
+  headwordReading: '',
+  seen,
+});
 
 const KNOWN_WORD_CACHES = [
   {
@@ -881,8 +892,8 @@ describe('stats server API routes', () => {
             getSessionWordsByLine: async (sessionId: number) =>
               sessionId === 1
                 ? [
-                    { lineIndex: 1, headword: 'する', occurrenceCount: 2 },
-                    { lineIndex: 2, headword: '未知', occurrenceCount: 1 },
+                    { lineIndex: 1, ...seenWord('する', 2) },
+                    { lineIndex: 2, ...seenWord('未知', 1) },
                   ]
                 : [],
           }),
@@ -893,10 +904,62 @@ describe('stats server API routes', () => {
         assert.equal(res.status, 200);
         const [first] = await res.json();
         assert.equal(first.knownWordsSeen, knownWordsSeen);
-        if (knownWordsSeen > 0) assert.equal(first.knownWordRate, 66.7);
+        assert.equal(first.knownWordRate, knownWordsSeen > 0 ? 66.7 : null);
       });
     });
   }
+
+  it('the overview known-word total matches the vocabulary summary', async () => {
+    await withTempDir(async (dir) => {
+      const cachePath = path.join(dir, 'known-words.json');
+      fs.writeFileSync(cachePath, JSON.stringify(KNOWN_WORD_CACHES[0]!.cache));
+      const app = createStatsApp(createMockTracker(), { knownWordCachePath: cachePath });
+      const res = await app.request('/api/stats/known-words-summary');
+      assert.deepEqual(await res.json(), {
+        totalUniqueWords: 500,
+        knownWordCount: 250,
+        totalWordsSeen: 9000,
+        knownWordsSeen: 4500,
+      });
+    });
+  });
+
+  it('title summaries count forms of one word once and honor the match mode', async () => {
+    await withTempDir(async (dir) => {
+      const cachePath = path.join(dir, 'known-words.json');
+      fs.writeFileSync(
+        cachePath,
+        JSON.stringify({ version: 1, refreshedAtMs: 1, scope: 'deck:test', words: ['食べた'] }),
+      );
+      const summaryFor = async (matchMode: 'headword' | 'surface') => {
+        const app = createStatsApp(
+          createMockTracker({
+            getCountableWords: async () => [
+              { ...seenWord('食べる', 3), surface: '食べた' },
+              { ...seenWord('食べる', 1), surface: '食べて' },
+              seenWord('猫', 6),
+            ],
+          }),
+          {
+            knownWordCachePath: cachePath,
+            getAnkiConnectConfig: () => ({ knownWords: { matchMode } }),
+          },
+        );
+        return (await app.request('/api/stats/anime/1/known-words-summary')).json();
+      };
+      const totals = { totalUniqueWords: 2, totalWordsSeen: 10 };
+      assert.deepEqual(await summaryFor('surface'), {
+        ...totals,
+        knownWordCount: 1,
+        knownWordsSeen: 3,
+      });
+      assert.deepEqual(await summaryFor('headword'), {
+        ...totals,
+        knownWordCount: 0,
+        knownWordsSeen: 0,
+      });
+    });
+  });
 
   it('GET /api/stats/sessions/:id/events forwards event type filters to the tracker', async () => {
     let seenSessionId = 0;
@@ -955,9 +1018,9 @@ describe('stats server API routes', () => {
       const app = createStatsApp(
         createMockTracker({
           getSessionWordsByLine: async () => [
-            { lineIndex: 1, headword: '知る', occurrenceCount: 2 },
-            { lineIndex: 3, headword: '猫', occurrenceCount: 1 },
-            { lineIndex: 3, headword: '見る', occurrenceCount: 4 },
+            { lineIndex: 1, ...seenWord('知る', 2) },
+            { lineIndex: 3, ...seenWord('猫', 1) },
+            { lineIndex: 3, ...seenWord('見る', 4) },
           ],
         }),
         { knownWordCachePath: cachePath },
@@ -972,6 +1035,17 @@ describe('stats server API routes', () => {
         { linesSeen: 3, knownWordsSeen: 3, totalWordsSeen: 7 },
       ]);
     });
+  });
+
+  it('GET /api/stats/sessions/:id/known-words-timeline still counts words without a known-word cache', async () => {
+    const app = createStatsApp(
+      createMockTracker({
+        getSessionWordsByLine: async () => [{ lineIndex: 0, ...seenWord('猫', 2) }],
+      }),
+    );
+
+    const res = await app.request('/api/stats/sessions/1/known-words-timeline');
+    assert.deepEqual(await res.json(), [{ linesSeen: 0, knownWordsSeen: null, totalWordsSeen: 2 }]);
   });
 
   for (const { path: requestPath, method, expectedArgs } of CLAMPED_QUERIES) {
@@ -1109,7 +1183,7 @@ describe('stats server API routes', () => {
     const body = await res.json();
     assert.ok(Array.isArray(body));
     assert.equal(body[0].animeTitle, 'Little Witch Academia');
-    assert.deepEqual(seenArgs, ['猫', '猫', 'ねこ', 500, 25, false]);
+    assert.deepEqual(seenArgs, ['猫', '猫', 'ねこ', 500, 25, 'exact']);
   });
 
   it('GET /api/stats/kanji/occurrences returns recent occurrence rows for a kanji', async () => {
@@ -1150,7 +1224,7 @@ describe('stats server API routes', () => {
       }),
     );
     const request = (params: string) =>
-      app.request(`/api/stats/vocabulary/occurrences?allForms=true&${params}`);
+      app.request(`/api/stats/vocabulary/occurrences?forms=word&${params}`);
 
     assert.equal((await request('headword=&word=%E7%8C%AB&reading=')).status, 200);
     assert.equal((await request('headword=%E7%8A%AC&word=&reading=')).status, 200);

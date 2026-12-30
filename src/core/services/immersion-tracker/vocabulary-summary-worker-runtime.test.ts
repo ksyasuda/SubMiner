@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { knownWordSource } from './words-test-support';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -29,7 +30,7 @@ test('vocabulary summary worker reads the database from a separate connection', 
     ).run();
     db.close();
 
-    const summary = await runtime.run(dbPath, new Set(['猫']));
+    const summary = await runtime.run(dbPath, knownWordSource('猫'));
 
     assert.equal(summary.uniqueWords, 1);
     assert.equal(summary.knownWordCount, 1);

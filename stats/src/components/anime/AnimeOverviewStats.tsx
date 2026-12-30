@@ -1,14 +1,11 @@
 import { formatDuration, formatNumber } from '../../lib/formatters';
 import { buildLookupRateDisplay } from '../../lib/yomitan-lookup';
 import { Tooltip } from '../layout/Tooltip';
-import type { AnimeDetailData } from '../../types/stats';
+import type { AnimeDetailData, StatsKnownWordsSummary } from '../../types/stats';
 
 interface AnimeOverviewStatsProps {
   detail: AnimeDetailData['detail'];
-  knownWordsSummary: {
-    totalUniqueWords: number;
-    knownWordCount: number;
-  } | null;
+  knownWordsSummary: StatsKnownWordsSummary | null;
 }
 
 interface MetricProps {
@@ -40,9 +37,17 @@ function Metric({ label, value, unit, color, tooltip, sub }: MetricProps) {
 export function AnimeOverviewStats({ detail, knownWordsSummary }: AnimeOverviewStatsProps) {
   const lookupRate = buildLookupRateDisplay(detail.totalYomitanLookupCount, detail.totalTokensSeen);
 
-  const knownPct =
+  const known =
     knownWordsSummary && knownWordsSummary.totalUniqueWords > 0
-      ? Math.round((knownWordsSummary.knownWordCount / knownWordsSummary.totalUniqueWords) * 100)
+      ? {
+          uniquePercent: Math.round(
+            (knownWordsSummary.knownWordCount / knownWordsSummary.totalUniqueWords) * 100,
+          ),
+          seenPercent: Math.round(
+            (knownWordsSummary.knownWordsSeen / knownWordsSummary.totalWordsSeen) * 100,
+          ),
+          tooltip: `${formatNumber(knownWordsSummary.knownWordCount)} known out of ${formatNumber(knownWordsSummary.totalUniqueWords)} unique words in this title. Names and grammar don't count.`,
+        }
       : null;
 
   return (
@@ -104,19 +109,20 @@ export function AnimeOverviewStats({ detail, knownWordsSummary }: AnimeOverviewS
             tooltip="No lookups recorded yet"
           />
         )}
-        {knownPct !== null ? (
+        {known ? (
           <Metric
-            label="Known Words"
-            value={`${knownPct}%`}
+            label="Known Unique Words"
+            value={`${known.uniquePercent}%`}
+            sub={`${known.seenPercent}% of words seen`}
             color="text-ctp-green"
-            tooltip={`${formatNumber(knownWordsSummary!.knownWordCount)} known out of ${formatNumber(knownWordsSummary!.totalUniqueWords)} unique words in this title`}
+            tooltip={known.tooltip}
           />
         ) : (
           <Metric
-            label="Known Words"
+            label="Known Unique Words"
             value="—"
             color="text-ctp-overlay2"
-            tooltip="No word data available yet"
+            tooltip="No known-word data yet"
           />
         )}
       </div>

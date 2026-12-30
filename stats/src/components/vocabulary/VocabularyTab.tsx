@@ -100,11 +100,12 @@ export function VocabularyTab({
 
   const uniqueWords = (hideNames ? summary?.uniqueWordsWithoutNames : summary?.uniqueWords) ?? 0;
   const newThisWeek = (hideNames ? summary?.newThisWeekWithoutNames : summary?.newThisWeek) ?? 0;
-  const knownWordCount =
-    (hideNames ? summary?.knownWordCountWithoutNames : summary?.knownWordCount) ?? null;
+  // Names never count toward the known percentage, whatever the names toggle shows.
+  const knownWordCount = summary?.knownWordCount ?? null;
+  const countableWords = summary?.uniqueWordsWithoutNames ?? 0;
   const knownPercent =
-    knownWordCount !== null && uniqueWords > 0
-      ? Math.round((knownWordCount / uniqueWords) * 100)
+    knownWordCount !== null && countableWords > 0
+      ? Math.round((knownWordCount / countableWords) * 100)
       : 0;
 
   return (
@@ -122,7 +123,7 @@ export function VocabularyTab({
           <SummaryTile
             label="Known in Anki"
             value={formatNumber(knownWordCount)}
-            detail={`${knownPercent}% of words seen`}
+            detail={`${knownPercent}% of ${formatNumber(countableWords)} words, names excluded`}
           />
         ) : null}
         <SummaryTile

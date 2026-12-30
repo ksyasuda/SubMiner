@@ -10,15 +10,10 @@ import type {
   VocabularyCoverageBandId,
 } from '../../../types/stats-wire';
 import type { DatabaseSync } from './sqlite';
-import {
-  databaseWriteVersion,
-  DICTIONARY_WORD_KEY_SQL,
-  getExcludedWordIds,
-  isProperNounPos2,
-  mergeFormsByWord,
-  NO_LOCAL_FILE_SQL,
-} from './query-lexical';
-import { forEachIdChunk, makePlaceholders } from './query-shared';
+import { DICTIONARY_WORD_KEY_SQL, listedWordSql } from './countable-words';
+import type { KnownWordMatcher } from './known-word-matcher';
+import { mergeFormsByWord, NO_LOCAL_FILE_SQL } from './query-lexical';
+import { databaseWriteVersion, forEachIdChunk, makePlaceholders } from './query-shared';
 import { nowMs } from './time';
 
 const MAX_FORMS_PER_ROW = 8;
@@ -46,6 +41,8 @@ interface DictionaryWordFormRow {
   key: string;
   word: string;
   reading: string;
+  headwordReading: string;
+  isName: number;
   seen: number | null;
   rank: number | null;
   pos2: string | null;
@@ -55,6 +52,8 @@ interface DictionaryWordFormRow {
 }
 
 interface DictionaryWord {
+  /** Unique per entry: a name and an ordinary word can share a headword. */
+  id: string;
   key: string;
   seen: number;
   rank: number | null;
@@ -90,44 +89,42 @@ function loadDictionaryWords(db: DatabaseSync): DictionaryWord[] {
   const cached = wordCache.get(db);
   if (cached?.version === version) return cached.words;
 
-  const excludedIds = getExcludedWordIds(db);
-  const exclusion =
-    excludedIds.length > 0 ? `AND id NOT IN (${makePlaceholders(excludedIds)})` : '';
   const rows = db
     .prepare(
       `
-        SELECT id, ${DICTIONARY_WORD_KEY_SQL} AS key,
+        SELECT id, is_name AS isName, ${DICTIONARY_WORD_KEY_SQL} AS key,
           COALESCE(NULLIF(TRIM(word), ''), ${DICTIONARY_WORD_KEY_SQL}) AS word,
-          COALESCE(reading, '') AS reading, frequency AS seen,
+          COALESCE(reading, '') AS reading, headword_reading AS headwordReading,
+          frequency AS seen,
           frequency_rank AS rank, pos2, part_of_speech AS partOfSpeech,
           first_seen AS firstSeen, last_seen AS lastSeen
         FROM imm_words
-        WHERE vocabulary_visible = 1 ${exclusion}
+        WHERE ${listedWordSql(db)}
         ORDER BY frequency DESC, id
       `,
     )
-    .all(...excludedIds) as unknown as DictionaryWordFormRow[];
+    .all() as unknown as DictionaryWordFormRow[];
 
-  const byKey = new Map<string, DictionaryWord>();
+  const byId = new Map<string, DictionaryWord>();
   for (const row of rows) {
     if (!row.key) continue;
     const firstSeen = toSeconds(row.firstSeen);
     const lastSeen = toSeconds(row.lastSeen);
-    const isName = isProperNounPos2(row.pos2);
-    const entry = byKey.get(row.key);
+    const id = `${row.isName}${row.key}`;
+    const entry = byId.get(id);
     if (entry) {
       entry.seen += row.seen ?? 0;
       entry.forms.push(row);
       entry.firstSeen = Math.min(entry.firstSeen, firstSeen);
       entry.lastSeen = Math.max(entry.lastSeen, lastSeen);
-      entry.isName &&= isName;
       entry.searchText += `\n${row.word}\n${row.reading}`;
     } else {
-      byKey.set(row.key, {
+      byId.set(id, {
+        id,
         key: row.key,
         seen: row.seen ?? 0,
         rank: null,
-        isName,
+        isName: row.isName === 1,
         isKana: KANA_ONLY_TEXT.test(row.key),
         firstSeen,
         lastSeen,
@@ -137,7 +134,7 @@ function loadDictionaryWords(db: DatabaseSync): DictionaryWord[] {
     }
   }
 
-  const words = [...byKey.values()];
+  const words = [...byId.values()];
   for (const word of words) {
     word.searchText = normalizeSearchText(word.searchText);
     word.rank = bestRank(word.forms);
@@ -146,11 +143,9 @@ function loadDictionaryWords(db: DatabaseSync): DictionaryWord[] {
   return words;
 }
 
-/** Rank from the word's non-name forms when it has any, so 白 ranks as the color. */
 function bestRank(forms: DictionaryWordFormRow[]): number | null {
-  const nonNames = forms.filter((form) => !isProperNounPos2(form.pos2));
   let best: number | null = null;
-  for (const form of nonNames.length > 0 ? nonNames : forms) {
+  for (const form of forms) {
     if (form.rank !== null && form.rank > 0 && (best === null || form.rank < best)) {
       best = form.rank;
     }
@@ -158,9 +153,17 @@ function bestRank(forms: DictionaryWordFormRow[]): number | null {
   return best;
 }
 
-function isKnown(word: DictionaryWord, knownWords: ReadonlySet<string> | null): boolean {
-  if (!knownWords) return false;
-  return knownWords.has(word.key) || word.forms.some((form) => knownWords.has(form.word));
+/** Known when any form is. Names never are, since a matching card is for the ordinary word. */
+function isWordKnown(word: DictionaryWord, isKnown: KnownWordMatcher | null): boolean {
+  if (!isKnown || word.isName) return false;
+  return word.forms.some((form) =>
+    isKnown({
+      headword: word.key,
+      surface: form.word,
+      reading: form.reading,
+      headwordReading: form.headwordReading,
+    }),
+  );
 }
 
 function dictionaryForm(word: DictionaryWord): DictionaryWordFormRow | undefined {
@@ -179,27 +182,27 @@ function getAllTitleCounts(db: DatabaseSync): Map<string, number> {
   const rows = db
     .prepare(
       `
-        SELECT ${DICTIONARY_WORD_KEY_SQL} AS key, COUNT(DISTINCT sl.anime_id) AS titles
+        SELECT is_name || ${DICTIONARY_WORD_KEY_SQL} AS id, COUNT(DISTINCT sl.anime_id) AS titles
         FROM imm_words
         JOIN imm_word_line_occurrences o ON o.word_id = imm_words.id
         JOIN imm_subtitle_lines sl ON sl.line_id = o.line_id
         WHERE sl.anime_id IS NOT NULL AND vocabulary_visible = 1
-        GROUP BY key
+        GROUP BY 1
       `,
     )
-    .all() as Array<{ key: string; titles: number }>;
-  const counts = new Map(rows.map((row) => [row.key, row.titles]));
+    .all() as Array<{ id: string; titles: number }>;
+  const counts = new Map(rows.map((row) => [row.id, row.titles]));
   allTitleCountsCache.set(db, { version, computedAtMs: nowMs(), counts });
   return counts;
 }
 
 function getTitleCountsForWords(db: DatabaseSync, words: DictionaryWord[]): Map<string, number> {
-  const keyByWordId = new Map<number, string>();
+  const entryByFormId = new Map<number, string>();
   for (const word of words) {
-    for (const form of word.forms) keyByWordId.set(form.id, word.key);
+    for (const form of word.forms) entryByFormId.set(form.id, word.id);
   }
-  const animeByKey = new Map<string, Set<number>>();
-  forEachIdChunk([...keyByWordId.keys()], (chunk) => {
+  const animeById = new Map<string, Set<number>>();
+  forEachIdChunk([...entryByFormId.keys()], (chunk) => {
     const rows = db
       .prepare(
         `
@@ -211,25 +214,25 @@ function getTitleCountsForWords(db: DatabaseSync, words: DictionaryWord[]): Map<
       )
       .all(...chunk) as Array<{ wordId: number; animeId: number }>;
     for (const row of rows) {
-      const key = keyByWordId.get(row.wordId);
-      if (key === undefined) continue;
-      const anime = animeByKey.get(key) ?? new Set<number>();
+      const id = entryByFormId.get(row.wordId);
+      if (id === undefined) continue;
+      const anime = animeById.get(id) ?? new Set<number>();
       anime.add(row.animeId);
-      animeByKey.set(key, anime);
+      animeById.set(id, anime);
     }
   });
-  return new Map([...animeByKey].map(([key, anime]) => [key, anime.size]));
+  return new Map([...animeById].map(([id, anime]) => [id, anime.size]));
 }
 
 /** Words whose every stored line came from a stream. Words with no lines don't count. */
 function getStreamOnlyWords(db: DatabaseSync, words: DictionaryWord[]): Set<string> {
-  const keyByWordId = new Map<number, string>();
+  const entryByFormId = new Map<number, string>();
   for (const word of words) {
-    for (const form of word.forms) keyByWordId.set(form.id, word.key);
+    for (const form of word.forms) entryByFormId.set(form.id, word.id);
   }
   const withLines = new Set<string>();
   const withFile = new Set<string>();
-  forEachIdChunk([...keyByWordId.keys()], (chunk) => {
+  forEachIdChunk([...entryByFormId.keys()], (chunk) => {
     const rows = db
       .prepare(
         `
@@ -243,13 +246,13 @@ function getStreamOnlyWords(db: DatabaseSync, words: DictionaryWord[]): Set<stri
       )
       .all(...chunk) as Array<{ wordId: number; allStreamed: number }>;
     for (const row of rows) {
-      const key = keyByWordId.get(row.wordId);
-      if (key === undefined) continue;
-      withLines.add(key);
-      if (row.allStreamed === 0) withFile.add(key);
+      const id = entryByFormId.get(row.wordId);
+      if (id === undefined) continue;
+      withLines.add(id);
+      if (row.allStreamed === 0) withFile.add(id);
     }
   });
-  return new Set([...withLines].filter((key) => !withFile.has(key)));
+  return new Set([...withLines].filter((id) => !withFile.has(id)));
 }
 
 function compareWords(
@@ -271,7 +274,7 @@ function compareWords(
       return (left.rank - right.rank) * sign || byText;
     case 'titles':
       return (
-        ((titleCounts?.get(left.key) ?? 0) - (titleCounts?.get(right.key) ?? 0)) * sign ||
+        ((titleCounts?.get(left.id) ?? 0) - (titleCounts?.get(right.id) ?? 0)) * sign ||
         right.seen - left.seen ||
         byText
       );
@@ -286,7 +289,7 @@ function compareWords(
 
 function toRow(
   word: DictionaryWord,
-  knownWords: ReadonlySet<string> | null,
+  isKnown: KnownWordMatcher | null,
   titleCounts: Map<string, number>,
   streamOnlyWords: ReadonlySet<string>,
 ): DictionaryWordRow {
@@ -310,12 +313,12 @@ function toRow(
     partOfSpeech: topForm.partOfSpeech,
     rank: word.rank,
     seen: word.seen,
-    titles: titleCounts.get(word.key) ?? 0,
+    titles: titleCounts.get(word.id) ?? 0,
     firstSeen: word.firstSeen,
     lastSeen: word.lastSeen,
-    known: isKnown(word, knownWords),
+    known: isWordKnown(word, isKnown),
     isName: word.isName,
-    streamOnly: streamOnlyWords.has(word.key),
+    streamOnly: streamOnlyWords.has(word.id),
     formCount: forms.length,
     forms: forms.slice(0, MAX_FORMS_PER_ROW),
   };
@@ -324,7 +327,7 @@ function toRow(
 /** One page of dictionary words, folded across their forms and filtered on the server. */
 export function getDictionaryWordPage(
   db: DatabaseSync,
-  knownWords: ReadonlySet<string> | null,
+  isKnown: KnownWordMatcher | null,
   query: StatsDictionaryWordQuery,
 ): DictionaryWordPage {
   const needle = query.search ? normalizeSearchText(query.search) : '';
@@ -340,10 +343,10 @@ export function getDictionaryWordPage(
     }
     if (posGroup && !posGroup.has(word.forms[0]?.partOfSpeech ?? '')) return false;
     if (needle && !word.searchText.includes(needle)) return false;
-    if (query.minTitles !== undefined && (allTitleCounts?.get(word.key) ?? 0) < query.minTitles) {
+    if (query.minTitles !== undefined && (allTitleCounts?.get(word.id) ?? 0) < query.minTitles) {
       return false;
     }
-    return !(query.hideKnown && isKnown(word, knownWords));
+    return !(query.hideKnown && isWordKnown(word, isKnown));
   });
 
   matches.sort((left, right) => compareWords(left, right, query, allTitleCounts));
@@ -351,7 +354,7 @@ export function getDictionaryWordPage(
   const titleCounts = allTitleCounts ?? getTitleCountsForWords(db, pageWords);
   const streamOnlyWords = getStreamOnlyWords(db, pageWords);
   return {
-    rows: pageWords.map((word) => toRow(word, knownWords, titleCounts, streamOnlyWords)),
+    rows: pageWords.map((word) => toRow(word, isKnown, titleCounts, streamOnlyWords)),
     total: matches.length,
     maxSeen: matches.reduce((max, word) => Math.max(max, word.seen), 0),
   };
@@ -360,7 +363,7 @@ export function getDictionaryWordPage(
 /** How many seen words in each frequency band are known. Names don't count. */
 export function getVocabularyCoverage(
   db: DatabaseSync,
-  knownWords: ReadonlySet<string>,
+  isKnown: KnownWordMatcher,
 ): VocabularyCoverageBand[] {
   const bands = COVERAGE_BAND_LIMITS.map(({ band }) => ({ band, seen: 0, known: 0 }));
   for (const word of loadDictionaryWords(db)) {
@@ -369,7 +372,7 @@ export function getVocabularyCoverage(
     const band = bands[index];
     if (!band) continue;
     band.seen += 1;
-    if (isKnown(word, knownWords)) band.known += 1;
+    if (isWordKnown(word, isKnown)) band.known += 1;
   }
   return bands;
 }

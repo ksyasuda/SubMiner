@@ -7,32 +7,40 @@ import {
   statsJson,
   type StatsAnkiBrowseResponse,
   type StatsAnilistAssignment,
+  type StatsKnownWordsSummary,
 } from '../../../types/stats-http-contract.js';
 import { isTmdbMediaType } from '../../../shared/media-kind.js';
 import { createAnilistRateLimiter, type AnilistRateLimiter } from '../anilist/rate-limiter.js';
 import { TmdbApiKeyMissingError, type TmdbClient } from '../tmdb/tmdb-client.js';
 import { registerStatsCoverRoutes } from '../stats-cover-routes.js';
+import { knownWordsFromState } from '../../../anki-integration/known-word-cache-format.js';
+import type { WordScope } from '../immersion-tracker/query-sessions.js';
 import type { ImmersionTrackerService } from '../immersion-tracker-service.js';
 import {
   buildAnkiNotePreview,
-  countKnownWords,
   enrichSessionsWithKnownWordMetrics,
   isPositiveSafeInteger,
-  loadKnownWordsSet,
+  loadKnownWordMatcher,
+  loadKnownWords,
   parsePositiveId,
   parsePositiveIdList,
+  summarizeKnownWords,
+  type KnownWordOptions,
 } from './route-support.js';
 
 const ANKI_CONNECT_FETCH_TIMEOUT_MS = 3_000;
 const ANILIST_FETCH_TIMEOUT_MS = 3_000;
+const NO_KNOWN_WORD_DATA: StatsKnownWordsSummary = {
+  totalUniqueWords: 0,
+  knownWordCount: 0,
+  totalWordsSeen: 0,
+  knownWordsSeen: 0,
+};
 
 export function registerStatsIntegrationRoutes(
   app: Hono,
   tracker: ImmersionTrackerService,
-  options?: {
-    knownWordCachePath?: string;
-    ankiConnectConfig?: AnkiConnectConfig;
-    getAnkiConnectConfig?: () => AnkiConnectConfig | undefined;
+  options?: KnownWordOptions & {
     anilistRateLimiter?: AnilistRateLimiter;
     tmdbClient?: TmdbClient;
     resolveAnkiNoteId?: (noteId: number) => number;
@@ -106,54 +114,49 @@ export function registerStatsIntegrationRoutes(
   });
 
   app.get('/api/stats/known-words', (c) => {
-    const knownWordsSet = loadKnownWordsSet(options?.knownWordCachePath);
-    if (!knownWordsSet) return c.json(statsJson('knownWords', []));
-    return c.json(statsJson('knownWords', [...knownWordsSet]));
+    const knownWords = loadKnownWords(options);
+    return c.json(
+      statsJson('knownWords', knownWords ? [...knownWordsFromState(knownWords.state)] : []),
+    );
   });
 
+  const summarizeScope = async (scope: WordScope): Promise<StatsKnownWordsSummary> => {
+    const isKnown = loadKnownWordMatcher(options);
+    return isKnown
+      ? summarizeKnownWords(await tracker.getCountableWords(scope), isKnown)
+      : NO_KNOWN_WORD_DATA;
+  };
+
   app.get('/api/stats/known-words-summary', async (c) => {
-    const knownWordsSet = loadKnownWordsSet(options?.knownWordCachePath);
-    if (!knownWordsSet) {
-      return c.json(statsJson('knownWordsSummary', { totalUniqueWords: 0, knownWordCount: 0 }));
-    }
-    const headwords = await tracker.getAllDistinctHeadwords();
-    return c.json(statsJson('knownWordsSummary', countKnownWords(headwords, knownWordsSet)));
+    const knownWords = loadKnownWords(options);
+    // Same source as the Vocabulary tab, and it scans every word off the main thread.
+    const summary = knownWords && (await tracker.getVocabularySummary(knownWords));
+    return c.json(
+      statsJson('knownWordsSummary', {
+        totalUniqueWords: summary?.uniqueWordsWithoutNames ?? 0,
+        knownWordCount: summary?.knownWordCount ?? 0,
+        totalWordsSeen: summary?.totalWordsSeen ?? 0,
+        knownWordsSeen: summary?.knownWordsSeen ?? 0,
+      }),
+    );
   });
 
   app.get('/api/stats/anime/:animeId/known-words-summary', async (c) => {
     const animeId = parsePositiveId(c.req.param('animeId'));
     if (animeId === null) {
-      return c.json(
-        statsJson('animeKnownWordsSummary', { totalUniqueWords: 0, knownWordCount: 0 }),
-        400,
-      );
+      return c.json(statsJson('animeKnownWordsSummary', NO_KNOWN_WORD_DATA), 400);
     }
-    const knownWordsSet = loadKnownWordsSet(options?.knownWordCachePath);
-    if (!knownWordsSet) {
-      return c.json(
-        statsJson('animeKnownWordsSummary', { totalUniqueWords: 0, knownWordCount: 0 }),
-      );
-    }
-    const headwords = await tracker.getAnimeDistinctHeadwords(animeId);
-    return c.json(statsJson('animeKnownWordsSummary', countKnownWords(headwords, knownWordsSet)));
+    const summary = await summarizeScope({ animeId });
+    return c.json(statsJson('animeKnownWordsSummary', summary));
   });
 
   app.get('/api/stats/media/:videoId/known-words-summary', async (c) => {
     const videoId = parsePositiveId(c.req.param('videoId'));
     if (videoId === null) {
-      return c.json(
-        statsJson('mediaKnownWordsSummary', { totalUniqueWords: 0, knownWordCount: 0 }),
-        400,
-      );
+      return c.json(statsJson('mediaKnownWordsSummary', NO_KNOWN_WORD_DATA), 400);
     }
-    const knownWordsSet = loadKnownWordsSet(options?.knownWordCachePath);
-    if (!knownWordsSet) {
-      return c.json(
-        statsJson('mediaKnownWordsSummary', { totalUniqueWords: 0, knownWordCount: 0 }),
-      );
-    }
-    const headwords = await tracker.getMediaDistinctHeadwords(videoId);
-    return c.json(statsJson('mediaKnownWordsSummary', countKnownWords(headwords, knownWordsSet)));
+    const summary = await summarizeScope({ videoId });
+    return c.json(statsJson('mediaKnownWordsSummary', summary));
   });
 
   app.patch('/api/stats/anime/:animeId/anilist', async (c) => {
@@ -188,11 +191,7 @@ export function registerStatsIntegrationRoutes(
     const rawSessions = await tracker.getEpisodeSessions(videoId);
     const words = await tracker.getEpisodeWords(videoId);
     const cardEvents = await tracker.getEpisodeCardEvents(videoId);
-    const sessions = await enrichSessionsWithKnownWordMetrics(
-      tracker,
-      rawSessions,
-      options?.knownWordCachePath,
-    );
+    const sessions = await enrichSessionsWithKnownWordMetrics(tracker, rawSessions, options);
     return c.json(statsJson('episodeDetail', { sessions, words, cardEvents }));
   });
 

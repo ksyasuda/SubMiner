@@ -30,7 +30,6 @@ import {
   type SessionEventNoteInfo,
   type SessionChartPlotArea,
 } from '../../lib/session-events';
-import { getSessionDisplayWordCount } from '../../lib/session-word-count';
 import { buildLookupRateDisplay } from '../../lib/yomitan-lookup';
 import type { SessionEvent, SessionSummary } from '../../types/stats';
 import { SessionEventOverlay } from './SessionEventOverlay';
@@ -91,8 +90,8 @@ export function SessionDetail({ session }: SessionDetailProps) {
   const pendingNoteIdsRef = useRef<Set<number>>(new Set());
 
   const density = useMemo(
-    () => buildSessionDensity(timeline, knownWordsTimeline, events),
-    [timeline, knownWordsTimeline, events],
+    () => buildSessionDensity(timeline, knownWordsTimeline, events, session.wordsSeen),
+    [timeline, knownWordsTimeline, events, session.wordsSeen],
   );
   const { yomitanLookupEvents, markers } = useMemo(() => buildSessionChartEvents(events), [events]);
   const activeMarkerKey = resolveActiveSessionMarkerKey(hoveredMarkerKey, pinnedMarkerKey);
@@ -217,7 +216,7 @@ export function buildSessionStatTiles(session: SessionSummary): Array<{
   detail: string;
   colorClass: string;
 }> {
-  const words = getSessionDisplayWordCount(session);
+  const words = session.wordsSeen;
   const activeMin = session.activeWatchedMs / 60_000;
   const wordsPerMin = activeMin > 0 ? words / activeMin : 0;
   const linesPerMin = activeMin > 0 ? session.linesSeen / activeMin : 0;
@@ -225,7 +224,6 @@ export function buildSessionStatTiles(session: SessionSummary): Array<{
   const pausedPct =
     session.totalWatchedMs > 0 ? Math.round((pausedMs / session.totalWatchedMs) * 100) : 0;
   const lookupRate = buildLookupRateDisplay(session.yomitanLookupCount, words);
-  const hasKnownRate = session.knownWordsSeen > 0 && words > 0;
 
   return [
     {
@@ -245,10 +243,11 @@ export function buildSessionStatTiles(session: SessionSummary): Array<{
     {
       key: 'known',
       label: 'Known',
-      value: hasKnownRate ? `${session.knownWordRate.toFixed(0)}%` : '—',
-      detail: hasKnownRate
-        ? `${formatNumber(session.knownWordsSeen)} known words`
-        : 'no known-word data',
+      value: session.knownWordRate !== null ? `${session.knownWordRate.toFixed(0)}%` : '—',
+      detail:
+        session.knownWordRate !== null
+          ? `${formatNumber(session.knownWordsSeen)} known words seen`
+          : 'no known-word data',
       colorClass: 'text-ctp-green',
     },
     {

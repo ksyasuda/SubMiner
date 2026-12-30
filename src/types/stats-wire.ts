@@ -16,8 +16,14 @@ export interface SessionSummary {
   lookupCount: number;
   lookupHits: number;
   yomitanLookupCount: number;
+  /**
+   * Times a countable word appeared: no particles, grammar, names or hidden words. Raw tokens
+   * when the session has no stored lines.
+   */
+  wordsSeen: number;
   knownWordsSeen: number;
-  knownWordRate: number;
+  /** Percent of `wordsSeen` that is known; null without known-word data. */
+  knownWordRate: number | null;
 }
 
 export interface DailyRollup {
@@ -220,6 +226,7 @@ export interface OverviewData {
     totalLookupCount: number;
     totalLookupHits: number;
     totalYomitanLookupCount: number;
+    wordsToday: number;
     newWordsToday: number;
     newWordsThisWeek: number;
   };
@@ -231,6 +238,7 @@ export interface MediaLibraryItem {
   totalSessions: number;
   totalActiveMs: number;
   totalCards: number;
+  /** Raw saved tokens. Detail pages recount these as words; library lists don't show them. */
   totalTokensSeen: number;
   lastWatchedMs: number;
   hasCoverArt: number;
@@ -300,6 +308,7 @@ export interface AnimeLibraryItem {
   totalSessions: number;
   totalActiveMs: number;
   totalCards: number;
+  /** Raw saved tokens. Detail pages recount these as words; library lists don't show them. */
   totalTokensSeen: number;
   episodeCount: number;
   episodesTotal: number | null;
@@ -550,6 +559,8 @@ export interface WordDetailData {
     pos1: string | null;
     pos2: string | null;
     pos3: string | null;
+    /** A character-dictionary name, so totals leave out an ordinary word spelled the same. */
+    isName: boolean;
     /** Times seen across every form of this dictionary word. */
     frequency: number;
     frequencyRank: number | null;

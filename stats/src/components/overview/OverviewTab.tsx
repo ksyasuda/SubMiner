@@ -14,7 +14,7 @@ import {
   confirmDayGroupDelete,
   confirmAnimeGroupDelete,
 } from '../../lib/delete-confirm';
-import type { SessionSummary } from '../../types/stats';
+import type { SessionSummary, StatsKnownWordsSummary } from '../../types/stats';
 
 interface OverviewTabProps {
   onNavigateToMediaDetail: (videoId: number, sessionId?: number | null) => void;
@@ -32,10 +32,7 @@ export function OverviewTab({
   const { calendar, loading: calLoading, error: calendarError } = useStreakCalendar(90, refreshKey);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deletingIds, setDeletingIds] = useState<Set<number>>(new Set());
-  const [knownWordsSummary, setKnownWordsSummary] = useState<{
-    totalUniqueWords: number;
-    knownWordCount: number;
-  } | null>(null);
+  const [knownWordsSummary, setKnownWordsSummary] = useState<StatsKnownWordsSummary | null>(null);
 
   useEffect(() => {
     let cancelled = false;

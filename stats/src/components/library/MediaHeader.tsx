@@ -4,14 +4,11 @@ import { formatDuration, formatNumber, formatPercent } from '../../lib/formatter
 import { getStatsClient } from '../../hooks/useStatsApi';
 import { buildLookupRateDisplay } from '../../lib/yomitan-lookup';
 import { resolveMediaArtworkUrl } from '../../lib/media-library-grouping';
-import type { MediaDetailData } from '../../types/stats';
+import type { MediaDetailData, StatsKnownWordsSummary } from '../../types/stats';
 
 interface MediaHeaderProps {
   detail: NonNullable<MediaDetailData['detail']>;
-  initialKnownWordsSummary?: {
-    totalUniqueWords: number;
-    knownWordCount: number;
-  } | null;
+  initialKnownWordsSummary?: StatsKnownWordsSummary | null;
   onDeleteEpisode?: () => void;
   isDeletingEpisode?: boolean;
 }
@@ -22,16 +19,13 @@ export function MediaHeader({
   onDeleteEpisode,
   isDeletingEpisode = false,
 }: MediaHeaderProps) {
-  const knownTokenRate =
-    detail.totalLookupCount > 0 ? detail.totalLookupHits / detail.totalLookupCount : null;
   const avgSessionMs =
     detail.totalSessions > 0 ? Math.round(detail.totalActiveMs / detail.totalSessions) : 0;
   const lookupRate = buildLookupRateDisplay(detail.totalYomitanLookupCount, detail.totalTokensSeen);
 
-  const [knownWordsSummary, setKnownWordsSummary] = useState<{
-    totalUniqueWords: number;
-    knownWordCount: number;
-  } | null>(initialKnownWordsSummary);
+  const [knownWordsSummary, setKnownWordsSummary] = useState<StatsKnownWordsSummary | null>(
+    initialKnownWordsSummary,
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -118,25 +112,30 @@ export function MediaHeader({
             </div>
           </div>
           {knownWordsSummary && knownWordsSummary.totalUniqueWords > 0 ? (
-            <div>
-              <div className="text-ctp-green font-medium">
-                {formatNumber(knownWordsSummary.knownWordCount)} /{' '}
-                {formatNumber(knownWordsSummary.totalUniqueWords)}
+            <>
+              <div>
+                <div className="text-ctp-green font-medium">
+                  {formatNumber(knownWordsSummary.knownWordCount)} /{' '}
+                  {formatNumber(knownWordsSummary.totalUniqueWords)}
+                </div>
+                <div className="text-xs text-ctp-overlay2">
+                  known unique words (
+                  {Math.round(
+                    (knownWordsSummary.knownWordCount / knownWordsSummary.totalUniqueWords) * 100,
+                  )}
+                  %)
+                </div>
               </div>
-              <div className="text-xs text-ctp-overlay2">
-                known unique words (
-                {Math.round(
-                  (knownWordsSummary.knownWordCount / knownWordsSummary.totalUniqueWords) * 100,
-                )}
-                %)
+              <div>
+                <div className="text-ctp-green font-medium">
+                  {formatPercent(
+                    knownWordsSummary.knownWordsSeen / knownWordsSummary.totalWordsSeen,
+                  )}
+                </div>
+                <div className="text-xs text-ctp-overlay2">of words seen are known</div>
               </div>
-            </div>
-          ) : (
-            <div>
-              <div className="text-ctp-peach font-medium">{formatPercent(knownTokenRate)}</div>
-              <div className="text-xs text-ctp-overlay2">known word match rate</div>
-            </div>
-          )}
+            </>
+          ) : null}
           <div>
             <div className="text-ctp-text font-medium">{detail.totalSessions}</div>
             <div className="text-xs text-ctp-overlay2">sessions</div>

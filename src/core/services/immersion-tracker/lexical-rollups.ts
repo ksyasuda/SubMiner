@@ -21,8 +21,9 @@ const LOCAL_EPOCH_DAY_SQL = `
 // v3 re-derives visibility for rows a re-seen word forced visible and repairs
 // last_seen values left behind by session deletes. v4 re-derives visibility for
 // rows vocabulary cleanup repaired without updating it. v5 converts seen
-// dates that an old aggregate refresh stored in milliseconds.
-const LEXICAL_DAILY_ROLLUP_VERSION = '5';
+// dates that an old aggregate refresh stored in milliseconds. v6 re-derives
+// visibility with character names and dictionary-form readings available.
+const LEXICAL_DAILY_ROLLUP_VERSION = '6';
 const LEXICAL_DAILY_ROLLUP_VERSION_KEY = 'lexical_daily_rollups_version';
 const VOCABULARY_VISIBILITY_SCAN_BATCH_SIZE = 5_000;
 
@@ -81,7 +82,7 @@ function createWordRollupTriggers(db: DatabaseSync): void {
     WHEN NEW.first_seen IS NOT NULL AND NEW.vocabulary_visible = 1
     BEGIN
       INSERT INTO imm_lexical_daily_rollups(epoch_day, word_count, word_count_without_names, kanji_count)
-      VALUES (${dayForNew}, 1, CASE WHEN NEW.pos2 = '固有名詞' THEN 0 ELSE 1 END, 0)
+      VALUES (${dayForNew}, 1, 1 - NEW.is_name, 0)
       ON CONFLICT(epoch_day) DO UPDATE SET
         word_count = word_count + 1,
         word_count_without_names = word_count_without_names + excluded.word_count_without_names;
@@ -92,7 +93,7 @@ function createWordRollupTriggers(db: DatabaseSync): void {
     WHEN OLD.first_seen IS NOT NULL AND OLD.vocabulary_visible = 1
     BEGIN
       INSERT INTO imm_lexical_daily_rollups(epoch_day, word_count, word_count_without_names, kanji_count)
-      VALUES (${dayForOld}, -1, CASE WHEN OLD.pos2 = '固有名詞' THEN 0 ELSE -1 END, 0)
+      VALUES (${dayForOld}, -1, OLD.is_name - 1, 0)
       ON CONFLICT(epoch_day) DO UPDATE SET
         word_count = word_count - 1,
         word_count_without_names = word_count_without_names + excluded.word_count_without_names;
@@ -101,19 +102,19 @@ function createWordRollupTriggers(db: DatabaseSync): void {
     END;
 
     CREATE TRIGGER imm_words_lexical_rollup_first_seen_update
-    AFTER UPDATE OF first_seen, pos2, vocabulary_visible ON imm_words
+    AFTER UPDATE OF first_seen, is_name, vocabulary_visible ON imm_words
     WHEN OLD.first_seen IS NOT NEW.first_seen
-      OR OLD.pos2 IS NOT NEW.pos2
+      OR OLD.is_name IS NOT NEW.is_name
       OR OLD.vocabulary_visible IS NOT NEW.vocabulary_visible
     BEGIN
       INSERT INTO imm_lexical_daily_rollups(epoch_day, word_count, word_count_without_names, kanji_count)
-      SELECT ${dayForOld}, -1, CASE WHEN OLD.pos2 = '固有名詞' THEN 0 ELSE -1 END, 0
+      SELECT ${dayForOld}, -1, OLD.is_name - 1, 0
       WHERE OLD.first_seen IS NOT NULL AND OLD.vocabulary_visible = 1
       ON CONFLICT(epoch_day) DO UPDATE SET
         word_count = word_count - 1,
         word_count_without_names = word_count_without_names + excluded.word_count_without_names;
       INSERT INTO imm_lexical_daily_rollups(epoch_day, word_count, word_count_without_names, kanji_count)
-      SELECT ${dayForNew}, 1, CASE WHEN NEW.pos2 = '固有名詞' THEN 0 ELSE 1 END, 0
+      SELECT ${dayForNew}, 1, 1 - NEW.is_name, 0
       WHERE NEW.first_seen IS NOT NULL AND NEW.vocabulary_visible = 1
       ON CONFLICT(epoch_day) DO UPDATE SET
         word_count = word_count + 1,
@@ -221,7 +222,8 @@ export function rebuildLexicalDailyRollups(db: DatabaseSync): void {
     db.exec('BEGIN IMMEDIATE');
     transactionStarted = true;
     const scanVocabulary = db.prepare(
-      `SELECT id, word, headword, reading, part_of_speech AS partOfSpeech,
+      `SELECT id, word, headword, reading, headword_reading AS headwordReading,
+         is_name AS isName, part_of_speech AS partOfSpeech,
          pos1, pos2, pos3, frequency_rank AS frequencyRank
        FROM imm_words
        WHERE id > ?
@@ -251,7 +253,7 @@ export function rebuildLexicalDailyRollups(db: DatabaseSync): void {
     db.exec(`
       INSERT INTO imm_lexical_daily_rollups(epoch_day, word_count, word_count_without_names, kanji_count)
       SELECT ${localEpochDaySql('first_seen')}, COUNT(*),
-        SUM(CASE WHEN pos2 = '固有名詞' THEN 0 ELSE 1 END), 0
+        SUM(1 - is_name), 0
       FROM imm_words
       WHERE first_seen IS NOT NULL AND vocabulary_visible = 1
       GROUP BY ${localEpochDaySql('first_seen')};

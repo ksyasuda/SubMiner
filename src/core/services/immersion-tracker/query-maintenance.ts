@@ -10,9 +10,10 @@ import {
 import { nowMs } from './time';
 import { resolveAnimeAnilistConflictInTransaction } from './anime-season-repair';
 import { deleteMaintenanceBatch } from './query-delete-maintenance';
-import { PartOfSpeech, type MergedToken } from '../../../types';
-import { shouldExcludeTokenFromVocabularyPersistence } from '../tokenizer/annotation-stage';
+import { PartOfSpeech } from '../../../types';
 import { deriveStoredPartOfSpeech } from '../tokenizer/part-of-speech';
+import { isCompleteReadingForSurface } from '../tokenizer/known-word-match';
+import { isProperNoun } from './countable-words';
 import { isVocabularyStatsRowVisible, type VocabularyVisibilityRow } from './vocabulary-visibility';
 import {
   cleanupUnusedCoverArtBlobHash,
@@ -25,6 +26,7 @@ type CleanupVocabularyRow = {
   word: string;
   headword: string;
   reading: string | null;
+  headword_reading: string;
   part_of_speech: string | null;
   pos1: string | null;
   pos2: string | null;
@@ -55,33 +57,6 @@ type CleanupVocabularyStatsOptions = {
     pos3: string;
   } | null>;
 };
-
-function toStoredWordToken(row: {
-  word: string;
-  headword: string;
-  part_of_speech: string | null;
-  pos1: string | null;
-  pos2: string | null;
-  pos3: string | null;
-}): MergedToken {
-  return {
-    surface: row.word || row.headword || '',
-    reading: '',
-    headword: row.headword || row.word || '',
-    startPos: 0,
-    endPos: 0,
-    partOfSpeech: deriveStoredPartOfSpeech({
-      partOfSpeech: row.part_of_speech,
-      pos1: row.pos1,
-    }),
-    pos1: row.pos1 ?? '',
-    pos2: row.pos2 ?? '',
-    pos3: row.pos3 ?? '',
-    isMerged: true,
-    isKnown: false,
-    isNPlusOneTarget: false,
-  };
-}
 
 function normalizePosField(value: string | null | undefined): string {
   return typeof value === 'string' ? value.trim() : '';
@@ -155,6 +130,19 @@ function shouldUpdateStoredVocabularyPos(
   );
 }
 
+/** The stored dictionary-form reading, or the word's own reading when it is the dictionary form. */
+function resolveHeadwordReading(
+  row: CleanupVocabularyRow,
+  resolved: ResolvedVocabularyPos | null,
+): string {
+  const headword = resolved?.headword ?? row.headword;
+  if (headword === row.headword && row.headword_reading) return row.headword_reading;
+  const reading = resolved?.reading ?? '';
+  return row.word === headword && reading && isCompleteReadingForSurface(headword, reading)
+    ? reading
+    : '';
+}
+
 function chooseMergedPartOfSpeech(
   current: string | null | undefined,
   incoming: ResolvedVocabularyPos,
@@ -181,9 +169,14 @@ async function maybeResolveLegacyVocabularyPos(
 
   const resolved = await options.resolveLegacyPos(row);
   if (resolved) {
+    const headword = normalizePosField(resolved.headword) || normalizePosField(row.word);
+    // The recorded reading comes from the subtitle line. The resolver only sees the word
+    // alone, so it would guess あく for a 開く that was read ひらく.
+    const recordedReading =
+      row.word === headword && row.headword === headword ? row.headword_reading : '';
     return {
-      headword: normalizePosField(resolved.headword) || normalizePosField(row.word),
-      reading: normalizePosField(resolved.reading),
+      headword,
+      reading: recordedReading || normalizePosField(resolved.reading),
       hasPosMetadata: true,
       partOfSpeech: deriveStoredPartOfSpeech({
         partOfSpeech: resolved.partOfSpeech,
@@ -202,25 +195,28 @@ export async function cleanupVocabularyStats(
   db: DatabaseSync,
   options: CleanupVocabularyStatsOptions = {},
 ): Promise<{ scanned: number; kept: number; deleted: number; repaired: number }> {
-  const selectWords = `SELECT id, word, headword, reading, part_of_speech, pos1, pos2, pos3, first_seen, last_seen, frequency
+  const selectWords = `SELECT id, word, headword, reading, headword_reading, part_of_speech, pos1, pos2, pos3, first_seen, last_seen, frequency
        FROM imm_words`;
-  const rows = db.prepare(selectWords).all() as CleanupVocabularyRow[];
+  // Names are left alone: a character name's POS tags describe an unrelated parse.
+  const rows = db.prepare(selectWords + ' WHERE is_name = 0').all() as CleanupVocabularyRow[];
   const readCurrent = db.prepare(selectWords + ' WHERE id = ?');
   const findDuplicateStmt = db.prepare(
     `SELECT id, part_of_speech, pos1, pos2, pos3, first_seen, last_seen, frequency
      FROM imm_words
-     WHERE headword = ? AND word = ? AND reading = ? AND id != ?`,
+     WHERE headword = ? AND word = ? AND reading = ? AND is_name = ? AND id != ?`,
   );
   const deleteStmt = db.prepare('DELETE FROM imm_words WHERE id = ?');
   const updateStmt = db.prepare(
     `UPDATE imm_words
-     SET headword = ?, reading = ?, part_of_speech = ?, pos1 = ?, pos2 = ?, pos3 = ?
+     SET headword = ?, reading = ?, headword_reading = ?, is_name = ?,
+         part_of_speech = ?, pos1 = ?, pos2 = ?, pos3 = ?
      WHERE id = ?`,
   );
   const mergeWordStmt = db.prepare(
     `UPDATE imm_words
      SET
        frequency = COALESCE(frequency, 0) + ?,
+       headword_reading = COALESCE(NULLIF(headword_reading, ''), ?),
        part_of_speech = ?,
        pos1 = ?,
        pos2 = ?,
@@ -242,7 +238,8 @@ export async function cleanupVocabularyStats(
     'DELETE FROM imm_word_line_occurrences WHERE word_id = ?',
   );
   const selectVisibilityInputsStmt = db.prepare(
-    `SELECT word, headword, reading, part_of_speech AS partOfSpeech,
+    `SELECT word, headword, reading, headword_reading AS headwordReading,
+       is_name AS isName, part_of_speech AS partOfSpeech,
        pos1, pos2, pos3, frequency_rank AS frequencyRank
      FROM imm_words
      WHERE id = ?`,
@@ -298,14 +295,19 @@ export async function cleanupVocabularyStats(
           else kept.push(row.id);
           continue;
         }
+        const headwordReading = resolveHeadwordReading(row, resolvedPos);
         const shouldRepair = Boolean(
-          resolvedPos && shouldUpdateStoredVocabularyPos(row, resolvedPos),
+          resolvedPos &&
+          (shouldUpdateStoredVocabularyPos(row, resolvedPos) ||
+            headwordReading !== row.headword_reading),
         );
         if (resolvedPos && shouldRepair) {
+          const isName = isProperNoun(resolvedPos.pos2) ? 1 : 0;
           const duplicate = findDuplicateStmt.get(
             resolvedPos.headword,
             row.word,
             resolvedPos.reading,
+            isName,
             row.id,
           ) as {
             id: number;
@@ -322,6 +324,7 @@ export async function cleanupVocabularyStats(
             deleteOccurrencesStmt.run(row.id);
             mergeWordStmt.run(
               row.frequency ?? 0,
+              headwordReading,
               chooseMergedPartOfSpeech(duplicate.part_of_speech, resolvedPos),
               normalizePosField(duplicate.pos1) || resolvedPos.pos1,
               normalizePosField(duplicate.pos2) || resolvedPos.pos2,
@@ -335,10 +338,11 @@ export async function cleanupVocabularyStats(
             syncWordVisibility(duplicate.id);
             const destination = readCurrent.get(duplicate.id) as CleanupVocabularyRow;
             if (
-              destination.part_of_speech !== duplicate.part_of_speech ||
-              destination.pos1 !== duplicate.pos1 ||
-              destination.pos2 !== duplicate.pos2 ||
-              destination.pos3 !== duplicate.pos3
+              !isName &&
+              (destination.part_of_speech !== duplicate.part_of_speech ||
+                destination.pos1 !== duplicate.pos1 ||
+                destination.pos2 !== duplicate.pos2 ||
+                destination.pos3 !== duplicate.pos3)
             )
               merged.set(duplicate.id, destination);
             deleteStmt.run(row.id);
@@ -350,6 +354,8 @@ export async function cleanupVocabularyStats(
           updateStmt.run(
             resolvedPos.headword,
             resolvedPos.reading,
+            headwordReading,
+            isName,
             resolvedPos.partOfSpeech,
             resolvedPos.pos1,
             resolvedPos.pos2,
@@ -361,25 +367,21 @@ export async function cleanupVocabularyStats(
         }
 
         const effectiveRow = {
-          ...row,
+          word: row.word,
           headword: resolvedPos?.headword ?? row.headword,
           reading: resolvedPos?.reading ?? row.reading,
-          part_of_speech: resolvedPos?.hasPosMetadata
-            ? resolvedPos.partOfSpeech
-            : row.part_of_speech,
+          headwordReading,
+          partOfSpeech: resolvedPos?.hasPosMetadata ? resolvedPos.partOfSpeech : row.part_of_speech,
           pos1: resolvedPos?.pos1 ?? row.pos1,
           pos2: resolvedPos?.pos2 ?? row.pos2,
           pos3: resolvedPos?.pos3 ?? row.pos3,
         };
         const missingPos =
-          !normalizePosField(effectiveRow.part_of_speech) &&
+          !normalizePosField(effectiveRow.partOfSpeech) &&
           !normalizePosField(effectiveRow.pos1) &&
           !normalizePosField(effectiveRow.pos2) &&
           !normalizePosField(effectiveRow.pos3);
-        if (
-          missingPos ||
-          shouldExcludeTokenFromVocabularyPersistence(toStoredWordToken(effectiveRow))
-        ) {
+        if (missingPos || !isVocabularyStatsRowVisible(effectiveRow)) {
           deleteStmt.run(row.id);
           deleted += 1;
           continue;

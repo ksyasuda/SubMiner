@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { createLogger } from '../../../logger';
+import { isProperNoun } from './countable-words';
 import { applySessionLifetimeSummary, reconcileStaleActiveSessions } from './lifetime';
 import {
   buildVideoKey,
@@ -95,7 +96,7 @@ export function recoverForSync(source: string, destination = source): void {
   }
 }
 
-function validateWord(word: Omit<CountedWordOccurrence, 'occurrenceCount'>): void {
+function normalizePendingWord(word: Omit<CountedWordOccurrence, 'occurrenceCount'>): void {
   if (
     ![
       word.headword,
@@ -110,6 +111,9 @@ function validateWord(word: Omit<CountedWordOccurrence, 'occurrenceCount'>): voi
   ) {
     throw new Error('Invalid pending word');
   }
+  // Files saved by versions before schema 31 lack these.
+  if (typeof word.headwordReading !== 'string') word.headwordReading = '';
+  word.isName = word.isName === true || isProperNoun(word.pos2);
 }
 
 // SQLite's column affinity doesn't reject text in integer columns. Check
@@ -158,7 +162,7 @@ function validatePendingPlayback(session: FinishedPlayback): void {
     } else if (write.kind === 'word' || write.kind === 'kanji' || write.kind === 'subtitleLine') {
       if (!Number.isFinite(write.firstSeen) || !Number.isFinite(write.lastSeen))
         throw new Error('Invalid occurrence time');
-      if (write.kind === 'word') validateWord(write);
+      if (write.kind === 'word') normalizePendingWord(write);
       if (write.kind === 'kanji' && typeof write.kanji !== 'string')
         throw new Error('Invalid pending kanji');
       if (write.kind === 'subtitleLine') {
@@ -173,7 +177,7 @@ function validatePendingPlayback(session: FinishedPlayback): void {
           !Array.isArray(write.kanjiOccurrences)
         )
           throw new Error('Invalid subtitle line');
-        for (const word of write.wordOccurrences) validateWord(word);
+        for (const word of write.wordOccurrences) normalizePendingWord(word);
         for (const entry of write.kanjiOccurrences) {
           if (typeof entry.kanji !== 'string') throw new Error('Invalid pending kanji');
         }

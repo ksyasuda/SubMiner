@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { knownWordMatcher, recordWord } from '../words-test-support';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -147,7 +148,7 @@ function insertFilteredWordOccurrence(
         headword, word, reading, pos1, pos2, pos3, part_of_speech,
         first_seen, last_seen, frequency
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(headword, word, reading) DO UPDATE SET
+      ON CONFLICT(headword, word, reading, is_name) DO UPDATE SET
         frequency = imm_words.frequency + excluded.frequency,
         last_seen = excluded.last_seen
       RETURNING id`,
@@ -1507,7 +1508,7 @@ test('getQueryHints computes weekly new-word cutoff from calendar midnights', ()
   });
 });
 
-test('word-count read models use filtered persisted occurrences with raw fallback', () => {
+test('word totals use stored countable words, or raw tokens for sessions without lines', () => {
   const dbPath = makeDbPath();
   const db = openTestDb(dbPath);
 
@@ -1568,6 +1569,7 @@ test('word-count read models use filtered persisted occurrences with raw fallbac
       pos2: '*|自立',
       pos3: '*',
     });
+    db.exec("UPDATE imm_words SET vocabulary_visible = 0 WHERE headword = 'じゃない'");
 
     db.prepare(
       `
@@ -1578,29 +1580,26 @@ test('word-count read models use filtered persisted occurrences with raw fallbac
       `,
     ).run(Math.floor(startedAtMs / 86_400_000), videoId, 2, 1, 2, 12, 0);
 
-    const summaries = getSessionSummaries(db, 10);
-    assert.equal(
-      summaries.find((session) => session.sessionId === withOccurrences.sessionId)?.tokensSeen,
-      5,
+    const summaries = new Map(
+      getSessionSummaries(db, 10).map((session) => [session.sessionId, session]),
     );
-    assert.equal(
-      summaries.find((session) => session.sessionId === fallbackOnly.sessionId)?.tokensSeen,
-      7,
-    );
+    assert.equal(summaries.get(withOccurrences.sessionId)?.tokensSeen, 5);
+    assert.equal(summaries.get(withOccurrences.sessionId)?.wordsSeen, 2);
+    assert.equal(summaries.get(fallbackOnly.sessionId)?.wordsSeen, 7);
 
     const hints = getQueryHints(db);
     assert.equal(hints.totalTokensSeen, 9);
 
     const rollup = getDailyRollups(db, 1)[0]!;
-    assert.equal(rollup.totalTokensSeen, 12);
-    assert.equal(rollup.tokensPerMin, 12);
+    assert.equal(rollup.totalTokensSeen, 9);
+    assert.equal(rollup.tokensPerMin, 9);
   } finally {
     db.close();
     cleanupDbPath(dbPath);
   }
 });
 
-test('rollups keep persisted totals when retained-session word counts are partial', () => {
+test('rollups keep the raw tokens of sessions that are no longer stored', () => {
   const dbPath = makeDbPath();
   const db = openTestDb(dbPath);
 
@@ -1821,9 +1820,9 @@ test('getVocabularyStats returns rows ordered by frequency descending', () => {
     const stmts = createTrackerPreparedStatements(db);
 
     // Insert words with the highest-frequency entry inserted after another word
-    stmts.wordUpsertStmt.run('犬', '犬', 'いぬ', 'noun', '名詞', '一般', '', 1_500, 1_500);
-    stmts.wordUpsertStmt.run('猫', '猫', 'ねこ', 'noun', '名詞', '一般', '', 1_000, 2_000);
-    stmts.wordUpsertStmt.run('猫', '猫', 'ねこ', 'noun', '名詞', '一般', '', 1_000, 3_000);
+    recordWord(stmts, ['犬', '犬', 'いぬ', 'noun', '名詞', '一般', '', 1_500, 1_500]);
+    recordWord(stmts, ['猫', '猫', 'ねこ', 'noun', '名詞', '一般', '', 1_000, 2_000]);
+    recordWord(stmts, ['猫', '猫', 'ねこ', 'noun', '名詞', '一般', '', 1_000, 3_000]);
 
     const rows = getVocabularyStats(db, 10);
 
@@ -1885,14 +1884,15 @@ test('getVocabularySummary counts every tracked vocabulary row instead of a disp
     }
     insertWord.run('今週', '今週', nowSec - 86_400, nowSec - 86_400);
 
-    assert.deepEqual(getVocabularySummary(db, new Set(['単語0', '今週']), nowSec * 1000), {
+    assert.deepEqual(getVocabularySummary(db, knownWordMatcher('単語0', '今週'), nowSec * 1000), {
       uniqueWords: 502,
       uniqueWordsWithoutNames: 502,
       uniqueKanji: 201,
       newThisWeek: 1,
       newThisWeekWithoutNames: 1,
       knownWordCount: 2,
-      knownWordCountWithoutNames: 2,
+      totalWordsSeen: 502,
+      knownWordsSeen: 2,
     });
   } finally {
     db.close();
@@ -1909,12 +1909,12 @@ test('getVocabularySummary applies vocabulary exclusions and Hide Names totals',
     const insertWord = db.prepare(`
       INSERT INTO imm_words (
         headword, word, reading, part_of_speech, pos1, pos2, pos3,
-        first_seen, last_seen, frequency
-      ) VALUES (?, ?, '', 'noun', '名詞', ?, '', 1, 1, 1)
+        first_seen, last_seen, frequency, is_name
+      ) VALUES (?, ?, '', 'noun', '名詞', ?, '', 1, 1, 1, ?)
     `);
-    insertWord.run('猫', '猫', '一般');
-    insertWord.run('太郎', '太郎', '固有名詞');
-    insertWord.run('東京', '東京都', '一般');
+    insertWord.run('猫', '猫', '一般', 0);
+    insertWord.run('太郎', '太郎', '固有名詞', 1);
+    insertWord.run('東京', '東京都', '一般', 0);
     db.prepare(
       `
       INSERT INTO imm_stats_excluded_words (headword, word, reading)
@@ -1922,15 +1922,19 @@ test('getVocabularySummary applies vocabulary exclusions and Hide Names totals',
     `,
     ).run();
 
-    assert.deepEqual(getVocabularySummary(db, new Set(['猫', '太郎', '東京']), 9 * 86_400_000), {
-      uniqueWords: 2,
-      uniqueWordsWithoutNames: 1,
-      uniqueKanji: 0,
-      newThisWeek: 0,
-      newThisWeekWithoutNames: 0,
-      knownWordCount: 2,
-      knownWordCountWithoutNames: 1,
-    });
+    assert.deepEqual(
+      getVocabularySummary(db, knownWordMatcher('猫', '太郎', '東京'), 9 * 86_400_000),
+      {
+        uniqueWords: 2,
+        uniqueWordsWithoutNames: 1,
+        uniqueKanji: 0,
+        newThisWeek: 0,
+        newThisWeekWithoutNames: 0,
+        knownWordCount: 1,
+        totalWordsSeen: 1,
+        knownWordsSeen: 1,
+      },
+    );
   } finally {
     db.close();
     cleanupDbPath(dbPath);
@@ -1953,8 +1957,8 @@ test('getVocabularySummary counts identically across id-keyed scan batches', () 
       insertWord.run(`単語${index}`, `単語${index}`);
     }
 
-    const fullScan = getVocabularySummary(db, new Set(['単語0']), 9 * 86_400_000);
-    const batchedScan = getVocabularySummary(db, new Set(['単語0']), 9 * 86_400_000, 2);
+    const fullScan = getVocabularySummary(db, knownWordMatcher('単語0'), 9 * 86_400_000);
+    const batchedScan = getVocabularySummary(db, knownWordMatcher('単語0'), 9 * 86_400_000, 2);
 
     assert.equal(fullScan.uniqueWords, 5);
     assert.deepEqual(batchedScan, fullScan);
@@ -1972,7 +1976,7 @@ test('getVocabularyStats filters rows that fail tokenizer vocabulary rules', () 
     ensureSchema(db);
     const stmts = createTrackerPreparedStatements(db);
 
-    stmts.wordUpsertStmt.run(
+    recordWord(stmts, [
       'どうしても',
       'どうしてもって',
       'どうしてもって',
@@ -1982,8 +1986,8 @@ test('getVocabularyStats filters rows that fail tokenizer vocabulary rules', () 
       '',
       1_000,
       1_000,
-    );
-    stmts.wordUpsertStmt.run(
+    ]);
+    recordWord(stmts, [
       'じゃない',
       'じゃない',
       '',
@@ -1993,8 +1997,8 @@ test('getVocabularyStats filters rows that fail tokenizer vocabulary rules', () 
       '*',
       1_100,
       1_100,
-    );
-    stmts.wordUpsertStmt.run(
+    ]);
+    recordWord(stmts, [
       '何か',
       '何か',
       'なにか',
@@ -2004,8 +2008,8 @@ test('getVocabularyStats filters rows that fail tokenizer vocabulary rules', () 
       '一般|*',
       1_200,
       1_200,
-    );
-    stmts.wordUpsertStmt.run('猫', '猫', 'ねこ', 'noun', '名詞', '一般', '', 1_500, 1_500);
+    ]);
+    recordWord(stmts, ['猫', '猫', 'ねこ', 'noun', '名詞', '一般', '', 1_500, 1_500]);
 
     const rows = getVocabularyStats(db, 10);
 
@@ -2028,7 +2032,7 @@ test('getVocabularyStats pages past hidden rows until enough visible rows are co
     const stmts = createTrackerPreparedStatements(db);
 
     for (let i = 0; i < 105; i += 1) {
-      stmts.wordUpsertStmt.run(
+      recordWord(stmts, [
         `助詞${i}`,
         `助詞${i}`,
         `じょし${i}`,
@@ -2038,9 +2042,9 @@ test('getVocabularyStats pages past hidden rows until enough visible rows are co
         '',
         10_000 - i,
         1_000,
-      );
+      ]);
     }
-    stmts.wordUpsertStmt.run('猫', '猫', 'ねこ', 'noun', '名詞', '一般', '', 1, 1_000);
+    recordWord(stmts, ['猫', '猫', 'ねこ', 'noun', '名詞', '一般', '', 1, 1_000]);
 
     const rows = getVocabularyStats(db, 1);
 
@@ -2143,7 +2147,8 @@ test('cleanupVocabularyStats repairs stored POS metadata and removes excluded im
       pos2: string;
     }>;
 
-    assert.deepEqual(result, { scanned: 6, kept: 3, deleted: 3, repaired: 2 });
+    // Two are POS repairs, and two only gain the reading of their dictionary form.
+    assert.deepEqual(result, { scanned: 6, kept: 3, deleted: 3, repaired: 4 });
     assert.deepEqual(
       rows.map((row) => ({ headword: row.headword, frequency: row.frequency })),
       [
@@ -2849,8 +2854,9 @@ test('getSessionWordsByLine joins word occurrences through imm_words.id', () => 
       db
         .prepare(
           `INSERT INTO imm_words (
-            headword, word, reading, pos1, pos2, pos3, part_of_speech, first_seen, last_seen, frequency
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            headword, word, reading, pos1, pos2, pos3, part_of_speech, first_seen, last_seen, frequency,
+            vocabulary_visible
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
         )
         .run(
           'じゃない',
@@ -2872,7 +2878,14 @@ test('getSessionWordsByLine joins word occurrences through imm_words.id', () => 
     ).run(lineId, excludedWordId, 3);
 
     assert.deepEqual(getSessionWordsByLine(db, sessionId), [
-      { lineIndex: 0, headword: '猫', occurrenceCount: 1 },
+      {
+        lineIndex: 0,
+        headword: '猫',
+        surface: '猫',
+        reading: 'ねこ',
+        headwordReading: '',
+        seen: 1,
+      },
     ]);
   } finally {
     db.close();
@@ -5010,7 +5023,7 @@ test('getTrendsDashboard librarySummary returns null lookupsPerHundred when word
   }
 });
 
-test('getTrendsDashboard rollup word metrics keep persisted totals over partial session counts', () => {
+test('getTrendsDashboard counts the words of stored sessions, not their raw tokens', () => {
   const dbPath = makeDbPath();
   const db = openTestDb(dbPath);
 
@@ -5109,14 +5122,14 @@ test('getTrendsDashboard rollup word metrics keep persisted totals over partial 
     const dashboard = getTrendsDashboard(db, 'all', 'day');
     assert.deepEqual(
       dashboard.activity.words.map((point) => point.value),
-      [10, 20],
+      [2, 3],
     );
     assert.deepEqual(
       dashboard.progress.words.map((point) => point.value),
-      [10, 30],
+      [2, 5],
     );
-    assert.equal(dashboard.librarySummary[0]?.words, 30);
-    assert.equal(dashboard.librarySummary[0]?.lookupsPerHundred, 33.3);
+    assert.equal(dashboard.librarySummary[0]?.words, 5);
+    assert.equal(dashboard.librarySummary[0]?.lookupsPerHundred, 200);
   } finally {
     db.close();
     cleanupDbPath(dbPath);

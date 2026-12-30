@@ -17,6 +17,7 @@ function makeSession(overrides: Partial<SessionSummary> & { sessionId: number })
     activeWatchedMs: 0,
     linesSeen: 0,
     tokensSeen: 0,
+    wordsSeen: 0,
     cardsMined: 0,
     lookupCount: 0,
     lookupHits: 0,

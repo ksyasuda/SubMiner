@@ -51,7 +51,8 @@ export function useSessions(limit = 50, dayRange?: StatsDayRange | null) {
 
 export interface KnownWordsTimelinePoint {
   linesSeen: number;
-  knownWordsSeen: number;
+  /** Null when there is no known-word data. */
+  knownWordsSeen: number | null;
   totalWordsSeen: number;
 }
 

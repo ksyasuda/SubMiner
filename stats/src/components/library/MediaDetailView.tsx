@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import { useMediaDetail } from '../../hooks/useMediaDetail';
 import { apiClient } from '../../lib/api-client';
 import { confirmSessionDelete, confirmEpisodeDelete } from '../../lib/delete-confirm';
-import { getSessionDisplayWordCount } from '../../lib/session-word-count';
 import { MediaHeader } from './MediaHeader';
 import { MediaSessionList } from './MediaSessionList';
 import type { MediaDetailData, SessionSummary } from '../../types/stats';
@@ -101,10 +100,7 @@ export function MediaDetailView({
     totalSessions: sessions.length,
     totalActiveMs: sessions.reduce((sum, session) => sum + session.activeWatchedMs, 0),
     totalCards: sessions.reduce((sum, session) => sum + session.cardsMined, 0),
-    totalTokensSeen: sessions.reduce(
-      (sum, session) => sum + getSessionDisplayWordCount(session),
-      0,
-    ),
+    totalTokensSeen: sessions.reduce((sum, session) => sum + session.wordsSeen, 0),
     totalLinesSeen: sessions.reduce((sum, session) => sum + session.linesSeen, 0),
     totalLookupCount: sessions.reduce((sum, session) => sum + session.lookupCount, 0),
     totalLookupHits: sessions.reduce((sum, session) => sum + session.lookupHits, 0),

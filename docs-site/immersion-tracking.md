@@ -30,7 +30,7 @@ To turn tracking off, set `enabled` to `false` and restart SubMiner.
 
 An empty `immersionTracking.dbPath` stores `immersion.sqlite` in SubMiner's config directory (`~/.config/SubMiner/` on Linux). See [Backup and migration](/backup) before moving an existing database.
 
-Stats and [Home](/home) share the catalog in this database. Opening Stats or Home automatically upgrades the database to schema 30, including existing Stats matches and any previous Home index, preferences, manual links and posters. Open Home once on each machine to import previously hidden shows. [Stats sync](/sync) includes Currently Watching removals and Undo. Update both machines before syncing. Indexing works with tracking disabled and creates no watch sessions. Stats sync excludes the Home folder index and unwatched titles. A full database backup includes both.
+Stats and [Home](/home) share the catalog in this database. Opening Stats or Home automatically upgrades the database to schema 31, including existing Stats matches and any previous Home index, preferences, manual links and posters. Open Home once on each machine to import previously hidden shows. [Stats sync](/sync) includes Currently Watching removals and Undo. Update both machines before syncing. Indexing works with tracking disabled and creates no watch sessions. Stats sync excludes the Home folder index and unwatched titles. A full database backup includes both.
 
 Stats and Home use FFmpeg to shrink larger covers to WebP thumbnails up to 320 × 448 pixels when that saves space. Stats optimizes older covers in the background and keeps YouTube titles, descriptions and channel details without the raw yt-dlp responses. SQLite can reuse freed space before the database file shrinks during maintenance.
 
@@ -78,6 +78,19 @@ The same show can end up on several cards when release names disagree. To fix th
 **Delete Entry** in a title's header removes the show with all its episodes, sessions, and lines. You cannot delete the title that is currently playing.
 
 ![Stats Library](/screenshots/stats-library.png)
+
+### How known words are counted
+
+Every page uses the same rules. A word is known when the subtitle overlay would color it as known: the dictionary form or a conjugation matches a card, in the reading that card teaches, using your [match mode](/subtitle-annotations#known-words). Particles, grammar, names, and words you hid don't count either way.
+
+There are two percentages, and they answer different questions:
+
+- **Unique words** counts each dictionary word once. Titles, episodes, and Vocabulary use it to show how much of the vocabulary you know.
+- **Words seen** counts every appearance, so common words weigh more. Overview and sessions use it, and titles and episodes show it next to the unique percentage. It is closer to how much of the dialogue you know. Word totals, words per minute, and lookups per 100 words use this count on every page.
+
+Sessions that expired under a [retention](#retention) limit have no lines left to count. Totals still include them, but with every token counted, so those periods look about twice as high.
+
+A name is a word that matched the [character dictionary](/character-dictionary) while you watched, or that the tokenizer tagged as a proper noun. Older sessions only have the tokenizer's tag until you play that season again: once its character dictionary is ready, SubMiner moves its characters out of the words in those sessions. Name matching has to be on, and the season has to be matched on AniList.
 
 ### Trends
 
@@ -157,6 +170,8 @@ Leave out `--lookback-days` to scan all history. Word and kanji counts are corre
 `subminer stats rebuild` and `subminer stats backfill` run the same lifetime repair as `cleanup -l`.
 
 ## Database maintenance
+
+Schema 31 stores each word's dictionary reading and keeps names apart from ordinary words with the same spelling. No history is lost, but the word totals you see are lower because every page now leaves out particles, grammar, names and hidden words.
 
 Schema 30 removes the individual hit or miss events for automatic known-word checks. Stats still records the totals and keeps Yomitan lookups and mined cards. The session events API loses the individual automatic checks. [Back up your database](/backup) before upgrading if you need that detail. Update and open SubMiner on both machines before syncing.
 

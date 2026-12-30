@@ -1,9 +1,10 @@
 import { parentPort, workerData } from 'node:worker_threads';
+import type { KnownWordSource } from './known-word-matcher';
 import { executeVocabularySummaryTask } from './vocabulary-summary-worker';
 
 interface VocabularySummaryWorkerData {
   dbPath: string;
-  knownWords: string[] | null;
+  knownWords: KnownWordSource | null;
 }
 
 if (!parentPort) throw new Error('vocabulary summary worker missing parent port');

@@ -6,10 +6,7 @@ import {
   getConfiguredWordFieldName,
   getPreferredNoteFieldValue,
 } from '../../../anki-field-config.js';
-import {
-  knownWordsFromState,
-  parseKnownWordCacheState,
-} from '../../../anki-integration/known-word-cache-format.js';
+import { parseKnownWordCacheState } from '../../../anki-integration/known-word-cache-format.js';
 import { createLogger } from '../../../logger.js';
 import type { AnkiConnectConfig } from '../../../types.js';
 import type {
@@ -17,11 +14,18 @@ import type {
   StatsDayRange,
   StatsDictionaryWordQuery,
   StatsDictionaryWordSort,
+  StatsKnownWordsSummary,
   StatsTrendGroupBy,
   StatsTrendRange,
 } from '../../../types/stats-http-contract.js';
 import type { StatsExcludedWord } from '../../../types/stats-wire.js';
 import type { ImmersionTrackerService } from '../immersion-tracker-service.js';
+import type { CountableWord } from '../immersion-tracker/countable-words.js';
+import {
+  createKnownWordMatcher,
+  type KnownWordMatcher,
+  type KnownWordSource,
+} from '../immersion-tracker/known-word-matcher.js';
 import { splitSentenceSearchTerms } from '../immersion-tracker/query-lexical.js';
 import { resolveStaticPath } from '../static-path.js';
 
@@ -192,7 +196,15 @@ export function parseDuplicateLineCleanupBody(body: unknown): {
   };
 }
 
-export function loadKnownWordsSet(cachePath: string | undefined): Set<string> | null {
+export interface KnownWordOptions {
+  knownWordCachePath?: string;
+  ankiConnectConfig?: AnkiConnectConfig;
+  getAnkiConnectConfig?: () => AnkiConnectConfig | undefined;
+}
+
+/** The known-word cache and the overlay's match mode, or null when there is no usable cache. */
+export function loadKnownWords(options: KnownWordOptions | undefined): KnownWordSource | null {
+  const cachePath = options?.knownWordCachePath;
   if (!cachePath || !existsSync(cachePath)) return null;
   try {
     const state = parseKnownWordCacheState(JSON.parse(readFileSync(cachePath, 'utf-8')) as unknown);
@@ -202,73 +214,62 @@ export function loadKnownWordsSet(cachePath: string | undefined): Set<string> | 
       statsKnownWordsLogger.warn(`Unrecognized known-word cache format at ${cachePath}`);
       return null;
     }
-    return knownWordsFromState(state);
+    const config = options.getAnkiConnectConfig?.() ?? options.ankiConnectConfig;
+    return { state, matchMode: config?.knownWords?.matchMode ?? 'headword' };
   } catch {
     // Treat an unreadable cache as unavailable.
   }
   return null;
 }
 
-export function countKnownWords(
-  headwords: string[],
-  knownWordsSet: Set<string>,
-): { totalUniqueWords: number; knownWordCount: number } {
-  let knownWordCount = 0;
-  for (const headword of headwords) {
-    if (knownWordsSet.has(headword)) knownWordCount += 1;
-  }
-  return { totalUniqueWords: headwords.length, knownWordCount };
+export function loadKnownWordMatcher(
+  options: KnownWordOptions | undefined,
+): KnownWordMatcher | null {
+  const knownWords = loadKnownWords(options);
+  return knownWords && createKnownWordMatcher(knownWords);
 }
 
-function toKnownWordRate(knownWordsSeen: number, tokensSeen: number): number {
-  if (!Number.isFinite(knownWordsSeen) || !Number.isFinite(tokensSeen) || tokensSeen <= 0) return 0;
-  return Number(((knownWordsSeen / tokensSeen) * 100).toFixed(1));
-}
-
-function summarizeFilteredWordOccurrences(
-  wordsByLine: Array<{ lineIndex: number; headword: string; occurrenceCount: number }>,
-  knownWordsSet: Set<string>,
-): { knownWordsSeen: number; totalWordsSeen: number } {
-  let knownWordsSeen = 0;
+/** Known words among `words`: a dictionary word is known when any of its forms is. */
+export function summarizeKnownWords(
+  words: readonly CountableWord[],
+  isKnown: KnownWordMatcher,
+): StatsKnownWordsSummary {
+  const knownByHeadword = new Map<string, boolean>();
   let totalWordsSeen = 0;
-  for (const row of wordsByLine) {
-    totalWordsSeen += row.occurrenceCount;
-    if (knownWordsSet.has(row.headword)) knownWordsSeen += row.occurrenceCount;
+  let knownWordsSeen = 0;
+  for (const word of words) {
+    const known = isKnown(word);
+    totalWordsSeen += word.seen;
+    if (known) knownWordsSeen += word.seen;
+    knownByHeadword.set(word.headword, known || knownByHeadword.get(word.headword) === true);
   }
-  return { knownWordsSeen, totalWordsSeen };
+  return {
+    totalUniqueWords: knownByHeadword.size,
+    knownWordCount: [...knownByHeadword.values()].filter(Boolean).length,
+    totalWordsSeen,
+    knownWordsSeen,
+  };
 }
 
-export async function enrichSessionsWithKnownWordMetrics<
-  Session extends { sessionId: number; tokensSeen: number },
->(
+export async function enrichSessionsWithKnownWordMetrics<Session extends { sessionId: number }>(
   tracker: ImmersionTrackerService,
   sessions: Session[],
-  knownWordsCachePath?: string,
-): Promise<Array<Session & { knownWordsSeen: number; knownWordRate: number }>> {
-  const knownWordsSet = loadKnownWordsSet(knownWordsCachePath);
-  if (!knownWordsSet) {
-    return sessions.map((session) => ({ ...session, knownWordsSeen: 0, knownWordRate: 0 }));
-  }
-
+  options: KnownWordOptions | undefined,
+): Promise<Array<Session & { knownWordsSeen: number; knownWordRate: number | null }>> {
+  const isKnown = loadKnownWordMatcher(options);
   return Promise.all(
     sessions.map(async (session) => {
-      let knownWordsSeen = 0;
-      let totalWordsSeen = 0;
-      try {
-        const summary = summarizeFilteredWordOccurrences(
-          await tracker.getSessionWordsByLine(session.sessionId),
-          knownWordsSet,
-        );
-        knownWordsSeen = summary.knownWordsSeen;
-        totalWordsSeen = summary.totalWordsSeen;
-      } catch {
-        knownWordsSeen = 0;
-        totalWordsSeen = 0;
+      const words = isKnown
+        ? await tracker.getSessionWordsByLine(session.sessionId).catch(() => [])
+        : [];
+      if (!isKnown || words.length === 0) {
+        return { ...session, knownWordsSeen: 0, knownWordRate: null };
       }
+      const { knownWordsSeen, totalWordsSeen } = summarizeKnownWords(words, isKnown);
       return {
         ...session,
         knownWordsSeen,
-        knownWordRate: toKnownWordRate(knownWordsSeen, totalWordsSeen),
+        knownWordRate: Number(((knownWordsSeen / totalWordsSeen) * 100).toFixed(1)),
       };
     }),
   );
