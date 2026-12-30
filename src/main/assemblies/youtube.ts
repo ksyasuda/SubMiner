@@ -7,7 +7,6 @@ import {
   acquireYoutubeSubtitleTracks,
 } from '../../core/services/youtube/generate';
 import { createYoutubeMediaCacheService } from '../../core/services/youtube/media-cache';
-import { resolveYoutubePlaybackUrl } from '../../core/services/youtube/playback-resolve';
 import { probeYoutubeTracks } from '../../core/services/youtube/track-probe';
 import { createYoutubeWhisperSubtitleService } from '../../core/services/youtube/whisper-subtitles';
 import type { BrowserWindow } from 'electron';
@@ -43,7 +42,6 @@ const YOUTUBE_MPV_AUTO_LAUNCH_TIMEOUT_MS = 10000;
 // mpv's ytdl hook resolves the stream before tracks appear; a cold yt-dlp run takes well over 5s.
 const YOUTUBE_MPV_LOAD_TIMEOUT_MS = 20000;
 const YOUTUBE_MPV_YTDL_FORMAT = 'bestvideo*+bestaudio/best';
-const YOUTUBE_DIRECT_PLAYBACK_FORMAT = 'b';
 
 type OverlayNotifications = Pick<
   ReturnType<typeof createOverlayNotificationsRuntime>,
@@ -364,7 +362,6 @@ export function createYoutubeAssembly(deps: YoutubeAssemblyDeps) {
 
   const playback = createYoutubePlaybackRuntime({
     platform: process.platform,
-    directPlaybackFormat: YOUTUBE_DIRECT_PLAYBACK_FORMAT,
     mpvYtdlFormat: YOUTUBE_MPV_YTDL_FORMAT,
     autoLaunchTimeoutMs: YOUTUBE_MPV_AUTO_LAUNCH_TIMEOUT_MS,
     connectTimeoutMs: YOUTUBE_MPV_CONNECT_TIMEOUT_MS,
@@ -377,7 +374,6 @@ export function createYoutubeAssembly(deps: YoutubeAssemblyDeps) {
     ensureYoutubePlaybackRuntimeReady: async () => {
       await deps.ensurePlaybackRuntimeReady();
     },
-    resolveYoutubePlaybackUrl: (url, format) => resolveYoutubePlaybackUrl(url, format),
     launchWindowsMpv: deps.launchWindowsMpv,
     waitForYoutubeMpvConnected: (timeoutMs) => waitForYoutubeMpvConnected(timeoutMs),
     prepareYoutubePlaybackInMpv: (request) =>

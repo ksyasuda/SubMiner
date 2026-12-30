@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildYoutubeMetadataProbeArgs } from './metadata-probe';
-import { buildYoutubePlaybackResolveArgs } from './playback-resolve';
 import { buildDownloadArgs } from './track-download';
 import { buildYoutubeTrackProbeArgs } from './track-probe';
 
@@ -12,7 +11,6 @@ const PLAYLIST_URL = 'https://www.youtube.com/watch?v=LKfWC6CgFng&list=WL&index=
 const cases: Array<{ name: string; args: string[] }> = [
   { name: 'track probe', args: buildYoutubeTrackProbeArgs(PLAYLIST_URL) },
   { name: 'metadata probe', args: buildYoutubeMetadataProbeArgs(PLAYLIST_URL) },
-  { name: 'playback resolve', args: buildYoutubePlaybackResolveArgs(PLAYLIST_URL, 'b') },
   {
     name: 'subtitle download',
     args: buildDownloadArgs({

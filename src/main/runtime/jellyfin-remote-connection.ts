@@ -1,4 +1,5 @@
 import { buildMpvLaunchModeArgs } from '../../shared/mpv-launch-mode';
+import { buildMpvYtdlPathArgs } from '../../shared/mpv-ytdl-args';
 import {
   buildSubminerPluginRuntimeScriptOptParts,
   type SubminerPluginRuntimeScriptOptConfig,
@@ -95,6 +96,7 @@ export function createLaunchMpvIdleForJellyfinPlaybackHandler(deps: LaunchMpvFor
       '--idle=yes',
       ...(deps.platform === 'win32' ? ['--force-window=immediate'] : []),
       scriptOpts,
+      ...buildMpvYtdlPathArgs(process.env.SUBMINER_YTDLP_BIN, deps.platform),
       ...(defaultMpvLogPath ? [`--log-file=${defaultMpvLogPath}`] : []),
       `--input-ipc-server=${socketPath}`,
     ];

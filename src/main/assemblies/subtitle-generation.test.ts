@@ -28,7 +28,6 @@ function makeDeps(overrides: Partial<SubtitleGenerationAssemblyDeps> = {}) {
     youtube: {
       whisperSubtitles: thrower('youtube.whisperSubtitles'),
       flow: thrower('youtube.flow'),
-      playback: thrower('youtube.playback'),
     },
     jellyfin: thrower('jellyfin'),
     ipcMain: thrower('ipcMain'),

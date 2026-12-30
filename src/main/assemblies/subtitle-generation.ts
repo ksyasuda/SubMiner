@@ -21,7 +21,6 @@ export interface SubtitleGenerationAssemblyDeps {
   youtube: {
     whisperSubtitles: Pick<YoutubeAssembly['whisperSubtitles'], 'generate'>;
     flow: Pick<YoutubeAssembly['flow'], 'createSubtitleTempDir'>;
-    playback: Pick<YoutubeAssembly['playback'], 'getYoutubeSourceUrlForStream'>;
   };
   jellyfin: Pick<JellyfinAssembly, 'getActivePlayback'>;
   ipcMain: Pick<IpcMain, 'handle'>;
@@ -51,8 +50,6 @@ export function createSubtitleGenerationAssembly(deps: SubtitleGenerationAssembl
         onProgress,
         outputPath: path.join(await youtube.flow.createSubtitleTempDir(), 'youtube-whisper.ja.srt'),
       }),
-    resolveYoutubeSourceUrl: (mediaPath) =>
-      youtube.playback.getYoutubeSourceUrlForStream(mediaPath),
     resolveJellyfinMedia: (mediaPath) => {
       const playback = deps.jellyfin.getActivePlayback();
       const sourceUrl = playback && toJellyfinOriginalStreamUrl(mediaPath, playback.itemId);

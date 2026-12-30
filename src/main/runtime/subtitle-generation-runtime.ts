@@ -69,11 +69,6 @@ export interface SubtitleGenerationRuntimeDeps {
     signal: AbortSignal;
     onProgress: (progress: SubtitleGenerationProgress) => void;
   }) => Promise<string>;
-  /**
-   * Maps a playing stream URL back to its YouTube page URL. Windows YouTube playback opens a
-   * resolved direct stream in mpv, so mpv's path alone does not identify the video.
-   */
-  resolveYoutubeSourceUrl?: (mediaPath: string) => string | null;
   /** Identifies mpv's path as Jellyfin playback. Without it, streams cannot generate. */
   resolveJellyfinMedia?: (mediaPath: string) => SubtitleGenerationJellyfinMedia | null;
   /**
@@ -169,10 +164,6 @@ export function createSubtitleGenerationRuntime(deps: SubtitleGenerationRuntimeD
             : '',
     };
   }
-  // The YouTube page behind a resolved stream URL, or the media path itself.
-  function youtubeSource(mediaPath: string | null | undefined): string | null | undefined {
-    return (mediaPath && deps.resolveYoutubeSourceUrl?.(mediaPath)) || mediaPath;
-  }
   async function currentMedia(client: GenerationMpvClient | null): Promise<GenerationMedia | null> {
     if (!client?.connected) return null;
     const media = await client.requestProperty('path');
@@ -192,7 +183,7 @@ export function createSubtitleGenerationRuntime(deps: SubtitleGenerationRuntimeD
   async function currentYoutubeMedia(client: GenerationMpvClient | null): Promise<string | null> {
     if (!client?.connected) return null;
     const media = await client.requestProperty('path');
-    return typeof media === 'string' ? toYoutubeWatchUrl(youtubeSource(media)) : null;
+    return typeof media === 'string' ? toYoutubeWatchUrl(media) : null;
   }
   const report = (update: SubtitleGenerationProgress) => {
     progress = update;
@@ -305,7 +296,7 @@ export function createSubtitleGenerationRuntime(deps: SubtitleGenerationRuntimeD
     /** Stops a YouTube job once its video is no longer playing, which also deletes its audio. */
     handleMediaPathChange(mediaPath: string | null | undefined): void {
       if (!youtubeJobUrl) return;
-      if (extractYoutubeVideoId(youtubeSource(mediaPath)) !== extractYoutubeVideoId(youtubeJobUrl))
+      if (extractYoutubeVideoId(mediaPath) !== extractYoutubeVideoId(youtubeJobUrl))
         controller?.abort();
     },
     async setVadEnabled(enabled: boolean): Promise<SubtitleGenerationStatus> {

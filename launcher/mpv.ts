@@ -6,6 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import type { StdioOptions } from 'node:child_process';
 import { buildMpvLaunchModeArgs } from '../src/shared/mpv-launch-mode.js';
 import { buildMpvLoggingArgs } from '../src/shared/mpv-logging-args.js';
+import { buildMpvYtdlPathArgs } from '../src/shared/mpv-ytdl-args.js';
 import {
   MPV_X11_BACKEND_ARGS,
   applyX11EnvOverrides,
@@ -952,6 +953,7 @@ export async function startMpv(
     ...extraScriptOpts,
   ]);
   mpvArgs.push(`--script-opts=${scriptOpts}`);
+  mpvArgs.push(...buildMpvYtdlPathArgs(process.env.SUBMINER_YTDLP_BIN));
   mpvArgs.push(...buildMpvLoggingArgs(args.logLevel, getMpvLogPath(), mpvArgs));
 
   try {
@@ -1748,6 +1750,7 @@ export function launchMpvIdleDetached(
     mpvArgs.push(
       `--script-opts=${buildSubminerScriptOpts(appPath, socketPath, runtimeScriptOpts)}`,
     );
+    mpvArgs.push(...buildMpvYtdlPathArgs(process.env.SUBMINER_YTDLP_BIN));
     mpvArgs.push(...buildMpvLoggingArgs(args.logLevel, getMpvLogPath(), mpvArgs));
     mpvArgs.push(`--input-ipc-server=${socketPath}`);
     const mpvTarget = resolveCommandInvocation(mpvPath, mpvArgs, {
