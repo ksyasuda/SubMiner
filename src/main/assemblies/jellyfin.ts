@@ -103,8 +103,9 @@ export interface JellyfinAssemblyDeps {
   showVisibleOverlay: () => void;
   getOverlayNotifications: () => Pick<
     ReturnType<typeof createOverlayNotificationsRuntime>,
-    'showConfiguredStatusNotification'
+    'showConfiguredStatusNotification' | 'dismissOverlayLoadingStatusNotification'
   >;
+  showDesktopNotification: (title: string, options: { body?: string }) => void;
   updateCurrentMediaTitle: (title: string) => void;
   ensureImmersionTrackerStarted: () => void;
   refreshTrayMenu: () => void;
@@ -145,6 +146,7 @@ export function createJellyfinAssembly(deps: JellyfinAssemblyDeps) {
     reportJellyfinRemoteStopped,
     startJellyfinRemoteSession,
     stopJellyfinRemoteSession,
+    handleJellyfinPlaybackFailed,
     runJellyfinCommand,
     openJellyfinSetupWindow,
     ensureMpvConnectedForPlayback,
@@ -317,6 +319,14 @@ export function createJellyfinAssembly(deps: JellyfinAssemblyDeps) {
       progressIntervalMs: JELLYFIN_REMOTE_PROGRESS_INTERVAL_MS,
       ticksPerSecond: JELLYFIN_TICKS_PER_SECOND,
       logDebug: (message, error) => logger.debug(message, error),
+      onPlaybackFailed: (message) => {
+        logger.warn(`[jellyfin] ${message}`);
+        deps.getOverlayNotifications().dismissOverlayLoadingStatusNotification();
+        // mpv has no window after a failed load, so its OSD and the overlay would not be seen.
+        if (configService.getConfig().ankiConnect.behavior.notificationType !== 'none') {
+          deps.showDesktopNotification('Jellyfin', { body: message });
+        }
+      },
     },
     handleJellyfinAuthCommandsMainDeps: {
       getRawConfig: () => configService.getRawConfig(),
@@ -533,6 +543,7 @@ export function createJellyfinAssembly(deps: JellyfinAssemblyDeps) {
       if (playJellyfinItemInMpv.adoptQueuedEpisode(path)) return;
       markJellyfinRemotePlaybackLoaded(activeJellyfinRemotePlayback, path);
     },
+    handleMediaLoadFailed: handleJellyfinPlaybackFailed,
     handlePlaybackTimePos: () => playJellyfinItemInMpv.handlePlaybackTimePos(),
     getQuitOnDisconnectArmed: () => jellyfinPlayQuitOnDisconnectArmed,
   };

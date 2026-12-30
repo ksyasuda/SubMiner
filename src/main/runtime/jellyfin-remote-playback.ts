@@ -299,6 +299,50 @@ export function createReportJellyfinRemoteStoppedHandler(deps: JellyfinRemoteSto
 }
 
 /**
+ * Handles mpv giving up on a file. If it was the active Jellyfin playback, tells the user, frees
+ * the item so it can be cast again, and takes it off Jellyfin's now-playing list. Jellyfin leaves
+ * the resume point and watched state alone for a stop reported as failed.
+ */
+export function createHandleFailedJellyfinPlaybackHandler(deps: {
+  getActivePlayback: () => ActiveJellyfinRemotePlaybackState | null;
+  clearActivePlayback: () => void;
+  getMpvClient: () => MpvClientLike | null;
+  reportTracker: JellyfinRemoteReportTracker;
+  onPlaybackFailed: (message: string) => void;
+  logDebug: (message: string, error: unknown) => void;
+}) {
+  return async (error: string | null): Promise<void> => {
+    const playback = deps.getActivePlayback();
+    // Until mpv reports this playback's path, a failure belongs to the file it is replacing.
+    const loadedMediaPath = playback?.loadedMediaPath?.trim();
+    if (
+      !playback ||
+      !loadedMediaPath ||
+      deps.getMpvClient()?.currentVideoPath?.trim() !== loadedMediaPath
+    ) {
+      return;
+    }
+    deps.clearActivePlayback();
+    deps.onPlaybackFailed(
+      `mpv could not play ${playback.title ?? 'this item'} (${error ?? 'unknown error'}).`,
+    );
+    if (!playback.startReported) return;
+    await deps.reportTracker.settled(playback);
+    try {
+      await playback.reporter.reportStopped({
+        itemId: playback.itemId,
+        mediaSourceId: playback.mediaSourceId,
+        failed: true,
+        playMethod: playback.playMethod,
+        eventName: 'stop',
+      });
+    } catch (reportError) {
+      deps.logDebug('Failed to report Jellyfin playback failure', reportError);
+    }
+  };
+}
+
+/**
  * Reports the stop of a playback mpv has already left for another playlist entry. mpv's position
  * now belongs to the new file, so the stop carries the last position observed for this one.
  * The caller has already replaced the active playback.

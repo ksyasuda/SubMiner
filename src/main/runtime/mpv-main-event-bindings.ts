@@ -70,6 +70,8 @@ export function createBindMpvMainEventHandlersHandler(deps: {
   syncImmersionMediaState: () => void;
   signalAutoplayReadyIfWarm?: (path: string) => void;
   handleJellyfinMediaPathLoaded?: (path: string) => void;
+  /** mpv gave up on the current file, with its own reason when it gave one. */
+  onMediaLoadFailed?: (error: string | null) => void;
   flushPlaybackPositionOnMediaPathClear?: (mediaPath: string) => void;
 
   updateCurrentMediaTitle: (title: string) => void;
@@ -210,6 +212,9 @@ export function createBindMpvMainEventHandlersHandler(deps: {
       onSubtitleTrackListChange: ({ trackList }) => deps.onSubtitleTrackListChange?.(trackList),
       onSubtitleTiming: handleMpvSubtitleTiming,
       onMediaPathChange: handleMpvMediaPathChange,
+      onEndFile: ({ reason, error }) => {
+        if (reason === 'error') deps.onMediaLoadFailed?.(error);
+      },
       onMediaTitleChange: handleMpvMediaTitleChange,
       onTimePosChange: handleMpvTimePosChange,
       onDurationChange: ({ duration }) => deps.recordMediaDuration(duration),

@@ -102,4 +102,6 @@ For headless setups, `SUBMINER_JELLYFIN_ACCESS_TOKEN` and `SUBMINER_JELLYFIN_USE
 
 **Casting starts but nothing plays.** Confirm the item plays in another Jellyfin client. If mpv was closed, give SubMiner a few seconds to start it.
 
+**mpv cannot play an episode.** SubMiner shows a desktop notification with mpv's error and writes it to the app log. For the full reason, turn on **Mpv** under **Logging** in Settings, restart mpv, and cast again.
+
 **Linux token storage fails.** SubMiner stores the token with `gnome-libsecret` by default. Start your keyring, or pass `--password-store=basic_text`.

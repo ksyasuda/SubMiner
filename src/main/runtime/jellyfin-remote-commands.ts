@@ -20,6 +20,9 @@ export type ActiveJellyfinRemotePlaybackState = {
   loadedMediaPath?: string | null;
   stopReportsAfterMs?: number;
   lastKnownPositionSeconds?: number;
+  title?: string;
+  /** Set once the start report goes out, so a playback Jellyfin never saw is not reported stopped. */
+  startReported?: boolean;
 };
 
 type JellyfinSession = {

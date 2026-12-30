@@ -35,6 +35,7 @@ type ActivePlaybackState = {
   loadedMediaPath?: string | null;
   stopReportsAfterMs?: number;
   lastKnownPositionSeconds?: number;
+  title: string;
 };
 
 export type JellyfinPlaybackStatsMetadata = {
@@ -318,6 +319,7 @@ export function createPlayJellyfinItemInMpvHandler(deps: {
       playMethod: prepared.playMethod,
       loadedMediaPath,
       lastKnownPositionSeconds: prepared.startSeconds > 0 ? prepared.startSeconds : undefined,
+      title: plan.title,
     });
     deps.setLastProgressAtMs(0);
     return reporter;
@@ -357,6 +359,7 @@ export function createPlayJellyfinItemInMpvHandler(deps: {
     await deps.waitForTransitionReports();
     const playback = deps.getActivePlayback();
     if (playback?.reporter !== reporter) return;
+    playback.startReported = true;
     const started = reporter.reportPlaying({
       itemId: prepared.itemId,
       mediaSourceId: undefined,

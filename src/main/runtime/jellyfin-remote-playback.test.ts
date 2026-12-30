@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  createHandleFailedJellyfinPlaybackHandler,
   markJellyfinRemotePlaybackLoaded,
   createJellyfinRemoteReportTracker,
   createReportJellyfinRemoteProgressHandler,
@@ -565,4 +566,66 @@ test('createReportJellyfinRemoteStoppedHandler is not held by reports for anothe
   await reportStopped();
 
   assert.equal(stopped, true);
+});
+
+function makeFailedPlaybackHarness(playback: ActiveJellyfinRemotePlaybackState, mpvPath: string) {
+  const events: string[] = [];
+  let active: ActiveJellyfinRemotePlaybackState | null = playback;
+  playback.reporter = makeReporter({
+    reportStopped: async (state) => {
+      events.push(`stopped failed=${state.failed}`);
+    },
+  });
+  const handleFailed = createHandleFailedJellyfinPlaybackHandler({
+    getActivePlayback: () => active,
+    clearActivePlayback: () => {
+      active = null;
+    },
+    getMpvClient: () => ({ currentVideoPath: mpvPath }),
+    reportTracker: createJellyfinRemoteReportTracker(),
+    onPlaybackFailed: (message) => events.push(message),
+    logDebug: () => {},
+  });
+  return { events, handleFailed, getActive: () => active };
+}
+
+test('a failed Jellyfin load is shown, reported as failed and can be cast again', async () => {
+  const path = 'http://127.0.0.1:1/item-1';
+  const { events, handleFailed, getActive } = makeFailedPlaybackHarness(
+    makePlayback({ loadedMediaPath: path, title: 'Show S01E01', startReported: true }),
+    path,
+  );
+
+  await handleFailed('loading failed');
+
+  assert.equal(getActive(), null);
+  assert.deepEqual(events, [
+    'mpv could not play Show S01E01 (loading failed).',
+    'stopped failed=true',
+  ]);
+});
+
+test('a failed load Jellyfin never saw start is not reported stopped', async () => {
+  const path = 'http://127.0.0.1:1/item-1';
+  const { events, handleFailed } = makeFailedPlaybackHarness(
+    makePlayback({ loadedMediaPath: path, title: 'Show S01E01' }),
+    path,
+  );
+
+  await handleFailed('loading failed');
+
+  assert.deepEqual(events, ['mpv could not play Show S01E01 (loading failed).']);
+});
+
+test('a load failure of another file leaves the Jellyfin playback alone', async () => {
+  for (const loadedMediaPath of [null, 'http://127.0.0.1:1/item-1']) {
+    const playback = makePlayback({ loadedMediaPath });
+    const { events, handleFailed, getActive } = makeFailedPlaybackHarness(
+      playback,
+      '/media/previous.mkv',
+    );
+    await handleFailed('loading failed');
+    assert.equal(getActive(), playback);
+    assert.deepEqual(events, []);
+  }
 });
