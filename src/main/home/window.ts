@@ -64,7 +64,7 @@ export function createDesktopHome(
       },
     });
     window = view;
-    if (process.platform === 'darwin') attachHomeDock(app, view, open);
+    if (process.platform === 'darwin') attachHomeDock(app, view);
     const contents = view.webContents;
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));
     contents.on('will-navigate', (event) => event.preventDefault());

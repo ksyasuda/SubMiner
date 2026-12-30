@@ -11,6 +11,9 @@ import { listCdpTargets } from './harness/cdp';
 import { startE2eSession } from './harness/session';
 import { waitUntil } from './harness/wait';
 
+const homeWindow =
+  "process.mainModule.require('electron').BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('home/index.html'))";
+
 test(
   'a background launch opens Home, watches local episodes and plays them in mpv',
   { timeout: 120000 },
@@ -260,8 +263,6 @@ test(
         description: 'Jellyfin reads the Quick Connect session and local player on initial load',
       });
       assert.equal(await web.evaluate('typeof window.require'), 'undefined');
-      const homeWindow =
-        "process.mainModule.require('electron').BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('home/index.html'))";
       const views = homeWindow + '.contentView.children';
       const jellyfinView = `${views}.find(view => view.webContents.getURL().startsWith(${JSON.stringify(serverUrl)}))`;
       const youtubeView = `${views}.find(view => view.webContents.session === process.mainModule.require('electron').session.fromPartition('persist:youtube-browser'))`;
@@ -893,6 +894,14 @@ test(
       await home.evaluate("homeBrand.querySelector('span').click()");
       await main.waitFor(`${visibleTab} === ''`, { description: 'Home hides embedded tabs' });
       assert.ok(await home.evaluate("homeTab.ariaCurrent === 'page' && !home.hidden"));
+
+      // macOS sends `activate` when a running app is opened again from Finder or the Dock.
+      await main.evaluate(`${homeWindow}.close()`);
+      await main.waitFor(`!${homeWindow}`, { description: 'Home closes' });
+      await main.evaluate("process.mainModule.require('electron').app.emit('activate')");
+      await main.waitFor(`${homeWindow}?.isVisible() === true`, {
+        description: 'opening the running app again reopens Home',
+      });
     } finally {
       await session.dispose();
     }
