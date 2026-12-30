@@ -551,7 +551,7 @@ test('sanitizeBackgroundEnv marks background child and keeps warning suppression
 });
 
 test('shouldDetachBackgroundLaunch only for first background invocation', () => {
-  assert.equal(shouldDetachBackgroundLaunch(['--background'], {}), true);
+  assert.equal(shouldDetachBackgroundLaunch(['--background'], {}, { parentPid: 500 }), true);
   assert.equal(
     shouldDetachBackgroundLaunch(['--background'], { SUBMINER_BACKGROUND_CHILD: '1' }),
     false,
@@ -561,6 +561,15 @@ test('shouldDetachBackgroundLaunch only for first background invocation', () => 
     false,
   );
   assert.equal(shouldDetachBackgroundLaunch(['--start'], {}), false);
+});
+
+test('shouldDetachBackgroundLaunch keeps system-opened macOS launches in the first process', () => {
+  const detaches = (platform: NodeJS.Platform, parentPid: number) =>
+    shouldDetachBackgroundLaunch(['--start', '--background'], {}, { platform, parentPid });
+
+  assert.equal(detaches('darwin', 1), false);
+  assert.equal(detaches('darwin', 500), true);
+  assert.equal(detaches('linux', 1), true);
 });
 
 test('configureEarlyAppPaths pins userData to canonical SubMiner config dir', () => {
