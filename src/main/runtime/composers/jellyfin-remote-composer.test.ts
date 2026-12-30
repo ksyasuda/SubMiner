@@ -21,6 +21,7 @@ function makeHandlers() {
     progressIntervalMs: 3000,
     ticksPerSecond: 10_000_000,
     logDebug: () => {},
+    onPlaybackFailed: () => {},
   });
 }
 

@@ -162,6 +162,8 @@ export interface PlaybackAssemblyDeps {
     | 'reportJellyfinRemoteProgress'
     | 'getActivePlayback'
     | 'handleMediaPathLoaded'
+    | 'handleMediaLoadStarted'
+    | 'handleMediaLoadFailed'
     | 'handleTrackListChange'
     | 'handlePlaybackTimePos'
     | 'startJellyfinRemoteSession'
@@ -840,6 +842,12 @@ export function createPlaybackAssembly(deps: PlaybackAssemblyDeps) {
       signalAutoplayReadyIfWarm: (path) => signalAutoplayReadyFromWarmTokenization?.(path),
       handleJellyfinMediaPathLoaded: (path) => {
         jellyfin.handleMediaPathLoaded(path);
+      },
+      onMediaLoadStarted: (playlistEntryId) => {
+        jellyfin.handleMediaLoadStarted(playlistEntryId);
+      },
+      onMediaLoadFailed: (error, playlistEntryId) => {
+        void jellyfin.handleMediaLoadFailed(error, playlistEntryId);
       },
       scheduleCharacterDictionarySync: () => {
         if (

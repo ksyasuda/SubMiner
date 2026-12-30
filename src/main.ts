@@ -1206,6 +1206,7 @@ const jellyfin = createJellyfinAssembly({
     subtitlePrefetchRuntime.refreshSubtitleSidebarFromSource(sourcePath),
   showVisibleOverlay: () => setVisibleOverlayVisible(true),
   getOverlayNotifications: () => overlayNotificationsRuntime,
+  showDesktopNotification: (title, options) => showDesktopNotification(title, options),
   updateCurrentMediaTitle: (title) => mediaRuntime.updateCurrentMediaTitle(title),
   ensureImmersionTrackerStarted: () => stats.ensureImmersionTrackerStarted(),
   refreshTrayMenu: () => {

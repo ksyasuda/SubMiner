@@ -1,4 +1,5 @@
 import {
+  createHandleFailedJellyfinPlaybackHandler,
   createHandleJellyfinRemoteGeneralCommand,
   createHandleJellyfinRemotePlay,
   createHandleJellyfinRemotePlaystate,
@@ -36,6 +37,7 @@ export type JellyfinRemoteComposerOptions = ComposerInputs<{
   progressIntervalMs: number;
   ticksPerSecond: number;
   logDebug: JellyfinRemoteProgressReporterDeps['logDebug'];
+  onPlaybackFailed: (message: string) => void;
 }>;
 
 export type JellyfinRemoteComposerResult = ComposerOutputs<{
@@ -44,6 +46,7 @@ export type JellyfinRemoteComposerResult = ComposerOutputs<{
   reportJellyfinPlaybackSuperseded: ReturnType<
     typeof createReportSupersededJellyfinPlaybackHandler
   >;
+  handleJellyfinPlaybackFailed: ReturnType<typeof createHandleFailedJellyfinPlaybackHandler>;
   /** Resolves once no episode start or stop report is in flight. */
   waitForJellyfinTransitionReports: () => Promise<void>;
   /** Tracks an episode start report, so its own stop and later starts wait for it. */
@@ -91,6 +94,13 @@ export function composeJellyfinRemoteHandlers(
     logWarn: options.logWarn,
     reportTracker,
   });
+  const handleFailed = createHandleFailedJellyfinPlaybackHandler({
+    getActivePlayback: options.getActivePlayback,
+    clearActivePlayback: options.clearActivePlayback,
+    reportTracker,
+    onPlaybackFailed: options.onPlaybackFailed,
+    logDebug: options.logDebug,
+  });
   const reportJellyfinRemoteStopped = (): Promise<void> => {
     const report = reportStopped();
     transitionReportTracker.track(report, null);
@@ -108,6 +118,11 @@ export function composeJellyfinRemoteHandlers(
     reportJellyfinRemoteProgress,
     reportJellyfinRemoteStopped,
     reportJellyfinPlaybackSuperseded,
+    handleJellyfinPlaybackFailed: (error, playlistEntryId) => {
+      const report = handleFailed(error, playlistEntryId);
+      transitionReportTracker.track(report, null);
+      return report;
+    },
     waitForJellyfinTransitionReports: () => transitionReportTracker.settled(),
     trackJellyfinPlaybackStart: (report, playback) => {
       // Tagged with its playback in the shared tracker, so that playback's stop waits for it.

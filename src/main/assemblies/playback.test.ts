@@ -118,6 +118,8 @@ function makeDeps(recorder: Recorder): PlaybackAssemblyDeps {
       reportJellyfinRemoteProgress: spy('jellyfin.reportProgress', resolved),
       getActivePlayback: spy('jellyfin.getActivePlayback', () => null),
       handleMediaPathLoaded: spy('jellyfin.handleMediaPathLoaded', noop),
+      handleMediaLoadStarted: spy('jellyfin.handleMediaLoadStarted', noop),
+      handleMediaLoadFailed: spy('jellyfin.handleMediaLoadFailed', resolved),
       handleTrackListChange: spy('jellyfin.handleTrackListChange', noop),
       handlePlaybackTimePos: spy('jellyfin.handlePlaybackTimePos', noop),
       startJellyfinRemoteSession: spy('jellyfin.startRemoteSession', resolved),

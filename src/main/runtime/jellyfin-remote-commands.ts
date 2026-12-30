@@ -18,8 +18,15 @@ export type ActiveJellyfinRemotePlaybackState = {
   subtitleStreamIndex?: number | null;
   playMethod: 'DirectPlay' | 'Transcode';
   loadedMediaPath?: string | null;
+  /** mpv's id for this playback's playlist entry. Unset until mpv answers the load command. */
+  playlistEntryId?: number | null;
+  /** Settles once `playlistEntryId` is set. */
+  playlistEntryLookup?: Promise<void>;
   stopReportsAfterMs?: number;
   lastKnownPositionSeconds?: number;
+  title?: string;
+  /** Set once the start report goes out, so a playback Jellyfin never saw is not reported stopped. */
+  startReported?: boolean;
 };
 
 type JellyfinSession = {

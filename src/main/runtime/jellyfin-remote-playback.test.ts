@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  createHandleFailedJellyfinPlaybackHandler,
   markJellyfinRemotePlaybackLoaded,
   createJellyfinRemoteReportTracker,
   createReportJellyfinRemoteProgressHandler,
@@ -565,4 +566,79 @@ test('createReportJellyfinRemoteStoppedHandler is not held by reports for anothe
   await reportStopped();
 
   assert.equal(stopped, true);
+});
+
+function makeFailedPlaybackHarness(overrides: Partial<ActiveJellyfinRemotePlaybackState>) {
+  const events: string[] = [];
+  const playback = makePlayback({
+    title: 'Show S01E01',
+    loadedMediaPath: null,
+    reporter: makeReporter({
+      reportStopped: async (state) => {
+        events.push(`stopped failed=${state.failed}`);
+      },
+    }),
+    ...overrides,
+  });
+  let active: ActiveJellyfinRemotePlaybackState | null = playback;
+  const handleFailed = createHandleFailedJellyfinPlaybackHandler({
+    getActivePlayback: () => active,
+    clearActivePlayback: () => {
+      active = null;
+    },
+    reportTracker: createJellyfinRemoteReportTracker(),
+    onPlaybackFailed: (message) => events.push(message),
+    logDebug: () => {},
+  });
+  return { events, playback, handleFailed, getActive: () => active };
+}
+
+test('a failed Jellyfin load is shown, reported as failed and can be cast again', async () => {
+  const harness = makeFailedPlaybackHarness({ playlistEntryId: 2, startReported: true });
+
+  await harness.handleFailed('loading failed', 2);
+
+  assert.equal(harness.getActive(), null);
+  assert.deepEqual(harness.events, [
+    'mpv could not play Show S01E01 (loading failed).',
+    'stopped failed=true',
+  ]);
+});
+
+test('a load that fails before Jellyfin heard it start is not reported stopped', async () => {
+  const harness = makeFailedPlaybackHarness({ playlistEntryId: 2 });
+
+  await harness.handleFailed('loading failed', 2);
+
+  assert.equal(harness.getActive(), null);
+  assert.deepEqual(harness.events, ['mpv could not play Show S01E01 (loading failed).']);
+});
+
+test('a failure of another playlist entry leaves the Jellyfin playback alone', async () => {
+  // 1 is the file being replaced, 3 the next episode in mpv's playlist.
+  for (const otherEntryId of [1, 3, null]) {
+    const harness = makeFailedPlaybackHarness({ playlistEntryId: 2, startReported: true });
+
+    await harness.handleFailed('loading failed', otherEntryId);
+
+    assert.equal(harness.getActive(), harness.playback);
+    assert.deepEqual(harness.events, []);
+  }
+});
+
+test('a failure read together with the load reply waits for the entry id', async () => {
+  for (const [failedEntryId, handled] of [
+    [2, true],
+    [1, false],
+  ] as const) {
+    const harness = makeFailedPlaybackHarness({});
+    harness.playback.playlistEntryLookup = Promise.resolve().then(() => {
+      harness.playback.playlistEntryId = 2;
+    });
+
+    await harness.handleFailed('loading failed', failedEntryId);
+
+    assert.equal(harness.getActive() === null, handled);
+    assert.equal(harness.events.length, handled ? 1 : 0);
+  }
 });

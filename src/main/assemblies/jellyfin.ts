@@ -103,8 +103,9 @@ export interface JellyfinAssemblyDeps {
   showVisibleOverlay: () => void;
   getOverlayNotifications: () => Pick<
     ReturnType<typeof createOverlayNotificationsRuntime>,
-    'showConfiguredStatusNotification'
+    'showConfiguredStatusNotification' | 'dismissOverlayLoadingStatusNotification'
   >;
+  showDesktopNotification: (title: string, options: { body?: string }) => void;
   updateCurrentMediaTitle: (title: string) => void;
   ensureImmersionTrackerStarted: () => void;
   refreshTrayMenu: () => void;
@@ -130,6 +131,7 @@ export function createJellyfinAssembly(deps: JellyfinAssemblyDeps) {
   let jellyfinPlayQuitOnDisconnectArmed = false;
   const discovery = createJellyfinTrayDiscovery(getJellyfinTrayDiscoveryDeps);
   let activeJellyfinRemotePlayback: ActiveJellyfinRemotePlaybackState | null = null;
+  let lastStartedMpvEntryId: number | null = null;
   let jellyfinRemoteLastProgressAtMs = 0;
   let jellyfinMpvAutoLaunchInFlight: Promise<boolean> | null = null;
 
@@ -145,6 +147,7 @@ export function createJellyfinAssembly(deps: JellyfinAssemblyDeps) {
     reportJellyfinRemoteStopped,
     startJellyfinRemoteSession,
     stopJellyfinRemoteSession,
+    handleJellyfinPlaybackFailed,
     runJellyfinCommand,
     openJellyfinSetupWindow,
     ensureMpvConnectedForPlayback,
@@ -236,6 +239,12 @@ export function createJellyfinAssembly(deps: JellyfinAssemblyDeps) {
       applyJellyfinMpvDefaults: (mpvClient) => applyJellyfinMpvDefaultsHandler(mpvClient),
       showVisibleOverlay: () => deps.showVisibleOverlay(),
       sendMpvCommand: (command) => sendMpvCommandRuntime(appState.mpvClient, command),
+      loadMpvEntry: async (command) => {
+        const reply = await appState.mpvClient?.requestCommand(command);
+        return reply && typeof reply === 'object' && 'playlist_entry_id' in reply
+          ? Number(reply.playlist_entry_id)
+          : null;
+      },
       armQuitOnDisconnect: () => {
         jellyfinPlayQuitOnDisconnectArmed = false;
         setTimeout(() => {
@@ -317,6 +326,14 @@ export function createJellyfinAssembly(deps: JellyfinAssemblyDeps) {
       progressIntervalMs: JELLYFIN_REMOTE_PROGRESS_INTERVAL_MS,
       ticksPerSecond: JELLYFIN_TICKS_PER_SECOND,
       logDebug: (message, error) => logger.debug(message, error),
+      onPlaybackFailed: (message) => {
+        logger.warn(`[jellyfin] ${message}`);
+        deps.getOverlayNotifications().dismissOverlayLoadingStatusNotification();
+        // mpv has no window after a failed load, so its OSD and the overlay would not be seen.
+        if (configService.getConfig().ankiConnect.behavior.notificationType !== 'none') {
+          deps.showDesktopNotification('Jellyfin', { body: message });
+        }
+      },
     },
     handleJellyfinAuthCommandsMainDeps: {
       getRawConfig: () => configService.getRawConfig(),
@@ -530,9 +547,13 @@ export function createJellyfinAssembly(deps: JellyfinAssemblyDeps) {
      * playlist, otherwise marks the active playback loaded. Must run before the immersion sync.
      */
     handleMediaPathLoaded: (path: string) => {
-      if (playJellyfinItemInMpv.adoptQueuedEpisode(path)) return;
+      if (playJellyfinItemInMpv.adoptQueuedEpisode(path, lastStartedMpvEntryId)) return;
       markJellyfinRemotePlaybackLoaded(activeJellyfinRemotePlayback, path);
     },
+    handleMediaLoadStarted: (playlistEntryId: number | null) => {
+      lastStartedMpvEntryId = playlistEntryId;
+    },
+    handleMediaLoadFailed: handleJellyfinPlaybackFailed,
     handlePlaybackTimePos: () => playJellyfinItemInMpv.handlePlaybackTimePos(),
     getQuitOnDisconnectArmed: () => jellyfinPlayQuitOnDisconnectArmed,
   };

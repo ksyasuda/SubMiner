@@ -125,6 +125,7 @@ export interface MpvIpcClientDeps extends MpvIpcClientProtocolDeps {}
 export interface MpvIpcClientEventMap extends PluginMpvEventMap {
   'connection-change': { connected: boolean; reconnecting?: boolean };
   'subtitle-metrics-change': { patch: Partial<MpvSubtitleRenderMetrics> };
+  'start-file': { playlistEntryId: number | null };
 }
 
 type MpvIpcClientEventName = keyof MpvIpcClientEventMap;
@@ -519,6 +520,9 @@ export class MpvIpcClient implements MpvClient {
       requestAppQuit: () => this.deps.requestAppQuit?.(),
       emitClientMessage: (payload) => {
         this.emit('client-message', payload);
+      },
+      emitStartFile: (payload) => {
+        this.emit('start-file', payload);
       },
       emitEndFile: (payload) => {
         this.emit('end-file', payload);

@@ -103,6 +103,9 @@ export type JellyfinRuntimeComposerResult = ComposerOutputs<{
   reportJellyfinRemoteStopped: ReturnType<
     typeof composeJellyfinRemoteHandlers
   >['reportJellyfinRemoteStopped'];
+  handleJellyfinPlaybackFailed: ReturnType<
+    typeof composeJellyfinRemoteHandlers
+  >['handleJellyfinPlaybackFailed'];
   handleJellyfinRemotePlay: ReturnType<
     typeof composeJellyfinRemoteHandlers
   >['handleJellyfinRemotePlay'];
@@ -170,6 +173,7 @@ export function composeJellyfinRuntimeHandlers(
     reportJellyfinRemoteProgress,
     reportJellyfinRemoteStopped,
     reportJellyfinPlaybackSuperseded,
+    handleJellyfinPlaybackFailed,
     waitForJellyfinTransitionReports,
     trackJellyfinPlaybackStart,
     handleJellyfinRemotePlay,
@@ -246,6 +250,7 @@ export function composeJellyfinRuntimeHandlers(
     getJellyfinClientInfo,
     reportJellyfinRemoteProgress,
     reportJellyfinRemoteStopped,
+    handleJellyfinPlaybackFailed,
     handleJellyfinRemotePlay,
     handleJellyfinRemotePlaystate,
     handleJellyfinRemoteGeneralCommand,

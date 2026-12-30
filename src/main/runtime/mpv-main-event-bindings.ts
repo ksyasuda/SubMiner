@@ -70,6 +70,10 @@ export function createBindMpvMainEventHandlersHandler(deps: {
   syncImmersionMediaState: () => void;
   signalAutoplayReadyIfWarm?: (path: string) => void;
   handleJellyfinMediaPathLoaded?: (path: string) => void;
+  /** mpv began opening a playlist entry. Its path may be reported later, or never. */
+  onMediaLoadStarted?: (playlistEntryId: number | null) => void;
+  /** mpv gave up on a playlist entry, with its own reason when it gave one. */
+  onMediaLoadFailed?: (error: string | null, playlistEntryId: number | null) => void;
   flushPlaybackPositionOnMediaPathClear?: (mediaPath: string) => void;
 
   updateCurrentMediaTitle: (title: string) => void;
@@ -210,6 +214,10 @@ export function createBindMpvMainEventHandlersHandler(deps: {
       onSubtitleTrackListChange: ({ trackList }) => deps.onSubtitleTrackListChange?.(trackList),
       onSubtitleTiming: handleMpvSubtitleTiming,
       onMediaPathChange: handleMpvMediaPathChange,
+      onStartFile: ({ playlistEntryId }) => deps.onMediaLoadStarted?.(playlistEntryId),
+      onEndFile: ({ reason, error, playlistEntryId }) => {
+        if (reason === 'error') deps.onMediaLoadFailed?.(error, playlistEntryId);
+      },
       onMediaTitleChange: handleMpvMediaTitleChange,
       onTimePosChange: handleMpvTimePosChange,
       onDurationChange: ({ duration }) => deps.recordMediaDuration(duration),

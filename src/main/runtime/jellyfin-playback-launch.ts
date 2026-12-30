@@ -35,6 +35,8 @@ type ActivePlaybackState = {
   loadedMediaPath?: string | null;
   stopReportsAfterMs?: number;
   lastKnownPositionSeconds?: number;
+  title: string;
+  playlistEntryId?: number | null;
 };
 
 export type JellyfinPlaybackStatsMetadata = {
@@ -195,11 +197,11 @@ export type PlayJellyfinItemInMpvHandler = ((params: {
 }) => Promise<void>) & {
   /**
    * Takes over a queued neighbor episode that mpv started from its playlist, given mpv's new
-   * `path`. Returns false when the path is not one, or is already the active playback. Runs
-   * synchronously up to recording stats metadata, so call it before the immersion tracker sees
-   * the path.
+   * `path` and the id of the playlist entry it started. Returns false when the path is not one,
+   * or is already the active playback. Runs synchronously up to recording stats metadata, so call
+   * it before the immersion tracker sees the path.
    */
-  adoptQueuedEpisode: (path: string) => boolean;
+  adoptQueuedEpisode: (path: string, playlistEntryId: number | null) => boolean;
   /**
    * Called on mpv time-pos updates. The first one for a just-started item queues its neighbor
    * episodes, so that work never competes with opening the stream.
@@ -221,6 +223,8 @@ export function createPlayJellyfinItemInMpvHandler(deps: {
   applyJellyfinMpvDefaults: (mpvClient: MpvRuntimeClientLike) => void;
   showVisibleOverlay: () => void;
   sendMpvCommand: (command: Array<string | number>) => void;
+  /** Sends a load command and resolves to the id mpv gave the new playlist entry. */
+  loadMpvEntry: (command: Array<string | number>) => Promise<number | null>;
   armQuitOnDisconnect: () => void;
   schedule: (callback: () => void, delayMs: number) => void;
   convertTicksToSeconds: (ticks: number) => number;
@@ -291,6 +295,7 @@ export function createPlayJellyfinItemInMpvHandler(deps: {
     context: JellyfinPlaybackContext,
     prepared: JellyfinPreparedPlayback,
     loadedMediaPath: string | null,
+    playlistEntryId?: number | null,
   ): JellyfinPlaybackReporterLike => {
     const { plan } = prepared;
     runBestEffortPlaybackHook(() => deps.updateCurrentMediaTitle?.(plan.title));
@@ -318,6 +323,8 @@ export function createPlayJellyfinItemInMpvHandler(deps: {
       playMethod: prepared.playMethod,
       loadedMediaPath,
       lastKnownPositionSeconds: prepared.startSeconds > 0 ? prepared.startSeconds : undefined,
+      title: plan.title,
+      playlistEntryId,
     });
     deps.setLastProgressAtMs(0);
     return reporter;
@@ -357,6 +364,7 @@ export function createPlayJellyfinItemInMpvHandler(deps: {
     await deps.waitForTransitionReports();
     const playback = deps.getActivePlayback();
     if (playback?.reporter !== reporter) return;
+    playback.startReported = true;
     const started = reporter.reportPlaying({
       itemId: prepared.itemId,
       mediaSourceId: undefined,
@@ -422,8 +430,23 @@ export function createPlayJellyfinItemInMpvHandler(deps: {
     pendingNeighborQueue = null;
     const reporter = beginPlayback(context, prepared, null);
     deps.sendMpvCommand(['script-message', 'subminer-managed-subtitles-loading']);
+    const playback = deps.getActivePlayback();
     for (const command of buildMpvEntryLoadCommands(prepared, entryLoadMode, { kind: 'replace' })) {
-      deps.sendMpvCommand(command);
+      if (command[0] !== 'loadfile' && command[0] !== 'loadlist') {
+        deps.sendMpvCommand(command);
+        continue;
+      }
+      // Entries mpv started earlier can still report events, so only mpv's answer identifies
+      // this one.
+      const lookup = deps.loadMpvEntry(command).catch((error: unknown) => {
+        deps.logDebug('Failed to read the mpv playlist entry of a Jellyfin load', error);
+        return null;
+      });
+      if (playback) {
+        playback.playlistEntryLookup = lookup.then((id) => {
+          playback.playlistEntryId = id;
+        });
+      }
     }
     if (params.setQuitOnDisconnectArm !== false) {
       deps.armQuitOnDisconnect();
@@ -432,13 +455,13 @@ export function createPlayJellyfinItemInMpvHandler(deps: {
     await finishPlaybackStartup(context, prepared, reporter);
   };
 
-  const adoptQueuedEpisode = (path: string): boolean => {
+  const adoptQueuedEpisode = (path: string, playlistEntryId: number | null): boolean => {
     const queued = episodePlaylist.find(path);
     if (!queued) return false;
     const previous = deps.getActivePlayback();
     if (previous?.itemId === queued.entry.itemId) return false;
 
-    const reporter = beginPlayback(queued.context, queued.entry, path);
+    const reporter = beginPlayback(queued.context, queued.entry, path, playlistEntryId);
     if (previous) {
       void deps.reportPlaybackSuperseded(previous).catch((error: unknown) => {
         deps.logDebug('Failed to report the previous Jellyfin episode stopped', error);
