@@ -355,7 +355,7 @@ test('launchWindowsMpv points mpv at SUBMINER_YTDLP_BIN after its script opts', 
 
   // `--script-opts=` replaces the whole list, so the append only survives after it.
   const appended = args.indexOf(
-    '--script-opts-append=ytdl_hook-ytdl_path=D:\\tools\\yt-dlp.exe;yt-dlp',
+    '--script-opts-append=ytdl_hook-ytdl_path=D:\\tools\\yt-dlp.exe;yt-dlp;yt-dlp_x86;youtube-dl',
   );
   assert.ok(appended > args.findIndex((arg) => arg.startsWith('--script-opts=')));
 });

@@ -4,10 +4,10 @@ import { buildMpvYtdlPathArgs } from './mpv-ytdl-args';
 
 test('buildMpvYtdlPathArgs lists the configured yt-dlp before mpv default lookup', () => {
   assert.deepEqual(buildMpvYtdlPathArgs(' C:\\tools\\yt-dlp.exe ', 'win32'), [
-    '--script-opts-append=ytdl_hook-ytdl_path=C:\\tools\\yt-dlp.exe;yt-dlp',
+    '--script-opts-append=ytdl_hook-ytdl_path=C:\\tools\\yt-dlp.exe;yt-dlp;yt-dlp_x86;youtube-dl',
   ]);
   assert.deepEqual(buildMpvYtdlPathArgs('/opt/yt-dlp', 'linux'), [
-    '--script-opts-append=ytdl_hook-ytdl_path=/opt/yt-dlp:yt-dlp',
+    '--script-opts-append=ytdl_hook-ytdl_path=/opt/yt-dlp:yt-dlp:yt-dlp_x86:youtube-dl',
   ]);
 });
 
