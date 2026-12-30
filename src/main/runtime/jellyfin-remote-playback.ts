@@ -299,29 +299,6 @@ export function createReportJellyfinRemoteStoppedHandler(deps: JellyfinRemoteSto
 }
 
 /**
- * Records which mpv playlist entry the active playback is, so a load failure can be matched to it.
- * An explicit play takes the entry mpv starts while the playback is still waiting for its path: a
- * busy mpv can fail the load without ever reporting that path. A queued episode only becomes the
- * active playback once its path arrives, and takes the entry started just before.
- */
-export function createJellyfinPlaylistEntryTracker(
-  getActivePlayback: () => ActiveJellyfinRemotePlaybackState | null,
-) {
-  let startedEntryId: number | null = null;
-  return {
-    handleLoadStarted: (playlistEntryId: number | null): void => {
-      startedEntryId = playlistEntryId;
-      const playback = getActivePlayback();
-      if (playback?.loadedMediaPath === null) playback.playlistEntryId = playlistEntryId;
-    },
-    handlePathLoaded: (): void => {
-      const playback = getActivePlayback();
-      if (playback) playback.playlistEntryId = startedEntryId;
-    },
-  };
-}
-
-/**
  * Handles mpv giving up on a file. If it was the active Jellyfin playback, tells the user, frees
  * the item so it can be cast again, and takes it off Jellyfin's now-playing list. Jellyfin leaves
  * the resume point and watched state alone for a stop reported as failed.
@@ -335,8 +312,11 @@ export function createHandleFailedJellyfinPlaybackHandler(deps: {
 }) {
   return async (error: string | null, playlistEntryId: number | null): Promise<void> => {
     const playback = deps.getActivePlayback();
+    if (!playback || playlistEntryId === null) return;
+    // mpv's answer to the load command can arrive in the same read as the failure.
+    if (playback.playlistEntryId === undefined) await playback.playlistEntryLookup;
     // The failure can belong to the file being replaced, or to the next one in mpv's playlist.
-    if (!playback || playlistEntryId === null || playback.playlistEntryId !== playlistEntryId) {
+    if (playback.playlistEntryId !== playlistEntryId || deps.getActivePlayback() !== playback) {
       return;
     }
     deps.clearActivePlayback();

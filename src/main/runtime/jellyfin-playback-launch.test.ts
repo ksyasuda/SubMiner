@@ -72,6 +72,11 @@ function makeHarness(options: { plan?: Partial<JellyfinPlaybackPlan>; deps?: Par
       commands.push(command);
       events.push(`cmd:${command[0]}`);
     },
+    loadMpvEntry: async (command) => {
+      commands.push(command);
+      events.push(`cmd:${command[0]}`);
+      return 7;
+    },
     armQuitOnDisconnect: () => events.push('arm'),
     schedule: () => {},
     convertTicksToSeconds: (ticks) => ticks / 10_000_000,
@@ -515,7 +520,7 @@ function makeSeriesHarness() {
     },
     // What the Jellyfin assembly does with each new mpv path.
     mpvPathChanged: (path: string) => {
-      if (harness.handler.adoptQueuedEpisode(path)) return;
+      if (harness.handler.adoptQueuedEpisode(path, 8)) return;
       if (active) active.loadedMediaPath = path;
     },
     flush,
@@ -553,6 +558,7 @@ test('playback handler queues neighbor episodes only once mpv plays the item', a
 test('playback handler takes over a queued episode mpv starts from its playlist', async () => {
   const harness = makeSeriesHarness();
   await harness.play({ itemId: 'item-1' });
+  assert.equal(harness.active()?.playlistEntryId, 7, 'the id mpv answered the load with');
   harness.mpvPathChanged(harness.streamUrl('item-1'));
   harness.handler.handlePlaybackTimePos();
   await harness.flush();
@@ -567,6 +573,7 @@ test('playback handler takes over a queued episode mpv starts from its playlist'
   );
   assert.equal(harness.active()?.itemId, 'item-2');
   assert.equal(harness.active()?.loadedMediaPath, harness.streamUrl('item-2'));
+  assert.equal(harness.active()?.playlistEntryId, 8, 'the id of the entry mpv started');
   assert.equal(
     harness.commands.slice(commandsBefore).some((command) => command[2] === 'replace'),
     false,
@@ -588,8 +595,8 @@ test('playback handler takes over a queued episode mpv starts from its playlist'
   );
   assert.deepEqual(harness.startsTracked, ['item-1', 'item-2'], 'each start is tracked');
 
-  assert.equal(harness.handler.adoptQueuedEpisode(harness.streamUrl('item-2')), false);
-  assert.equal(harness.handler.adoptQueuedEpisode('https://elsewhere.example/video.mkv'), false);
+  assert.equal(harness.handler.adoptQueuedEpisode(harness.streamUrl('item-2'), 8), false);
+  assert.equal(harness.handler.adoptQueuedEpisode('https://elsewhere.example/video.mkv', 9), false);
 });
 
 test('playback handler starts an episode only after every stop in flight and skips switched-away ones', async () => {

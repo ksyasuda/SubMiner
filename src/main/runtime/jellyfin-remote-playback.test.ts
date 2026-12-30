@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createHandleFailedJellyfinPlaybackHandler,
-  createJellyfinPlaylistEntryTracker,
   markJellyfinRemotePlaybackLoaded,
   createJellyfinRemoteReportTracker,
   createReportJellyfinRemoteProgressHandler,
@@ -569,8 +568,6 @@ test('createReportJellyfinRemoteStoppedHandler is not held by reports for anothe
   assert.equal(stopped, true);
 });
 
-const ITEM_PATH = 'http://127.0.0.1:1/item-1';
-
 function makeFailedPlaybackHarness(overrides: Partial<ActiveJellyfinRemotePlaybackState>) {
   const events: string[] = [];
   const playback = makePlayback({
@@ -593,24 +590,11 @@ function makeFailedPlaybackHarness(overrides: Partial<ActiveJellyfinRemotePlayba
     onPlaybackFailed: (message) => events.push(message),
     logDebug: () => {},
   });
-  const entries = createJellyfinPlaylistEntryTracker(() => active);
-  return {
-    events,
-    playback,
-    handleFailed,
-    start: entries.handleLoadStarted,
-    loadPath: (path: string) => {
-      markJellyfinRemotePlaybackLoaded(active, path);
-      entries.handlePathLoaded();
-    },
-    getActive: () => active,
-  };
+  return { events, playback, handleFailed, getActive: () => active };
 }
 
 test('a failed Jellyfin load is shown, reported as failed and can be cast again', async () => {
-  const harness = makeFailedPlaybackHarness({ startReported: true });
-  harness.start(2);
-  harness.loadPath(ITEM_PATH);
+  const harness = makeFailedPlaybackHarness({ playlistEntryId: 2, startReported: true });
 
   await harness.handleFailed('loading failed', 2);
 
@@ -621,9 +605,8 @@ test('a failed Jellyfin load is shown, reported as failed and can be cast again'
   ]);
 });
 
-test('a load that fails before mpv reports its path is handled, without a stop report', async () => {
-  const harness = makeFailedPlaybackHarness({});
-  harness.start(2);
+test('a load that fails before Jellyfin heard it start is not reported stopped', async () => {
+  const harness = makeFailedPlaybackHarness({ playlistEntryId: 2 });
 
   await harness.handleFailed('loading failed', 2);
 
@@ -631,35 +614,31 @@ test('a load that fails before mpv reports its path is handled, without a stop r
   assert.deepEqual(harness.events, ['mpv could not play Show S01E01 (loading failed).']);
 });
 
-test('a late failure of the file being replaced leaves the Jellyfin playback alone', async () => {
-  const harness = makeFailedPlaybackHarness({});
+test('a failure of another playlist entry leaves the Jellyfin playback alone', async () => {
+  // 1 is the file being replaced, 3 the next episode in mpv's playlist.
+  for (const otherEntryId of [1, 3, null]) {
+    const harness = makeFailedPlaybackHarness({ playlistEntryId: 2, startReported: true });
 
-  await harness.handleFailed('loading failed', 1);
-  harness.start(2);
-  await harness.handleFailed('loading failed', 1);
+    await harness.handleFailed('loading failed', otherEntryId);
 
-  assert.equal(harness.getActive(), harness.playback);
-  assert.deepEqual(harness.events, []);
+    assert.equal(harness.getActive(), harness.playback);
+    assert.deepEqual(harness.events, []);
+  }
 });
 
-test('a queued episode failing before its path arrives is not blamed on the finished one', async () => {
-  const harness = makeFailedPlaybackHarness({ startReported: true });
-  harness.start(1);
-  harness.loadPath(ITEM_PATH);
-  harness.start(2);
+test('a failure read together with the load reply waits for the entry id', async () => {
+  for (const [failedEntryId, handled] of [
+    [2, true],
+    [1, false],
+  ] as const) {
+    const harness = makeFailedPlaybackHarness({});
+    harness.playback.playlistEntryLookup = Promise.resolve().then(() => {
+      harness.playback.playlistEntryId = 2;
+    });
 
-  await harness.handleFailed('loading failed', 2);
+    await harness.handleFailed('loading failed', failedEntryId);
 
-  assert.equal(harness.getActive(), harness.playback);
-  assert.deepEqual(harness.events, []);
-});
-
-test('a queued episode takes the entry mpv started when its path arrives', async () => {
-  const harness = makeFailedPlaybackHarness({ loadedMediaPath: ITEM_PATH, playlistEntryId: 1 });
-  harness.start(2);
-  harness.loadPath('http://127.0.0.1:1/item-2');
-
-  await harness.handleFailed('loading failed', 2);
-
-  assert.equal(harness.getActive(), null);
+    assert.equal(harness.getActive() === null, handled);
+    assert.equal(harness.events.length, handled ? 1 : 0);
+  }
 });
