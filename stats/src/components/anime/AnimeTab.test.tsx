@@ -43,6 +43,7 @@ function detailData(anilistId: number | null): AnimeDetailData {
       totalActiveMs: 1000,
       totalCards: 0,
       totalTokensSeen: 0,
+      totalWordsSeen: 0,
       totalLinesSeen: 0,
       totalLookupCount: 0,
       totalLookupHits: 0,

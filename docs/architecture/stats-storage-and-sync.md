@@ -52,7 +52,7 @@ together. The [trends guide](./stats-trends-data-flow.md) explains chart aggrega
 `imm_words` holds one row per form, unique on (headword, word, reading, is_name).
 `is_name` is set at write time for a character-dictionary match or a MeCab proper noun
 tag, and readers check nothing else. It is part of the key so 唯 the character and 唯
-the adverb keep separate counts through deletes, retention and sync. Names are still recorded, so nothing is lost, but no displayed total counts them.
+the adverb keep separate counts through deletes, retention and sync. Names are still recorded, so nothing is lost, but no vocabulary count includes them.
 
 [Name backfill](../../src/core/services/immersion-tracker/name-backfill.ts) runs each
 time a season's character dictionary is ready and moves its older matching sightings to
@@ -76,7 +76,7 @@ upgrade fills it in for old rows only where a
 fits how the form was read, and leaves it blank otherwise.
 
 Two rules in [countable words](../../src/core/services/immersion-tracker/countable-words.ts)
-decide what every page shows:
+decide which words the vocabulary lists and rates use:
 
 - Listed: `vocabulary_visible` and not hidden by the user.
 - Countable: listed and not a name. Use `countableWordSql` for any count, percentage
@@ -93,11 +93,17 @@ subtitle overlay. Stats wrap them in a
 [matcher](../../src/core/services/immersion-tracker/known-word-matcher.ts). A dictionary
 word is known when any countable form of it is.
 
-Every word total shown is countable words. `sessionWordsSeenSql` counts them from a
-session's stored lines, and uses its raw `tokens_seen` only when it has no lines. Lifetime
-rows and rollups save raw tokens, because they outlive their sessions, so readers swap in the
-countable words of each session still stored (`recountSavedTokens`). Expired sessions keep
-their raw count, which is about twice as high.
+Pages show two counts, and the field names keep them apart:
+
+- `tokensSeen`, `totalTokensSeen` and `wordsToday` are every token, including grammar and
+  names. Word totals, words per minute and new words per 1,000 use them. Lifetime rows and
+  rollups save this count, so it stays comparable after sessions expire.
+- `wordsSeen` and `totalWordsSeen` are countable words. Known-word percentages and lookup
+  rates divide by them, and the UI calls them vocabulary. `sessionWordsSeenSql` counts them
+  from a session's stored lines, and falls back to `tokens_seen` when it has none. They only
+  cover stored sessions, which are also the only ones lookups are summed from.
+
+Never show a percentage or rate next to the full total without naming its own base.
 
 ## Stats compaction
 

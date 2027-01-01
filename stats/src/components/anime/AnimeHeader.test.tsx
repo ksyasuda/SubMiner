@@ -20,6 +20,7 @@ const DETAIL: AnimeDetailData['detail'] = {
   totalActiveMs: 960_000,
   totalCards: 0,
   totalTokensSeen: 1_655,
+  totalWordsSeen: 0,
   totalLinesSeen: 300,
   totalLookupCount: 0,
   totalLookupHits: 0,

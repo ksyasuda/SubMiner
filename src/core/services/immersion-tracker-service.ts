@@ -782,7 +782,7 @@ export class ImmersionTrackerService {
     totalActiveMin: number;
     totalCards: number;
     activeDays: number;
-    totalTokensSeen: number;
+    totalWordsSeen: number;
     totalLookupCount: number;
     totalLookupHits: number;
     totalYomitanLookupCount: number;

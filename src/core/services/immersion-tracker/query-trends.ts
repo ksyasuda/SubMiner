@@ -15,7 +15,6 @@ import {
   type TrendsDashboardData,
 } from '../../../types/stats-wire';
 import type { DatabaseSync } from './sqlite';
-import type { ImmersionSessionRollupRow } from './types';
 import {
   ACTIVE_SESSION_METRICS_CTE,
   currentDbTimestamp,
@@ -24,27 +23,23 @@ import {
 } from './query-shared';
 import { sessionWordsSeenSql } from './countable-words';
 import {
-  addRollupWordCount,
-  applyRollupWordCounts,
   selectDailyRollupRowsBetween,
   selectMonthlyRollupRowsBetween,
   sessionRollupDaySql,
-  sessionRollupMonthSql,
-  type RollupWordCounts,
+  type RollupTotalsRow,
 } from './query-sessions';
 import { getNewWordFirstSeenRows, type NewWordFirstSeenRow } from './query-lexical';
 
 interface TrendSessionRow {
   epochDay: number;
-  monthKey: number;
   dayOfWeek: number;
   hourOfDay: number;
   videoId: number | null;
   canonicalTitle: string | null;
   animeTitle: string | null;
   activeWatchedMs: number;
-  rawTokens: number;
-  words: number;
+  /** Countable words: no grammar, names or hidden words. */
+  wordsSeen: number;
   cardsMined: number;
   yomitanLookupCount: number;
   ended: number;
@@ -54,8 +49,11 @@ interface TrendSessionRow {
 interface TrendTotals {
   activeMin: number;
   cards: number;
+  /** Every word, including grammar and names. */
   words: number;
   lookups: number;
+  /** Countable words of the sessions `lookups` came from. */
+  lookupWords: number;
   episodes: number;
   newWords: number;
 }
@@ -110,7 +108,7 @@ const MONTH_NAMES = [
 ];
 
 function emptyTotals(): TrendTotals {
-  return { activeMin: 0, cards: 0, words: 0, lookups: 0, episodes: 0, newWords: 0 };
+  return { activeMin: 0, cards: 0, words: 0, lookups: 0, lookupWords: 0, episodes: 0, newWords: 0 };
 }
 
 function dayToDate(epochDay: number): Date {
@@ -250,10 +248,7 @@ function getVideoTitleMap(db: DatabaseSync, videoIds: Array<number | null>): Map
   );
 }
 
-/**
- * One pass over the sessions the dashboard needs. Each row's word count also
- * feeds the rollup recount, so it is computed once per request.
- */
+/** The sessions the dashboard needs, for everything rollups don't store. */
 function getTrendSessionRows(
   db: DatabaseSync,
   startDay: number | null,
@@ -269,13 +264,11 @@ function getTrendSessionRows(
       v.canonical_title AS canonicalTitle,
       a.canonical_title AS animeTitle,
       COALESCE(asm.activeWatchedMs, s.active_watched_ms, 0) AS activeWatchedMs,
-      COALESCE(asm.tokensSeen, s.tokens_seen, 0) AS rawTokens,
-      ${wordsExpr} AS words,
+      ${wordsExpr} AS wordsSeen,
       COALESCE(asm.cardsMined, s.cards_mined, 0) AS cardsMined,
       COALESCE(asm.yomitanLookupCount, s.yomitan_lookup_count, 0) AS yomitanLookupCount,
       CASE WHEN s.ended_at_ms IS NOT NULL THEN 1 ELSE 0 END AS ended,
       ${sessionRollupDaySql('s')} AS epochDay,
-      ${sessionRollupMonthSql('s')} AS monthKey,
       CAST(strftime('%w', CAST(s.started_at_ms AS REAL) / 1000, 'unixepoch', 'localtime') AS INTEGER) AS dayOfWeek,
       CAST(strftime('%H', CAST(s.started_at_ms AS REAL) / 1000, 'unixepoch', 'localtime') AS INTEGER) AS hourOfDay
     FROM imm_sessions s
@@ -316,9 +309,9 @@ function getFinishedVideoDays(db: DatabaseSync): Array<{ videoId: number; epochD
 function bucketChartRollups(
   window: TrendWindow,
   groupBy: StatsTrendGroupBy,
-  dailyRows: ImmersionSessionRollupRow[],
-  monthlyRows: ImmersionSessionRollupRow[],
-): Array<{ key: number; row: ImmersionSessionRollupRow }> {
+  dailyRows: RollupTotalsRow[],
+  monthlyRows: RollupTotalsRow[],
+): Array<{ key: number; row: RollupTotalsRow }> {
   const { startDay, endDay, today } = window;
   if (groupBy !== 'month') {
     return dailyRows
@@ -360,7 +353,7 @@ function toRate(numerator: number, denominator: number, scale: number, minDenomi
 }
 
 function buildLibrarySummary(
-  rollups: ImmersionSessionRollupRow[],
+  rollups: RollupTotalsRow[],
   sessions: TrendSessionRow[],
   titlesByVideoId: Map<number, TitleRef>,
   finishedInWindow: Array<{ videoId: number }>,
@@ -377,6 +370,7 @@ function buildLibrarySummary(
     lastWatched: number;
     sessions: number;
     lookups: number;
+    lookupWords: number;
   };
 
   const byTitle = new Map<string, Accum>();
@@ -397,6 +391,7 @@ function buildLibrarySummary(
       lastWatched: Number.NEGATIVE_INFINITY,
       sessions: 0,
       lookups: 0,
+      lookupWords: 0,
     };
     byTitle.set(title, acc);
     acc.watchTimeMin += rollup.totalActiveMin;
@@ -415,6 +410,7 @@ function buildLibrarySummary(
     if (!acc) continue;
     acc.sessions += 1;
     acc.lookups += session.yomitanLookupCount;
+    acc.lookupWords += session.wordsSeen;
   }
 
   for (const { videoId } of finishedInWindow) {
@@ -436,7 +432,8 @@ function buildLibrarySummary(
       cards: acc.cards,
       words: acc.words,
       lookups: acc.lookups,
-      lookupsPerHundred: acc.words > 0 ? +((acc.lookups / acc.words) * 100).toFixed(1) : null,
+      lookupsPerHundred:
+        acc.lookupWords > 0 ? +((acc.lookups / acc.lookupWords) * 100).toFixed(1) : null,
       firstWatched: acc.firstWatched,
       lastWatched: acc.lastWatched,
     });
@@ -447,7 +444,7 @@ function buildLibrarySummary(
 }
 
 function buildTitleTimeline(
-  rollups: ImmersionSessionRollupRow[],
+  rollups: RollupTotalsRow[],
   titlesByVideoId: Map<number, TitleRef>,
 ): TrendPerAnimePoint[] {
   const byPoint = new Map<string, TrendPerAnimePoint>();
@@ -518,26 +515,13 @@ export function getTrendsDashboard(
   const { startDay, endDay, previous, loadFromDay } = window;
 
   const sessionRows = getTrendSessionRows(db, loadFromDay, endDay);
-  const dailyWordCounts: RollupWordCounts = new Map();
-  const monthlyWordCounts: RollupWordCounts = new Map();
-  for (const row of sessionRows) {
-    if (row.ended !== 1) continue;
-    addRollupWordCount(dailyWordCounts, row.epochDay, row.videoId, row);
-    addRollupWordCount(monthlyWordCounts, row.monthKey, row.videoId, row);
-  }
-  const allDailyRollups = applyRollupWordCounts(
-    selectDailyRollupRowsBetween(db, loadFromDay, endDay),
-    dailyWordCounts,
-  );
+  const allDailyRollups = selectDailyRollupRowsBetween(db, loadFromDay, endDay);
   const monthlyRollups =
     groupBy === 'month'
-      ? applyRollupWordCounts(
-          selectMonthlyRollupRowsBetween(
-            db,
-            startDay === null ? null : dayToMonthKey(startDay),
-            dayToMonthKey(endDay),
-          ),
-          monthlyWordCounts,
+      ? selectMonthlyRollupRowsBetween(
+          db,
+          startDay === null ? null : dayToMonthKey(startDay),
+          dayToMonthKey(endDay),
         )
       : [];
   const finishedVideos = getFinishedVideoDays(db);
@@ -574,7 +558,10 @@ export function getTrendsDashboard(
     rolledUpDays.add(row.rollupDayOrMonth);
   }
   for (const session of sessions) {
-    if (session.ended === 1) dayTotals(session.epochDay).lookups += session.yomitanLookupCount;
+    if (session.ended !== 1) continue;
+    const totals = dayTotals(session.epochDay);
+    totals.lookups += session.yomitanLookupCount;
+    totals.lookupWords += session.wordsSeen;
   }
   for (const finished of finishedVideos) {
     if (matchesTitle(finished.videoId)) dayTotals(finished.epochDay).episodes += 1;
@@ -609,6 +596,7 @@ export function getTrendsDashboard(
     if (!inWindow(day)) continue;
     const target = bucketTotals(bucketKeyForDay(day, groupBy));
     target.lookups += totals.lookups;
+    target.lookupWords += totals.lookupWords;
     target.episodes += totals.episodes;
     target.newWords += totals.newWords;
   }
@@ -698,6 +686,7 @@ export function getTrendsDashboard(
         cards: sum.cards + totals.cards,
         words: sum.words + totals.words,
         lookups: sum.lookups + totals.lookups,
+        lookupWords: sum.lookupWords + totals.lookupWords,
         episodes: sum.episodes + totals.episodes,
         newWords: sum.newWords + totals.newWords,
       }),
@@ -749,7 +738,7 @@ export function getTrendsDashboard(
     ratios: {
       lookupsPerHundred: rateSeries(
         (totals) => totals.lookups,
-        (totals) => totals.words,
+        (totals) => totals.lookupWords,
         100,
         MIN_RATE_WORDS,
       ),

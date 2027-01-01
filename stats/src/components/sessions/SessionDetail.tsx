@@ -90,8 +90,8 @@ export function SessionDetail({ session }: SessionDetailProps) {
   const pendingNoteIdsRef = useRef<Set<number>>(new Set());
 
   const density = useMemo(
-    () => buildSessionDensity(timeline, knownWordsTimeline, events, session.wordsSeen),
-    [timeline, knownWordsTimeline, events, session.wordsSeen],
+    () => buildSessionDensity(timeline, knownWordsTimeline, events),
+    [timeline, knownWordsTimeline, events],
   );
   const { yomitanLookupEvents, markers } = useMemo(() => buildSessionChartEvents(events), [events]);
   const activeMarkerKey = resolveActiveSessionMarkerKey(hoveredMarkerKey, pinnedMarkerKey);
@@ -216,14 +216,14 @@ export function buildSessionStatTiles(session: SessionSummary): Array<{
   detail: string;
   colorClass: string;
 }> {
-  const words = session.wordsSeen;
+  const words = session.tokensSeen;
   const activeMin = session.activeWatchedMs / 60_000;
   const wordsPerMin = activeMin > 0 ? words / activeMin : 0;
   const linesPerMin = activeMin > 0 ? session.linesSeen / activeMin : 0;
   const pausedMs = Math.max(0, session.totalWatchedMs - session.activeWatchedMs);
   const pausedPct =
     session.totalWatchedMs > 0 ? Math.round((pausedMs / session.totalWatchedMs) * 100) : 0;
-  const lookupRate = buildLookupRateDisplay(session.yomitanLookupCount, words);
+  const lookupRate = buildLookupRateDisplay(session.yomitanLookupCount, session.wordsSeen);
 
   return [
     {
@@ -246,7 +246,7 @@ export function buildSessionStatTiles(session: SessionSummary): Array<{
       value: session.knownWordRate !== null ? `${session.knownWordRate.toFixed(0)}%` : '—',
       detail:
         session.knownWordRate !== null
-          ? `${formatNumber(session.knownWordsSeen)} known words seen`
+          ? `${formatNumber(session.knownWordsSeen)} of ${formatNumber(session.wordsSeen)} vocabulary words`
           : 'no known-word data',
       colorClass: 'text-ctp-green',
     },
@@ -332,7 +332,8 @@ function DensityTooltip({
         {formatTimeWithSeconds(bucket.startMs)} – {formatTimeWithSeconds(bucket.endMs)}
       </div>
       <div className="mt-1 font-semibold tabular-nums">
-        {formatNumber(bucket.words)} {bucket.words === 1 ? 'word' : 'words'}
+        {formatNumber(bucket.words)} {hasKnownWords ? 'vocabulary ' : ''}
+        {bucket.words === 1 ? 'word' : 'words'}
       </div>
       {hasKnownWords && bucket.words > 0 ? (
         <div className="tabular-nums">
@@ -396,7 +397,7 @@ function SessionDensityChart({
       <div className="flex items-baseline justify-between mb-1">
         <div className="text-xs font-semibold text-ctp-text">Reading density</div>
         <div className="text-[10px] text-ctp-overlay1">
-          words per {formatBucketSize(density.bucketMs)}
+          {hasKnownWords ? 'vocabulary words' : 'words'} per {formatBucketSize(density.bucketMs)}
         </div>
       </div>
 

@@ -65,6 +65,7 @@ function detailData(): AnimeDetailData {
       titleEnglish: null,
       titleNative: null,
       description: null,
+      totalWordsSeen: 0,
       totalLinesSeen: 0,
       totalLookupCount: 0,
       totalLookupHits: 0,

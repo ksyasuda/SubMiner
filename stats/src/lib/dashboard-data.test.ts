@@ -64,7 +64,7 @@ test('buildOverviewSummary aggregates tracked totals and recent windows', () => 
       totalCards: 9,
       totalLookupCount: 100,
       totalLookupHits: 80,
-      totalTokensSeen: 1000,
+      totalWordsSeen: 1000,
       totalYomitanLookupCount: 23,
       wordsToday: 40,
       newWordsToday: 5,
@@ -82,8 +82,8 @@ test('buildOverviewSummary aggregates tracked totals and recent windows', () => 
   assert.equal(summary.activeDays, 2);
   assert.equal(summary.totalSessions, 15);
   assert.deepEqual(summary.lookupRate, {
-    shortValue: '2.3 / 100 words',
-    longValue: '2.3 lookups per 100 words',
+    shortValue: '2.3 / 100 vocab',
+    longValue: '2.3 lookups per 100 vocabulary words',
   });
 });
 
@@ -139,7 +139,7 @@ test('buildOverviewSummary prefers lifetime totals from hints when provided', ()
       totalCards: 5,
       totalLookupCount: 0,
       totalLookupHits: 0,
-      totalTokensSeen: 0,
+      totalWordsSeen: 0,
       totalYomitanLookupCount: 0,
       wordsToday: 0,
       newWordsToday: 0,

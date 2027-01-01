@@ -180,7 +180,7 @@ test('every page counts the same words', () => {
   });
 });
 
-test('word totals count the same words on every page and keep the raw count of expired sessions', () => {
+test('every page shows the same word total and the same vocabulary count behind the rates', () => {
   withDb((db) => {
     const { animeId, videoId, sessionId } = recordLine(db, 'Show', [
       seen('猫', 'ねこ', 2),
@@ -214,17 +214,23 @@ test('word totals count the same words on every page and keep the raw count of e
       ).run(bucket, videoId, saved);
     }
 
-    const storedTotals = () => {
-      const hints = getQueryHints(db);
-      return [
-        getSessionSummaries(db)[0]?.wordsSeen,
-        getMediaSessions(db, videoId)[0]?.wordsSeen,
-        getEpisodeSessions(db, videoId)[0]?.wordsSeen,
-        getAnimeEpisodes(db, animeId)[0]?.totalTokensSeen,
-        hints.totalTokensSeen,
-        hints.wordsToday,
-      ];
-    };
+    const vocabularySeen = () => [
+      getSessionSummaries(db)[0]?.wordsSeen,
+      getMediaSessions(db, videoId)[0]?.wordsSeen,
+      getEpisodeSessions(db, videoId)[0]?.wordsSeen,
+      getAnimeEpisodes(db, animeId)[0]?.totalWordsSeen,
+      getAnimeDetail(db, animeId)?.totalWordsSeen,
+      getMediaDetail(db, videoId)?.totalWordsSeen,
+      getQueryHints(db).totalWordsSeen,
+    ];
+    const storedTotals = () => [
+      getSessionSummaries(db)[0]?.tokensSeen,
+      getMediaSessions(db, videoId)[0]?.tokensSeen,
+      getEpisodeSessions(db, videoId)[0]?.tokensSeen,
+      getAnimeEpisodes(db, animeId)[0]?.totalTokensSeen,
+      getQueryHints(db).wordsToday,
+    ];
+    // These outlive their sessions, so they still include the expired one.
     const savedTotals = () => [
       getAnimeDetail(db, animeId)?.totalTokensSeen,
       getMediaDetail(db, videoId)?.totalTokensSeen,
@@ -235,16 +241,20 @@ test('word totals count the same words on every page and keep the raw count of e
       getTrendsDashboard(db, '7d', 'day').summary.current.words,
       getTrendsDashboard(db, 'all', 'month').summary.current.words,
     ];
-    assert.deepEqual(storedTotals(), Array(6).fill(5));
-    assert.deepEqual(savedTotals(), Array(8).fill(expiredTokens + 5));
+    const assertWordTotals = () => {
+      assert.deepEqual(storedTotals(), Array(5).fill(rawTokens));
+      assert.deepEqual(savedTotals(), Array(8).fill(saved));
+    };
+    assert.deepEqual(vocabularySeen(), Array(7).fill(5));
+    assertWordTotals();
 
-    // Hiding every word leaves zero, not the raw tokens.
+    // Hiding every word leaves no vocabulary, not the raw tokens, and the totals don't move.
     replaceStatsExcludedWords(db, [
       { headword: '猫', word: '猫', reading: '' },
       { headword: '犬', word: '犬', reading: '' },
     ]);
-    assert.deepEqual(storedTotals(), Array(6).fill(0));
-    assert.deepEqual(savedTotals(), Array(8).fill(expiredTokens));
+    assert.deepEqual(vocabularySeen(), Array(7).fill(0));
+    assertWordTotals();
   });
 });
 

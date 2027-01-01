@@ -65,13 +65,13 @@ function lookupKnownWordCounts(
 /**
  * Turn cumulative telemetry samples into per-bucket deltas so the chart shows how
  * dense the dialogue was over the session instead of a monotonically rising total.
- * `wordsSeen` is the session's word total, which the buckets add up to.
+ * Buckets count vocabulary words when they can be split into known and unknown, and every
+ * word otherwise.
  */
 export function buildSessionDensity(
   timeline: SessionTimelinePoint[],
   knownWordsTimeline: KnownWordsTimelinePoint[],
   events: SessionEvent[],
-  wordsSeen: number,
 ): SessionDensity {
   const samples = [...timeline].sort((a, b) => a.sampleMs - b.sampleMs);
   if (samples.length === 0) {
@@ -80,9 +80,6 @@ export function buildSessionDensity(
 
   const knownPoints = [...knownWordsTimeline].sort((a, b) => a.linesSeen - b.linesSeen);
   const hasKnownWords = knownPoints.some((point) => point.knownWordsSeen !== null);
-  // Without points, no stored line held a word that counts. The raw counter only stands in
-  // for a session whose lines are gone, where it is also the session's total.
-  const usesRawTokens = knownPoints.length === 0 && wordsSeen > 0;
   const startMs = samples[0]!.sampleMs;
   const lastSampleMs = samples[samples.length - 1]!.sampleMs;
   const spanMs = Math.max(1, lastSampleMs - startMs);
@@ -111,12 +108,12 @@ export function buildSessionDensity(
     let cumulativeKnown = prevKnown;
     if (sampleIndex >= 0) {
       const sample = samples[sampleIndex]!;
-      if (usesRawTokens) {
-        cumulativeWords = sample.tokensSeen;
-      } else {
+      if (hasKnownWords) {
         const counts = lookupKnownWordCounts(knownPoints, sample.linesSeen);
         cumulativeWords = counts.totalWordsSeen;
         cumulativeKnown = Math.min(counts.knownWordsSeen ?? 0, counts.totalWordsSeen);
+      } else {
+        cumulativeWords = sample.tokensSeen;
       }
     }
 

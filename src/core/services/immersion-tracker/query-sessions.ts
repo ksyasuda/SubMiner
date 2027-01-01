@@ -4,7 +4,6 @@ import {
   DICTIONARY_WORD_KEY_SQL,
   endedSessionsWordsSeenSql,
   KNOWN_WORD_TOKEN_SQL,
-  recountSavedTokens,
   sessionWordsSeenSql,
   type CountableWord,
 } from './countable-words';
@@ -194,7 +193,7 @@ export function getQueryHints(db: DatabaseSync): {
   totalActiveMin: number;
   totalCards: number;
   activeDays: number;
-  totalTokensSeen: number;
+  totalWordsSeen: number;
   totalLookupCount: number;
   totalLookupHits: number;
   totalYomitanLookupCount: number;
@@ -275,7 +274,7 @@ export function getQueryHints(db: DatabaseSync): {
     .prepare(
       `
     SELECT
-      ${endedSessionsWordsSeenSql(db)} AS totalTokensSeen,
+      ${endedSessionsWordsSeenSql(db)} AS totalWordsSeen,
       COALESCE(SUM(COALESCE(s.lookup_count, 0)), 0) AS totalLookupCount,
       COALESCE(SUM(COALESCE(s.lookup_hits, 0)), 0) AS totalLookupHits,
       COALESCE(SUM(COALESCE(s.yomitan_lookup_count, 0)), 0) AS totalYomitanLookupCount
@@ -284,7 +283,7 @@ export function getQueryHints(db: DatabaseSync): {
   `,
     )
     .get() as {
-    totalTokensSeen: number;
+    totalWordsSeen: number;
     totalLookupCount: number;
     totalLookupHits: number;
     totalYomitanLookupCount: number;
@@ -294,7 +293,7 @@ export function getQueryHints(db: DatabaseSync): {
     .prepare(
       `
     ${ACTIVE_SESSION_METRICS_CTE}
-    SELECT COALESCE(SUM(${sessionWordsSeenSql(db, 's', 'COALESCE(asm.tokensSeen, s.tokens_seen)')}), 0) AS wordsToday
+    SELECT COALESCE(SUM(COALESCE(asm.tokensSeen, s.tokens_seen, 0)), 0) AS wordsToday
     FROM imm_sessions s
     LEFT JOIN active_session_metrics asm ON asm.sessionId = s.session_id
     WHERE ${sessionRollupDaySql('s')} = ?
@@ -312,7 +311,7 @@ export function getQueryHints(db: DatabaseSync): {
     totalActiveMin,
     totalCards,
     activeDays,
-    totalTokensSeen: Number(lookupTotals?.totalTokensSeen ?? 0),
+    totalWordsSeen: Number(lookupTotals?.totalWordsSeen ?? 0),
     totalLookupCount: Number(lookupTotals?.totalLookupCount ?? 0),
     totalLookupHits: Number(lookupTotals?.totalLookupHits ?? 0),
     totalYomitanLookupCount: Number(lookupTotals?.totalYomitanLookupCount ?? 0),
@@ -326,37 +325,17 @@ export function sessionRollupDaySql(alias: string): string {
   return `CAST(julianday(CAST(${alias}.started_at_ms AS REAL) / 1000, 'unixepoch', 'localtime') - 2440587.5 AS INTEGER)`;
 }
 
-/** Local `YYYYMM` month a session row `alias` started in, matching `imm_monthly_rollups.rollup_month`. */
-export function sessionRollupMonthSql(alias: string): string {
-  return `CAST(strftime('%Y%m', CAST(${alias}.started_at_ms AS REAL) / 1000, 'unixepoch', 'localtime') AS INTEGER)`;
+export type RollupTotalsRow = Omit<ImmersionSessionRollupRow, 'tokensPerMin'>;
+
+function withTokensPerMin(rows: RollupTotalsRow[]): ImmersionSessionRollupRow[] {
+  return rows.map((row) => ({
+    ...row,
+    tokensPerMin: row.totalActiveMin > 0 ? row.totalTokensSeen / row.totalActiveMin : null,
+  }));
 }
 
-/** Raw tokens and countable words of ended sessions, keyed by `rollupWordCountKey`. */
-export type RollupWordCounts = Map<string, { rawTokens: number; words: number }>;
-
-export function rollupWordCountKey(rollupDayOrMonth: number, videoId: number | null): string {
-  return `${rollupDayOrMonth}:${videoId ?? ''}`;
-}
-
-export function addRollupWordCount(
-  counts: RollupWordCounts,
-  rollupDayOrMonth: number,
-  videoId: number | null,
-  session: { rawTokens: number; words: number },
-): void {
-  const key = rollupWordCountKey(rollupDayOrMonth, videoId);
-  const count = counts.get(key) ?? { rawTokens: 0, words: 0 };
-  count.rawTokens += session.rawTokens;
-  count.words += session.words;
-  counts.set(key, count);
-}
-
-type RawRollupRow = Omit<ImmersionSessionRollupRow, 'tokensPerMin'>;
-
-/**
- * Rollup rows for the `limit` most recent days, still counting raw tokens. Pair with `applyRollupWordCounts`; `getDailyRollups` does both.
- */
-export function selectDailyRollupRows(db: DatabaseSync, limit: number): RawRollupRow[] {
+/** Rollup rows for the `limit` most recent days. */
+function selectDailyRollupRows(db: DatabaseSync, limit: number): RollupTotalsRow[] {
   return db
     .prepare(
       `
@@ -377,15 +356,15 @@ export function selectDailyRollupRows(db: DatabaseSync, limit: number): RawRollu
     ORDER BY r.rollup_day DESC, r.video_id DESC
   `,
     )
-    .all(limit) as unknown as RawRollupRow[];
+    .all(limit) as unknown as RollupTotalsRow[];
 }
 
-/** Raw daily rollup rows for an inclusive day span; a null start means no lower bound. */
+/** Daily rollup rows for an inclusive day span; a null start means no lower bound. */
 export function selectDailyRollupRowsBetween(
   db: DatabaseSync,
   startDay: number | null,
   endDay: number,
-): RawRollupRow[] {
+): RollupTotalsRow[] {
   return db
     .prepare(
       `
@@ -404,15 +383,15 @@ export function selectDailyRollupRowsBetween(
     ORDER BY r.rollup_day DESC, r.video_id DESC
   `,
     )
-    .all(startDay ?? Number.MIN_SAFE_INTEGER, endDay) as unknown as RawRollupRow[];
+    .all(startDay ?? Number.MIN_SAFE_INTEGER, endDay) as unknown as RollupTotalsRow[];
 }
 
-/** Raw monthly rollup rows for an inclusive `YYYYMM` span; a null start means no lower bound. */
+/** Monthly rollup rows for an inclusive `YYYYMM` span; a null start means no lower bound. */
 export function selectMonthlyRollupRowsBetween(
   db: DatabaseSync,
   startMonth: number | null,
   endMonth: number,
-): RawRollupRow[] {
+): RollupTotalsRow[] {
   return db
     .prepare(
       `
@@ -434,11 +413,11 @@ export function selectMonthlyRollupRowsBetween(
     ORDER BY r.rollup_month DESC, r.video_id DESC
   `,
     )
-    .all(startMonth ?? Number.MIN_SAFE_INTEGER, endMonth) as unknown as RawRollupRow[];
+    .all(startMonth ?? Number.MIN_SAFE_INTEGER, endMonth) as unknown as RollupTotalsRow[];
 }
 
 /** Monthly counterpart of `selectDailyRollupRows`. */
-export function selectMonthlyRollupRows(db: DatabaseSync, limit: number): RawRollupRow[] {
+function selectMonthlyRollupRows(db: DatabaseSync, limit: number): RollupTotalsRow[] {
   return db
     .prepare(
       `
@@ -462,81 +441,7 @@ export function selectMonthlyRollupRows(db: DatabaseSync, limit: number): RawRol
     ORDER BY r.rollup_month DESC, r.video_id DESC
   `,
     )
-    .all(limit) as unknown as RawRollupRow[];
-}
-
-/** Recounts each rollup's saved tokens as countable words, and derives `tokensPerMin` from them. */
-export function applyRollupWordCounts(
-  rows: RawRollupRow[],
-  counts: RollupWordCounts,
-): ImmersionSessionRollupRow[] {
-  return rows.map((row) => {
-    const stored = counts.get(rollupWordCountKey(row.rollupDayOrMonth, row.videoId));
-    const totalTokensSeen = stored
-      ? recountSavedTokens(row.totalTokensSeen, stored)
-      : row.totalTokensSeen;
-    return {
-      ...row,
-      totalTokensSeen,
-      tokensPerMin: row.totalActiveMin > 0 ? totalTokensSeen / row.totalActiveMin : null,
-    };
-  });
-}
-
-function getEndedSessionWordCounts(
-  db: DatabaseSync,
-  bucketSql: string,
-  sinceBucket: number,
-  scope: WordScope | null,
-): RollupWordCounts {
-  const [scopeSql, scopeParams] =
-    scope === null
-      ? ['', []]
-      : 'videoId' in scope
-        ? ['AND s.video_id = ?', [scope.videoId]]
-        : [
-            'AND s.video_id IN (SELECT video_id FROM imm_videos WHERE anime_id = ?)',
-            [scope.animeId],
-          ];
-  const rows = db
-    .prepare(
-      `
-    SELECT
-      ${bucketSql} AS bucket,
-      s.video_id AS videoId,
-      SUM(COALESCE(s.tokens_seen, 0)) AS rawTokens,
-      SUM(${sessionWordsSeenSql(db, 's')}) AS words
-    FROM imm_sessions s
-    WHERE s.ended_at_ms IS NOT NULL
-      AND ${bucketSql} >= ?
-      ${scopeSql}
-    GROUP BY bucket, s.video_id
-  `,
-    )
-    .all(sinceBucket, ...scopeParams) as Array<{
-    bucket: number;
-    videoId: number | null;
-    rawTokens: number;
-    words: number;
-  }>;
-  const counts: RollupWordCounts = new Map();
-  for (const row of rows) {
-    addRollupWordCount(counts, row.bucket, row.videoId, row);
-  }
-  return counts;
-}
-
-function withSessionWordCounts(
-  db: DatabaseSync,
-  rows: RawRollupRow[],
-  bucketSql: string,
-  scope: WordScope | null = null,
-): ImmersionSessionRollupRow[] {
-  if (rows.length === 0) {
-    return [];
-  }
-  const sinceBucket = Math.min(...rows.map((row) => row.rollupDayOrMonth));
-  return applyRollupWordCounts(rows, getEndedSessionWordCounts(db, bucketSql, sinceBucket, scope));
+    .all(limit) as unknown as RollupTotalsRow[];
 }
 
 /** Rollups of one title or video for its `limit` most recent days. */
@@ -571,14 +476,14 @@ export function getScopedDailyRollups(
     ORDER BY r.rollup_day DESC, r.video_id DESC
   `,
     )
-    .all(id, id, limit) as unknown as RawRollupRow[];
-  return withSessionWordCounts(db, rows, sessionRollupDaySql('s'), scope);
+    .all(id, id, limit) as unknown as RollupTotalsRow[];
+  return withTokensPerMin(rows);
 }
 
 export function getDailyRollups(db: DatabaseSync, limit = 60): ImmersionSessionRollupRow[] {
-  return withSessionWordCounts(db, selectDailyRollupRows(db, limit), sessionRollupDaySql('s'));
+  return withTokensPerMin(selectDailyRollupRows(db, limit));
 }
 
 export function getMonthlyRollups(db: DatabaseSync, limit = 24): ImmersionSessionRollupRow[] {
-  return withSessionWordCounts(db, selectMonthlyRollupRows(db, limit), sessionRollupMonthSql('s'));
+  return withTokensPerMin(selectMonthlyRollupRows(db, limit));
 }

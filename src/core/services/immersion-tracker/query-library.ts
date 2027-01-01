@@ -4,7 +4,7 @@ import {
   localEpisodeLabel,
 } from '../../../shared/library-media';
 import { libraryFileMatch } from './library-schema';
-import { countableWordSql, recountedWordsSql, sessionWordsSeenSql } from './countable-words';
+import { countableWordSql, sessionWordsSeenSql } from './countable-words';
 import type { DatabaseSync } from './sqlite';
 import type {
   AnimeAnilistEntryRow,
@@ -59,6 +59,7 @@ export function getAnimeLibrary(db: DatabaseSync): AnimeLibraryRow[] {
 }
 
 export function getAnimeDetail(db: DatabaseSync, animeId: number): AnimeDetailRow | null {
+  const wordsExpr = sessionWordsSeenSql(db, 's', 'COALESCE(asm.tokensSeen, s.tokens_seen)');
   const row = db
     .prepare(
       `
@@ -77,7 +78,8 @@ export function getAnimeDetail(db: DatabaseSync, animeId: number): AnimeDetailRo
       COALESCE(lm.total_sessions, 0) AS totalSessions,
       COALESCE(lm.total_active_ms, 0) AS totalActiveMs,
       COALESCE(lm.total_cards, 0) AS totalCards,
-      ${recountedWordsSql(db, 'lm.total_tokens_seen', 's')} AS totalTokensSeen,
+      COALESCE(lm.total_tokens_seen, 0) AS totalTokensSeen,
+      COALESCE(SUM(${wordsExpr}), 0) AS totalWordsSeen,
       COALESCE(lm.total_lines_seen, 0) AS totalLinesSeen,
       COALESCE(SUM(COALESCE(asm.lookupCount, s.lookup_count, 0)), 0) AS totalLookupCount,
       COALESCE(SUM(COALESCE(asm.lookupHits, s.lookup_hits, 0)), 0) AS totalLookupHits,
@@ -180,7 +182,8 @@ export function getAnimeEpisodes(db: DatabaseSync, animeId: number): AnimeEpisod
       COUNT(DISTINCT s.session_id) AS totalSessions,
       COALESCE(SUM(COALESCE(asm.activeWatchedMs, s.active_watched_ms, 0)), 0) AS totalActiveMs,
       COALESCE(SUM(COALESCE(asm.cardsMined, s.cards_mined, 0)), 0) AS totalCards,
-      COALESCE(SUM(${wordsExpr}), 0) AS totalTokensSeen,
+      COALESCE(SUM(COALESCE(asm.tokensSeen, s.tokens_seen, 0)), 0) AS totalTokensSeen,
+      COALESCE(SUM(${wordsExpr}), 0) AS totalWordsSeen,
       COALESCE(SUM(COALESCE(asm.yomitanLookupCount, s.yomitan_lookup_count, 0)), 0) AS totalYomitanLookupCount,
       MAX(s.started_at_ms) AS lastWatchedMs
     FROM imm_videos v
@@ -286,9 +289,10 @@ export function getMediaDetail(db: DatabaseSync, videoId: number): MediaDetailRo
         ELSE COALESCE(SUM(COALESCE(asm.cardsMined, s.cards_mined, 0)), 0)
       END AS totalCards,
       CASE
-        WHEN lm.video_id IS NOT NULL THEN ${recountedWordsSql(db, 'lm.total_tokens_seen', 's')}
-        ELSE COALESCE(SUM(${wordsExpr}), 0)
+        WHEN lm.video_id IS NOT NULL THEN COALESCE(lm.total_tokens_seen, 0)
+        ELSE COALESCE(SUM(COALESCE(asm.tokensSeen, s.tokens_seen, 0)), 0)
       END AS totalTokensSeen,
+      COALESCE(SUM(${wordsExpr}), 0) AS totalWordsSeen,
       CASE
         WHEN lm.video_id IS NOT NULL THEN COALESCE(lm.total_lines_seen, 0)
         ELSE COALESCE(SUM(COALESCE(asm.linesSeen, s.lines_seen, 0)), 0)

@@ -83,12 +83,12 @@ The same show can end up on several cards when release names disagree. To fix th
 
 Every page uses the same rules. A word is known when the subtitle overlay would color it as known: the dictionary form or a conjugation matches a card, in the reading that card teaches, using your [match mode](/subtitle-annotations#known-words). Particles, grammar, names, and words you hid don't count either way.
 
-There are two percentages, and they answer different questions:
+There are two known-word percentages, and they answer different questions:
 
 - **Unique words** counts each dictionary word once. Titles, episodes, and Vocabulary use it to show how much of the vocabulary you know.
-- **Words seen** counts every appearance, so common words weigh more. Overview and sessions use it, and titles and episodes show it next to the unique percentage. It is closer to how much of the dialogue you know. Word totals, words per minute, and lookups per 100 words use this count on every page.
+- **Vocabulary seen** counts every appearance, so common words weigh more. Overview and sessions use it, and titles and episodes show it next to the unique percentage. It is closer to how much of the dialogue you know. Lookup rates are per 100 of these words.
 
-Sessions that expired under a [retention](#retention) limit have no lines left to count. Totals still include them, but with every token counted, so those periods look about twice as high.
+Word totals and words per minute are a separate count. They include every word in the subtitles, with grammar, names, sounds, and speaker labels, so they are usually about twice the vocabulary count.
 
 A name is a word that matched the [character dictionary](/character-dictionary) while you watched, or that the tokenizer tagged as a proper noun. Older sessions only have the tokenizer's tag until you play that season again: once its character dictionary is ready, SubMiner moves its characters out of the words in those sessions. Name matching has to be on, and the season has to be matched on AniList.
 
@@ -99,7 +99,7 @@ Pick a date range (or set **Custom** dates), group by day, week, or month, and t
 - **Summary**: totals for the range, compared with the period just before it.
 - **Activity**: watch time, cards, words, and finished episodes. Click a bar to open that period's sessions.
 - **Learning**: new words per 1,000 words seen, and how common those new words are. Conjugations of a word count once, and names are left out.
-- **Efficiency**: words per minute, cards per hour, and lookups per 100 words. Daily views use a rolling 7 days, and gaps mean too little data to rate.
+- **Efficiency**: words per minute, cards per hour, and lookups per 100 vocabulary words. Daily views use a rolling 7 days, and gaps mean too little data to rate.
 - **Running total**: one chart with a switcher for each metric, climbing from zero at the start of the range.
 - **Patterns**: a day and hour heatmap of when you watch.
 - **Titles**: a timeline of what you watched when, and a sortable summary table. Click a title, or use the filter box, to narrow the page to it. **↗** opens the title.
@@ -171,7 +171,7 @@ Leave out `--lookback-days` to scan all history. Word and kanji counts are corre
 
 ## Database maintenance
 
-Schema 31 stores each word's dictionary reading and keeps names apart from ordinary words with the same spelling. No history is lost, but the word totals you see are lower because every page now leaves out particles, grammar, names and hidden words.
+Schema 31 stores each word's dictionary reading and keeps names apart from ordinary words with the same spelling. No history is lost.
 
 Schema 30 removes the individual hit or miss events for automatic known-word checks. Stats still records the totals and keeps Yomitan lookups and mined cards. The session events API loses the individual automatic checks. [Back up your database](/backup) before upgrading if you need that detail. Update and open SubMiner on both machines before syncing.
 

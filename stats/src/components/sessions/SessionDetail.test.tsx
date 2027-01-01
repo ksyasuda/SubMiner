@@ -26,10 +26,12 @@ const session: SessionSummary = {
 
 test('buildSessionStatTiles derives pace, known rate, lookup rate, and paused time', () => {
   const tiles = Object.fromEntries(buildSessionStatTiles(session).map((t) => [t.key, t]));
-  assert.equal(tiles.pace!.value, '67 words/min');
+  assert.equal(tiles.pace!.value, '128 words/min');
   assert.equal(tiles.pace!.detail, '16.0 lines/min');
+  assert.equal(tiles.lines!.detail, '3,200 words');
   assert.equal(tiles.known!.value, '40%');
-  assert.equal(tiles.lookups!.detail, '1.1 lookups per 100 words');
+  assert.equal(tiles.known!.detail, '673 of 1,684 vocabulary words');
+  assert.equal(tiles.lookups!.detail, '1.1 lookups per 100 vocabulary words');
   assert.equal(tiles.paused!.value, '6m');
   assert.equal(tiles.paused!.detail, '19% of 31m wall time');
 });
