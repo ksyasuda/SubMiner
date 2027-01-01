@@ -99,7 +99,7 @@ export function SessionRow({
             <div className="text-ctp-green font-medium font-mono tabular-nums">
               {formatKnownWordRate(session)}
             </div>
-            <div className="text-ctp-overlay2">known</div>
+            <div className="text-ctp-overlay2">vocab known</div>
           </div>
         </div>
         <div

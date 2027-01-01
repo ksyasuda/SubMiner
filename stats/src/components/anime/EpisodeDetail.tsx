@@ -124,7 +124,7 @@ export function EpisodeDetail({ videoId, onSessionDeleted }: EpisodeDetailProps)
                 <span className="text-ctp-blue">{formatDuration(s.activeWatchedMs)}</span>
                 <span className="text-ctp-cards-mined">{formatNumber(s.cardsMined)} cards</span>
                 <span className="text-ctp-peach">{formatNumber(s.tokensSeen)} words</span>
-                <span className="text-ctp-green">{formatKnownWordRate(s)} known</span>
+                <span className="text-ctp-green">{formatKnownWordRate(s)} vocab known</span>
                 <button
                   type="button"
                   onClick={(e) => {

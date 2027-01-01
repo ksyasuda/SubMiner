@@ -146,7 +146,7 @@ function SessionItem({
             <div className="text-ctp-green font-medium font-mono tabular-nums">
               {formatKnownWordRate(session)}
             </div>
-            <div className="text-ctp-overlay2">known</div>
+            <div className="text-ctp-overlay2">vocab known</div>
           </div>
         </div>
       </button>
@@ -241,7 +241,7 @@ function AnimeGroupRow({
               <div className="text-ctp-green font-medium font-mono tabular-nums">
                 {formatKnownWordRate(...group.sessions)}
               </div>
-              <div className="text-ctp-overlay2">known</div>
+              <div className="text-ctp-overlay2">vocab known</div>
             </div>
           </div>
           <div
@@ -317,7 +317,7 @@ function AnimeGroupRow({
                       <div className="text-ctp-green font-medium font-mono tabular-nums">
                         {formatKnownWordRate(s)}
                       </div>
-                      <div className="text-ctp-overlay2">known</div>
+                      <div className="text-ctp-overlay2">vocab known</div>
                     </div>
                   </div>
                 </button>

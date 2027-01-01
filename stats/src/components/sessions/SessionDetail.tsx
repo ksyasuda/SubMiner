@@ -280,7 +280,7 @@ function SessionStatTiles({ session }: { session: SessionSummary }) {
           <div className={`text-sm font-semibold tabular-nums truncate ${tile.colorClass}`}>
             {tile.value}
           </div>
-          <div className="text-[10px] text-ctp-overlay2 truncate">{tile.detail}</div>
+          <div className="text-[10px] text-ctp-overlay2">{tile.detail}</div>
         </div>
       ))}
     </div>

@@ -122,5 +122,5 @@ test('SessionRow shows every word and the share of vocabulary known', () => {
   );
 
   assert.match(markup, />90<\/div><div[^>]*>words</);
-  assert.match(markup, />50%<\/div><div[^>]*>known</);
+  assert.match(markup, />50%<\/div><div[^>]*>vocab known</);
 });
