@@ -21,6 +21,11 @@ runtime assets, foreign SQLite/Koffi binaries, duplicate UI fonts, demo media,
 source maps, TypeScript files, and nested test or fixture directories fail the build.
 Current targets are Linux x64, macOS arm64, and Windows x64.
 
+macOS packaging gives the main executable its own `LC_UUID` before signing
+([macos-executable-uuid.cjs](../../scripts/macos-executable-uuid.cjs)). Stock Electron's UUID is
+shared by every app on the same release, and macOS uses it to match Local Network permission.
+Check a build with `dwarfdump --uuid`.
+
 The runtime allowlist includes `dist/`, `stats/dist/`, and
 `vendor/texthooker-ui/docs/` plus metadata, config example, and license. The
 texthooker `docs/` directory is its built UI. Keep the positive `package.json`

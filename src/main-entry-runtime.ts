@@ -11,6 +11,7 @@ const START_ARG = '--start';
 const PASSWORD_STORE_ARG = '--password-store';
 const DEFAULT_LINUX_PASSWORD_STORE = 'gnome-libsecret';
 const BACKGROUND_CHILD_ENV = 'SUBMINER_BACKGROUND_CHILD';
+const LAUNCHD_PID = 1;
 const TRANSPORTED_APP_ARGC_ENV = 'SUBMINER_APP_ARGC';
 const TRANSPORTED_APP_ARG_PREFIX = 'SUBMINER_APP_ARG_';
 const MAX_TRANSPORTED_APP_ARGS = 256;
@@ -44,6 +45,11 @@ type EarlyAppLike = {
 
 type BackgroundBootstrapAppLike = {
   exit: (code: number) => void;
+};
+
+type BackgroundLaunchOptions = {
+  platform?: NodeJS.Platform;
+  parentPid?: number;
 };
 
 type CommandLineLike = {
@@ -155,7 +161,7 @@ export function applyBackgroundBootstrapCommandLineSwitches(
   platform: NodeJS.Platform = process.platform,
 ): void {
   if (platform !== 'linux') return;
-  if (!shouldDetachBackgroundLaunch(argv, env)) return;
+  if (!shouldDetachBackgroundLaunch(argv, env, { platform })) return;
   commandLine.appendSwitch('in-process-gpu');
   commandLine.appendSwitch('disable-gpu');
   commandLine.appendSwitch('use-gl', 'disabled');
@@ -280,10 +286,19 @@ export function configureEarlyAppPaths(app: EarlyAppLike, options?: EarlyAppPath
   return userDataPath;
 }
 
-export function shouldDetachBackgroundLaunch(argv: string[], env: NodeJS.ProcessEnv): boolean {
+// Terminals, the launcher, and the mpv plugin wait for the bootstrap to exit, so they need the
+// detached copy. A macOS app opened by the system (Finder, Dock, login) has launchd as its parent
+// and nothing waiting on it. It must stay in that first process: macOS checks Local Network access
+// against the process it launched, so once that exits, mpv can no longer reach LAN servers.
+export function shouldDetachBackgroundLaunch(
+  argv: string[],
+  env: NodeJS.ProcessEnv,
+  { platform = process.platform, parentPid = process.ppid }: BackgroundLaunchOptions = {},
+): boolean {
   if (env.ELECTRON_RUN_AS_NODE === '1') return false;
   if (!argv.includes(BACKGROUND_ARG)) return false;
   if (env[BACKGROUND_CHILD_ENV] === '1') return false;
+  if (platform === 'darwin' && parentPid === LAUNCHD_PID) return false;
   return true;
 }
 

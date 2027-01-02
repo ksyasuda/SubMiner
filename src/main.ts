@@ -1864,6 +1864,13 @@ const { runAndApplyStartupState } = composeHeadlessStartupHandlers<
         // Everything that reads the Jellyfin login does so synchronously.
         await jellyfinTokenStore.loadSession();
         await startup.runAppReady();
+        // Opening the app again from Finder or the Dock while it runs sends this event instead of
+        // starting a second instance.
+        app.on('activate', () => {
+          desktopLaunch = true;
+          tray.ensureTray();
+          openDesktopAfterSetup();
+        });
       },
       onWillQuitCleanup: () => onWillQuitCleanupHandler(),
       shouldRestoreWindowsOnActivate: () => shouldRestoreWindowsOnActivateHandler(),

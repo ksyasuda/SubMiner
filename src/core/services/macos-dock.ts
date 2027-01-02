@@ -2,12 +2,10 @@ import type { App, BrowserWindow, VisibleOnAllWorkspacesOptions } from 'electron
 
 let desktopOwnsDock = false;
 
-export function attachHomeDock(app: App, window: BrowserWindow, activate: () => void): void {
+export function attachHomeDock(app: App, window: BrowserWindow): void {
   desktopOwnsDock = true;
   app.setActivationPolicy('regular');
-  app.on('activate', activate);
   window.once('closed', () => {
-    app.off('activate', activate);
     app.setActivationPolicy('accessory');
   });
 }

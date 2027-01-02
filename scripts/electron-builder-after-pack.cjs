@@ -1,6 +1,7 @@
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const path = require('node:path');
+const { stampMacOSExecutableUuid } = require('./macos-executable-uuid.cjs');
 
 const LINUX_FFMPEG_LIBRARY = 'libffmpeg.so';
 const MACOS_WINDOW_HELPER = 'get-mpv-window-macos';
@@ -107,6 +108,12 @@ async function stageBundledBunRuntime(context, deps = {}) {
 async function afterPack(context, deps = {}) {
   await stageLinuxAppImageSharedLibrary(context);
   await verifyMacOSHelpers(context);
+  if (context.electronPlatformName === 'darwin') {
+    stampMacOSExecutableUuid({
+      appBundlePath: resolveMacOSAppBundlePath(context),
+      appId: context.packager.appInfo.id,
+    });
+  }
   await stageBundledBunRuntime(context, deps);
   await (deps.auditPackage ?? require('./package-audit.cjs').auditPackage)(context);
 }
