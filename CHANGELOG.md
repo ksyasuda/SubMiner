@@ -1,5 +1,50 @@
 # Changelog
 
+## v0.25.0 (2027-01-02)
+
+### Breaking Changes
+- **Electron 45**:
+  - SubMiner now requires macOS 13 Ventura or later.
+  - On macOS 12, stay on v0.24.0. SubMiner still offers this update there, but installing it fails with "Please check update first".
+  - On every platform, v0.24.0 and older can't open your profile once v0.25.0 has. Back it up first if you may want to go back.
+
+### Fixed
+- **Known Words and Stats**:
+  - Known-word percentages now follow the same rules on every page and match the overlay's known-word colors.
+  - Titles, episodes, and Overview show how much of the vocabulary you've seen you know. Sessions show a percentage instead of a count.
+  - Word totals and words per minute now count every subtitle word. Lookup rates are per 100 vocabulary words, so they read higher than before.
+  - Vocabulary no longer misses some common words, and conjugated words are recognized as known when the Anki card is in kana.
+- **Stats Sync**: The stats database upgrades automatically. Update and open SubMiner on every machine before syncing again.
+- **Anki Cards**:
+  - Kiku and Senren grouping keeps both cards when the kept card can't hold everything, and no longer drops captions or text next to images.
+  - Hachidori's Overwrite now adds only media and MiscInfo, and never groups or deletes the existing card.
+  - `ankiConnect.deck` now limits duplicate checks, grouping, and card filling to that deck and its subdecks.
+  - When Anki rejects a new card, SubMiner no longer fills in an unrelated recent card.
+- **AnkiConnect Proxy**: Only browser extensions and pages served from this computer can use the proxy now. Other websites must connect to AnkiConnect directly. Interrupted or oversized requests no longer crash SubMiner.
+- **YouTube**:
+  - On Windows, videos play at full quality instead of 360p, and videos that failed with a 403 error now play.
+  - On Windows, YouTube videos now work with stats tracking, the subtitle picker, and background media for cards.
+  - On all platforms, mpv started by SubMiner now uses the yt-dlp binary set in `SUBMINER_YTDLP_BIN`.
+- **Jellyfin**:
+  - A desktop notification now explains why when mpv can't open a video.
+  - On macOS, mpv can play from a local network server when SubMiner was opened from Finder, the Dock, or Spotlight.
+  - The macOS Local Network prompt no longer names another app, and allowing access no longer leaves connections blocked.
+- **Home**:
+  - A loading screen appears while your shows load, instead of a brief flash of the setup screen.
+  - Home reports when it can't reach Jellyfin and offers a Retry button.
+  - On macOS, reopening SubMiner from Finder or the Dock after closing Home opens Home again.
+- **Hidden Overlay**: On macOS and Windows, a hidden overlay no longer blocks clicks on the screen beneath it.
+- **Security Updates**: The `subminer` command now bundles Bun 1.4.5 for security fixes, and the local texthooker server serves only files inside its own folder.
+
+<details>
+<summary>Internal changes</summary>
+
+### Internal
+- **Dependency Updates**: Updated axios (1.21.0), Hono (4.13.28), js-yaml (4.3.3), tar (8.1.12), and ws (8.23.4) for security fixes.
+- **Seek Tracking**: Playing through subtitles no longer records a backward seek for each line.
+
+</details>
+
 ## v0.24.0 (2026-12-21)
 
 ### Breaking Changes

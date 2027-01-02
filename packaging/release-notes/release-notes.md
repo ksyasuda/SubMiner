@@ -1,61 +1,51 @@
 ## Highlights
 ### Breaking Changes
-- **Stats Sync**: The stats database upgrades automatically to a new format. Update and open SubMiner on both machines before syncing again.
-
-### Added
-- **Home**:
-  - Resume your last show, play a video, or browse a library built from local folders, with artwork and suggestions.
-  - Open it from your applications or Start menu, or with `subminer app`.
-  - Show pages track watched and unfinished episodes, and let you resume or play from the beginning.
-  - Settings, Stats, and YouTube open as tabs inside Home.
-- **Library Matching**: Home and Stats share titles, artwork, and corrections, with separate posters and AniList links for later seasons. Fix wrong matches by title or ID.
-- **Jellyfin in Home**:
-  - Choose **Set up Jellyfin** on Home to see Jellyfin progress, next episodes, and suggestions alongside local titles.
-  - Pick which libraries appear, and set the new **Casting mode**, under Settings > Integrations > Jellyfin.
-- **Anki Setup Assistant**: Choose a deck and note type, map fields, and test the setup before applying it to SubMiner and your dictionary. Open it from first-run setup or Settings > Mining & Anki.
-- **Dictionary Setup**: Install Jitendex, JMdict, or both, import a ZIP, and verify a lookup for Yomitan or Hachidori. Open it from first-run setup or Settings > Integrations > Dictionary Lookup.
-
-### Changed
-- **Hachidori 0.6.0**: Words with many matches show their first result sooner, more compound words get per-kanji furigana, and popups no longer cover vertical text. Dictionaries also no longer appear lost when storage is slow to open after a crash.
-- **Character Dictionary Cache**: SubMiner now keeps 10 character dictionaries on disk by default. To keep more, raise `anilist.characterDictionary.maxCached` before the next sync.
-- **Stats Storage**: Stats and Home use less disk space through smaller, shared covers. Scheduled database cleanup now respects its interval across restarts and waits for playback to end.
+- **Electron 45**:
+  - SubMiner now requires macOS 13 Ventura or later.
+  - On macOS 12, stay on v0.24.0. SubMiner still offers this update there, but installing it fails with "Please check update first".
+  - On every platform, v0.24.0 and older can't open your profile once v0.25.0 has. Back it up first if you may want to go back.
 
 ### Fixed
-- **Stats**:
-  - Older words, including synced ones, no longer count as new every day.
-  - Deleted sessions no longer reappear after playback stops.
-  - Interrupted database upgrades roll back safely, and watch events stranded by older upgrades are recovered.
-  - Episodes identified after playback keep their series vocabulary and card totals.
-- **Mining**:
-  - Cards keep the original audio track, subtitle range, and screenshot position if playback changes during creation.
-  - Notifications now report missing fields, partial updates, and failed saves.
-- **Jellyfin**: Casts on Windows no longer open mpv without a visible window. Downloaded subtitles stay available when you restart SubMiner during playback or switch episodes.
-- **First-Run Setup**: Dictionary settings and Finish setup are easier to reach on short screens and Windows. Returning from dictionary settings updates the page without clearing unsaved edits.
-- **Doctor**: `subminer doctor` now checks the same mpv that playback uses, tests its connection, and checks FFprobe.
-- **Shortcut Warning**: Removed an incorrect startup warning asking you to rename `shortcuts.toggleVisibleOverlayGlobal`. No change is needed.
-
-### Docs
-- **New Guides**: Added guides for Home and the local library, the Anki Setup Assistant, using Yomitan in mpv, and making a first Anki card.
-- **Setup Guides**: Installation is now organized by platform with direct downloads, simpler first-run steps, and instructions for installing and verifying dictionaries.
-- **Docs Site**: Navigation and the homepage are reorganized, and broken links in the stable guides are fixed. The stable site now matches the released version exactly.
+- **Known Words and Stats**:
+  - Known-word percentages now follow the same rules on every page and match the overlay's known-word colors.
+  - Titles, episodes, and Overview show how much of the vocabulary you've seen you know. Sessions show a percentage instead of a count.
+  - Word totals and words per minute now count every subtitle word. Lookup rates are per 100 vocabulary words, so they read higher than before.
+  - Vocabulary no longer misses some common words, and conjugated words are recognized as known when the Anki card is in kana.
+- **Stats Sync**: The stats database upgrades automatically. Update and open SubMiner on every machine before syncing again.
+- **Anki Cards**:
+  - Kiku and Senren grouping keeps both cards when the kept card can't hold everything, and no longer drops captions or text next to images.
+  - Hachidori's Overwrite now adds only media and MiscInfo, and never groups or deletes the existing card.
+  - `ankiConnect.deck` now limits duplicate checks, grouping, and card filling to that deck and its subdecks.
+  - When Anki rejects a new card, SubMiner no longer fills in an unrelated recent card.
+- **AnkiConnect Proxy**: Only browser extensions and pages served from this computer can use the proxy now. Other websites must connect to AnkiConnect directly. Interrupted or oversized requests no longer crash SubMiner.
+- **YouTube**:
+  - On Windows, videos play at full quality instead of 360p, and videos that failed with a 403 error now play.
+  - On Windows, YouTube videos now work with stats tracking, the subtitle picker, and background media for cards.
+  - On all platforms, mpv started by SubMiner now uses the yt-dlp binary set in `SUBMINER_YTDLP_BIN`.
+- **Jellyfin**:
+  - A desktop notification now explains why when mpv can't open a video.
+  - On macOS, mpv can play from a local network server when SubMiner was opened from Finder, the Dock, or Spotlight.
+  - The macOS Local Network prompt no longer names another app, and allowing access no longer leaves connections blocked.
+- **Home**:
+  - A loading screen appears while your shows load, instead of a brief flash of the setup screen.
+  - Home reports when it can't reach Jellyfin and offers a Retry button.
+  - On macOS, reopening SubMiner from Finder or the Dock after closing Home opens Home again.
+- **Hidden Overlay**: On macOS and Windows, a hidden overlay no longer blocks clicks on the screen beneath it.
+- **Security Updates**: The `subminer` command now bundles Bun 1.4.5 for security fixes, and the local texthooker server serves only files inside its own folder.
 
 ## What's Changed
 
-- fix(anki): report partial card updates and skip media for missing fields by @ksyasuda in #343
-- fix(setup): put dictionary actions first and refresh on return by @ksyasuda in #344
-- fix(launcher): align doctor with mpv playback and check socket readiness by @ksyasuda in #345
-- feat(setup): install dictionaries and verify lookups in Yomitan and Hachidori by @ksyasuda in #346
-- feat(anki): guide users through Lapis and Kiku setup in Yomitan and Hachidori by @ksyasuda in #347
-- docs: simplify user guides, navigation, and onboarding flow by @ksyasuda in #348
-- fix(docs): repair stable guide links and check versioned builds on PRs by @ksyasuda in #349
-- feat(desktop): add Home and share the media catalog with Stats by @ksyasuda in #350
-- perf(stats): retire automatic known-word events and compact idle databases by @ksyasuda in #351
-- fix(storage): make SQLite upgrades atomic and recover interrupted event migrations by @ksyasuda in #352
-- feat(dictionary): limit cached character snapshots to 10 by default by @ksyasuda in #354
-- feat(desktop): simplify Jellyfin casting and keep Home in the app switcher by @ksyasuda in #355
-- fix(jellyfin): show mpv on Windows and retain loaded subtitles by @ksyasuda in #356
-- chore(dictionary): update bundled Hachidori to upstream 0.6.0 by @ksyasuda in #357
-- fix: remove bogus shortcut warning and repair millisecond word dates by @ksyasuda in #358
+- fix(home): show loading and Jellyfin connection states instead of the setup panel by @ksyasuda in #360
+- fix(anki): harden the local AnkiConnect proxy by @ksyasuda in #361
+- fix(anki): protect existing cards when grouping and overwriting by @ksyasuda in #362
+- fix(texthooker): serve only files inside the texthooker folder by @ksyasuda in #363
+- build!: update Electron from 43 to 45 by @ksyasuda in #364
+- fix(launcher): update bundled Bun from 1.3.5 to 1.4.5 by @ksyasuda in #365
+- fix(stats): use one known-word definition on every page by @ksyasuda in #371
+- fix(youtube): play YouTube page URLs in mpv on Windows by @ksyasuda in #373
+- fix(jellyfin): report when mpv cannot open a video by @ksyasuda in #374
+- fix(jellyfin): let mpv reach local network servers on macOS by @ksyasuda in #375
+- fix(stats): show every word in word totals by @ksyasuda in #376
 
 ## Installation
 
@@ -67,8 +57,8 @@ See the README and docs/installation guide for full setup steps.
 - macOS: `SubMiner-*.dmg` and `SubMiner-*.zip`
 - Windows: `SubMiner-*.exe` and `SubMiner-*-win.zip`
 - Optional extras: `subminer-assets.tar.gz`, the `subminer` launcher, and the Windows `subminer.cmd` launcher
-- Bun corresponding source: `bun-v1.3.5-source.tar.gz` and its `.sha256` file
+- Bun corresponding source: `bun-v1.4.5-source.tar.gz` and its `.sha256` file
 
 Both launcher downloads use Bun included with the SubMiner app. Download `subminer` on Linux or macOS and `subminer.cmd` on Windows.
 
-The app bundles an unmodified Bun 1.3.5 runtime. Bun is MIT licensed and statically links JavaScriptCore (LGPL 2.0) and TinyCC (LGPL 2.1). License texts and third-party notices ship inside the app under `resources/bun/licenses`, and the source archive above contains the matching Bun, WebKit, and dependency sources for relinking.
+The app bundles an unmodified Bun 1.4.5 runtime. Bun is MIT licensed and statically links JavaScriptCore (LGPL 2.0) and TinyCC (LGPL 2.1). License texts and third-party notices ship inside the app under `resources/bun/licenses`, and the source archive above contains the matching Bun, WebKit, and dependency sources for relinking.
