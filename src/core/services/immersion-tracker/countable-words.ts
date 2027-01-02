@@ -7,8 +7,11 @@ import type { StatsExcludedWordRow } from './types';
  * Which stored words the stats show and count. Every page uses these two rules:
  *
  * - listed: vocabulary (not grammar or noise) that the user hasn't hidden.
- * - countable: listed and not a name. Known-word percentages, word totals and
+ * - countable: listed and not a name. Known-word percentages, lookup rates and
  *   coverage count these.
+ *
+ * Plain word totals and words per minute are a different number: `tokens_seen`, which
+ * includes grammar and names.
  */
 
 const EXCLUSION_ALIAS_BATCH_SIZE = 300;
@@ -55,7 +58,7 @@ function uncountedWordIdsSql(db: DatabaseSync): string {
 }
 
 /**
- * Words seen in the session row `alias`: the countable words in its stored lines, or the raw
+ * Vocabulary words seen in the session row `alias`: the countable words in its stored lines, or the raw
  * token counter `rawTokensExpr` when it has no stored lines.
  *
  * The subqueries are correlated on `session_id`, so a query only reads the lines of the
@@ -79,26 +82,6 @@ export function sessionWordsSeenSql(
     )
     ELSE COALESCE(${rawTokensExpr}, 0)
   END`;
-}
-
-/**
- * Saved totals (lifetime rows and rollups) add up raw tokens and outlive their sessions. This
- * swaps in the countable words of every session that is still stored. Expired sessions have no
- * lines left to count, so they keep their raw tokens.
- */
-export function recountSavedTokens(
-  savedTokens: number,
-  stored: { rawTokens: number; words: number },
-): number {
-  return Math.max(0, savedTokens - stored.rawTokens) + stored.words;
-}
-
-/** `recountSavedTokens` as an aggregate over the joined session rows `alias`. */
-export function recountedWordsSql(db: DatabaseSync, savedExpr: string, alias: string): string {
-  const sumEnded = (expr: string) =>
-    `COALESCE(SUM(CASE WHEN ${alias}.ended_at_ms IS NOT NULL THEN ${expr} END), 0)`;
-  return `(MAX(0, COALESCE(${savedExpr}, 0) - ${sumEnded(`COALESCE(${alias}.tokens_seen, 0)`)})
-    + ${sumEnded(sessionWordsSeenSql(db, alias))})`;
 }
 
 /**

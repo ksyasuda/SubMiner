@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { BASE_URL } from '../../lib/api-client';
 import { formatDuration, formatRelativeDate, formatNumber } from '../../lib/formatters';
-import { formatKnownWordsSeen } from '../../lib/session-word-count';
+import { formatKnownWordRate } from '../../lib/session-word-count';
 import type { SessionSummary } from '../../types/stats';
 
 interface SessionRowProps {
@@ -91,15 +91,15 @@ export function SessionRow({
           </div>
           <div>
             <div className="text-ctp-mauve font-medium font-mono tabular-nums">
-              {formatNumber(session.wordsSeen)}
+              {formatNumber(session.tokensSeen)}
             </div>
             <div className="text-ctp-overlay2">words</div>
           </div>
           <div>
             <div className="text-ctp-green font-medium font-mono tabular-nums">
-              {formatKnownWordsSeen(session)}
+              {formatKnownWordRate(session)}
             </div>
-            <div className="text-ctp-overlay2">known words</div>
+            <div className="text-ctp-overlay2">vocab known</div>
           </div>
         </div>
         <div

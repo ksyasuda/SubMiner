@@ -3,6 +3,8 @@ import { CoverImage } from './CoverImage';
 import { formatDuration, formatNumber, formatPercent } from '../../lib/formatters';
 import { getStatsClient } from '../../hooks/useStatsApi';
 import { buildLookupRateDisplay } from '../../lib/yomitan-lookup';
+import { WORDS_SEEN_TOOLTIP } from '../../lib/session-word-count';
+import { Tooltip } from '../layout/Tooltip';
 import { resolveMediaArtworkUrl } from '../../lib/media-library-grouping';
 import type { MediaDetailData, StatsKnownWordsSummary } from '../../types/stats';
 
@@ -21,7 +23,7 @@ export function MediaHeader({
 }: MediaHeaderProps) {
   const avgSessionMs =
     detail.totalSessions > 0 ? Math.round(detail.totalActiveMs / detail.totalSessions) : 0;
-  const lookupRate = buildLookupRateDisplay(detail.totalYomitanLookupCount, detail.totalTokensSeen);
+  const lookupRate = buildLookupRateDisplay(detail.totalYomitanLookupCount, detail.totalWordsSeen);
 
   const [knownWordsSummary, setKnownWordsSummary] = useState<StatsKnownWordsSummary | null>(
     initialKnownWordsSummary,
@@ -93,9 +95,13 @@ export function MediaHeader({
             </div>
             <div className="text-xs text-ctp-overlay2">cards mined</div>
           </div>
-          <div>
-            <div className="text-ctp-mauve font-medium">{formatNumber(detail.totalTokensSeen)}</div>
-            <div className="text-xs text-ctp-overlay2">word occurrences</div>
+          <div className="w-fit">
+            <Tooltip text={WORDS_SEEN_TOOLTIP}>
+              <div className="text-ctp-mauve font-medium">
+                {formatNumber(detail.totalTokensSeen)}
+              </div>
+              <div className="text-xs text-ctp-overlay2">words seen</div>
+            </Tooltip>
           </div>
           <div>
             <div className="text-ctp-lavender font-medium">
@@ -132,7 +138,10 @@ export function MediaHeader({
                     knownWordsSummary.knownWordsSeen / knownWordsSummary.totalWordsSeen,
                   )}
                 </div>
-                <div className="text-xs text-ctp-overlay2">of words seen are known</div>
+                <div className="text-xs text-ctp-overlay2">
+                  of vocabulary seen is known ({formatNumber(knownWordsSummary.knownWordsSeen)} of{' '}
+                  {formatNumber(knownWordsSummary.totalWordsSeen)})
+                </div>
               </div>
             </>
           ) : null}

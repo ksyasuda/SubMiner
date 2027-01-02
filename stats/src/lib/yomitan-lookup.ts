@@ -6,17 +6,18 @@ export interface LookupRateDisplay {
   longValue: string;
 }
 
+/** Lookups per 100 vocabulary words, since grammar and names are rarely looked up. */
 export function buildLookupRateDisplay(
   yomitanLookupCount: number,
-  tokensSeen: number,
+  wordsSeen: number,
 ): LookupRateDisplay | null {
-  if (!Number.isFinite(yomitanLookupCount) || !Number.isFinite(tokensSeen) || tokensSeen <= 0) {
+  if (!Number.isFinite(yomitanLookupCount) || !Number.isFinite(wordsSeen) || wordsSeen <= 0) {
     return null;
   }
-  const per100 = ((Math.max(0, yomitanLookupCount) / tokensSeen) * 100).toFixed(1);
+  const per100 = ((Math.max(0, yomitanLookupCount) / wordsSeen) * 100).toFixed(1);
   return {
-    shortValue: `${per100} / 100 words`,
-    longValue: `${per100} lookups per 100 words`,
+    shortValue: `${per100} / 100 vocab`,
+    longValue: `${per100} lookups per 100 vocabulary words`,
   };
 }
 

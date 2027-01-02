@@ -1448,7 +1448,7 @@ test('getQueryHints reads all-time totals from lifetime summary', () => {
     assert.equal(hints.activeDays, 9);
     assert.equal(hints.totalEpisodesWatched, 11);
     assert.equal(hints.totalAnimeCompleted, 22);
-    assert.equal(hints.totalTokensSeen, 120);
+    assert.equal(hints.totalWordsSeen, 120);
     assert.equal(hints.totalYomitanLookupCount, 8);
   } finally {
     db.close();
@@ -1508,7 +1508,7 @@ test('getQueryHints computes weekly new-word cutoff from calendar midnights', ()
   });
 });
 
-test('word totals use stored countable words, or raw tokens for sessions without lines', () => {
+test('vocabulary counts use stored words, or raw tokens for sessions without lines', () => {
   const dbPath = makeDbPath();
   const db = openTestDb(dbPath);
 
@@ -1588,11 +1588,11 @@ test('word totals use stored countable words, or raw tokens for sessions without
     assert.equal(summaries.get(fallbackOnly.sessionId)?.wordsSeen, 7);
 
     const hints = getQueryHints(db);
-    assert.equal(hints.totalTokensSeen, 9);
+    assert.equal(hints.totalWordsSeen, 9);
 
     const rollup = getDailyRollups(db, 1)[0]!;
-    assert.equal(rollup.totalTokensSeen, 9);
-    assert.equal(rollup.tokensPerMin, 9);
+    assert.equal(rollup.totalTokensSeen, 12);
+    assert.equal(rollup.tokensPerMin, 12);
   } finally {
     db.close();
     cleanupDbPath(dbPath);
@@ -3405,7 +3405,8 @@ test('media detail resolves retained sessions before lifetime summary exists', (
     assert.equal(detail.totalSessions, 1);
     assert.equal(detail.totalActiveMs, 600_000);
     assert.equal(detail.totalLinesSeen, 100);
-    assert.equal(detail.totalTokensSeen, 4);
+    assert.equal(detail.totalTokensSeen, 990);
+    assert.equal(detail.totalWordsSeen, 4);
     assert.equal(detail.totalCards, 1);
   } finally {
     db.close();
@@ -5023,7 +5024,7 @@ test('getTrendsDashboard librarySummary returns null lookupsPerHundred when word
   }
 });
 
-test('getTrendsDashboard counts the words of stored sessions, not their raw tokens', () => {
+test('getTrendsDashboard totals every word but rates lookups by vocabulary words', () => {
   const dbPath = makeDbPath();
   const db = openTestDb(dbPath);
 
@@ -5059,8 +5060,8 @@ test('getTrendsDashboard counts the words of stored sessions, not their raw toke
     const dayOneStart = 1_700_000_000_000;
     const dayTwoStart = dayOneStart + 86_400_000;
     const rows = [
-      { start: dayOneStart, rawWords: 10, filteredWords: 2, lookups: 4 },
-      { start: dayTwoStart, rawWords: 20, filteredWords: 3, lookups: 6 },
+      { start: dayOneStart, rawWords: 3_000, filteredWords: 1_000, lookups: 40 },
+      { start: dayTwoStart, rawWords: 4_000, filteredWords: 1_500, lookups: 85 },
     ];
 
     for (const [index, row] of rows.entries()) {
@@ -5122,14 +5123,19 @@ test('getTrendsDashboard counts the words of stored sessions, not their raw toke
     const dashboard = getTrendsDashboard(db, 'all', 'day');
     assert.deepEqual(
       dashboard.activity.words.map((point) => point.value),
-      [2, 3],
+      [3_000, 4_000],
     );
     assert.deepEqual(
       dashboard.progress.words.map((point) => point.value),
-      [2, 5],
+      [3_000, 7_000],
     );
-    assert.equal(dashboard.librarySummary[0]?.words, 5);
-    assert.equal(dashboard.librarySummary[0]?.lookupsPerHundred, 200);
+    assert.equal(dashboard.librarySummary[0]?.words, 7_000);
+    assert.equal(dashboard.librarySummary[0]?.lookupsPerHundred, 5);
+    // The second day rates both days: 125 lookups over 2,500 vocabulary words.
+    assert.deepEqual(
+      dashboard.ratios.lookupsPerHundred.map((point) => point.value),
+      [4, 5],
+    );
   } finally {
     db.close();
     cleanupDbPath(dbPath);

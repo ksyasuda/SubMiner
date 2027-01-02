@@ -40,7 +40,7 @@ const COLUMNS: ColumnDef[] = [
   { id: 'cards', label: 'Cards', align: 'right' },
   { id: 'words', label: 'Words', align: 'right' },
   { id: 'lookups', label: 'Lookups', align: 'right' },
-  { id: 'lookupsPerHundred', label: 'Lookups/100w', align: 'right' },
+  { id: 'lookupsPerHundred', label: 'Lookups/100 vocab', align: 'right' },
   { id: 'firstWatched', label: 'Date Range', align: 'right' },
 ];
 

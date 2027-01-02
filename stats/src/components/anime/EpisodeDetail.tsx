@@ -3,7 +3,7 @@ import { getStatsClient } from '../../hooks/useStatsApi';
 import { apiClient } from '../../lib/api-client';
 import { confirmSessionDelete } from '../../lib/delete-confirm';
 import { formatDuration, formatNumber, formatRelativeDate } from '../../lib/formatters';
-import { formatKnownWordsSeen } from '../../lib/session-word-count';
+import { formatKnownWordRate } from '../../lib/session-word-count';
 import type { EpisodeDetailData } from '../../types/stats';
 
 interface EpisodeDetailProps {
@@ -123,8 +123,8 @@ export function EpisodeDetail({ videoId, onSessionDeleted }: EpisodeDetailProps)
                 </span>
                 <span className="text-ctp-blue">{formatDuration(s.activeWatchedMs)}</span>
                 <span className="text-ctp-cards-mined">{formatNumber(s.cardsMined)} cards</span>
-                <span className="text-ctp-peach">{formatNumber(s.wordsSeen)} words</span>
-                <span className="text-ctp-green">{formatKnownWordsSeen(s)} known words</span>
+                <span className="text-ctp-peach">{formatNumber(s.tokensSeen)} words</span>
+                <span className="text-ctp-green">{formatKnownWordRate(s)} vocab known</span>
                 <button
                   type="button"
                   onClick={(e) => {

@@ -505,6 +505,7 @@ export interface MediaDetailRow {
   totalActiveMs: number;
   totalCards: number;
   totalTokensSeen: number;
+  totalWordsSeen: number;
   totalLinesSeen: number;
   totalLookupCount: number;
   totalLookupHits: number;
@@ -567,6 +568,7 @@ export interface AnimeDetailRow {
   totalActiveMs: number;
   totalCards: number;
   totalTokensSeen: number;
+  totalWordsSeen: number;
   totalLinesSeen: number;
   totalLookupCount: number;
   totalLookupHits: number;
@@ -597,6 +599,7 @@ export interface AnimeEpisodeRow {
   totalActiveMs: number;
   totalCards: number;
   totalTokensSeen: number;
+  totalWordsSeen: number;
   totalYomitanLookupCount: number;
   lastWatchedMs: number;
 }

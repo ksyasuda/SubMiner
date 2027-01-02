@@ -11,14 +11,15 @@ export interface SessionSummary {
   totalWatchedMs: number;
   activeWatchedMs: number;
   linesSeen: number;
+  /** Every word in the subtitles, including grammar and names. Shown as the word total. */
   tokensSeen: number;
   cardsMined: number;
   lookupCount: number;
   lookupHits: number;
   yomitanLookupCount: number;
   /**
-   * Times a countable word appeared: no particles, grammar, names or hidden words. Raw tokens
-   * when the session has no stored lines.
+   * Times a vocabulary word appeared: no particles, grammar, names or hidden words. Same as
+   * `tokensSeen` when the session has no stored lines. The base for known-word and lookup rates.
    */
   wordsSeen: number;
   knownWordsSeen: number;
@@ -222,7 +223,8 @@ export interface OverviewData {
     totalActiveMin: number;
     activeDays: number;
     totalCards?: number;
-    totalTokensSeen: number;
+    /** Vocabulary words (`SessionSummary.wordsSeen`), the base for the lookup rate. */
+    totalWordsSeen: number;
     totalLookupCount: number;
     totalLookupHits: number;
     totalYomitanLookupCount: number;
@@ -238,7 +240,6 @@ export interface MediaLibraryItem {
   totalSessions: number;
   totalActiveMs: number;
   totalCards: number;
-  /** Raw saved tokens. Detail pages recount these as words; library lists don't show them. */
   totalTokensSeen: number;
   lastWatchedMs: number;
   hasCoverArt: number;
@@ -264,6 +265,8 @@ export interface MediaDetailData {
     totalActiveMs: number;
     totalCards: number;
     totalTokensSeen: number;
+    /** Vocabulary words (`SessionSummary.wordsSeen`), the base for the lookup rate. */
+    totalWordsSeen: number;
     totalLinesSeen: number;
     totalLookupCount: number;
     totalLookupHits: number;
@@ -308,7 +311,6 @@ export interface AnimeLibraryItem {
   totalSessions: number;
   totalActiveMs: number;
   totalCards: number;
-  /** Raw saved tokens. Detail pages recount these as words; library lists don't show them. */
   totalTokensSeen: number;
   episodeCount: number;
   episodesTotal: number | null;
@@ -378,6 +380,8 @@ export interface AnimeDetailData {
     totalActiveMs: number;
     totalCards: number;
     totalTokensSeen: number;
+    /** Vocabulary words (`SessionSummary.wordsSeen`), the base for the lookup rate. */
+    totalWordsSeen: number;
     totalLinesSeen: number;
     totalLookupCount: number;
     totalLookupHits: number;
@@ -404,6 +408,8 @@ export interface AnimeEpisode {
   totalActiveMs: number;
   totalCards: number;
   totalTokensSeen: number;
+  /** Vocabulary words (`SessionSummary.wordsSeen`), the base for the lookup rate. */
+  totalWordsSeen: number;
   totalYomitanLookupCount: number;
   lastWatchedMs: number;
 }

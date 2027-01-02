@@ -162,7 +162,7 @@ export function EpisodeList({
             {sorted.map((ep, idx) => {
               const lookupRate = buildLookupRateDisplay(
                 ep.totalYomitanLookupCount,
-                ep.totalTokensSeen,
+                ep.totalWordsSeen,
               );
               const progressPct =
                 ep.durationMs > 0 && ep.endedMediaMs != null

@@ -25,9 +25,9 @@ to [storage](./stats-storage-and-sync.md) so `TrendsTab` can render from one req
   - activity charts and running totals
   - `titleTimeline`: sparse per-title minutes for active days only, because a dense title x day payload grew to several MB
 - session-metric-backed:
-  - lookups and lookup rate
+  - lookups and lookup rate, whose countable words come from the same sessions as the lookups
   - `watchTimeByDayHour`, attributed to the hour each session started
-- rollup word counts and session metrics share one session query per request (`getTrendSessionRows`), so the per-session word count runs once instead of once per rollup query
+- session metrics share one session query per request (`getTrendSessionRows`), so the per-session countable-word count runs once
 - `imm_videos.watched`-backed:
   - finished episodes count each watched video once, on the last day it has a rollup, even if marked watched on another day
 - vocabulary-backed:
@@ -51,7 +51,7 @@ Time-based rates need 30 active minutes. Word-based rates need 1,000 words. Belo
 ## Metric Semantics
 
 - subtitle-count stats now use merged-token counts from the active parser as the source of truth
-- `tokensSeen` is what the tracker, sessions and rollups store. Pages show [countable words](./stats-storage-and-sync.md#words-and-known-words) instead, including where a response still calls the total `totalTokensSeen`
+- word totals, words per minute and new words per 1,000 count every token; lookup rates count only [countable words](./stats-storage-and-sync.md#words-and-known-words)
 - no whitespace/CJK-character fallback remains in the live stats path
 
 ## Contract

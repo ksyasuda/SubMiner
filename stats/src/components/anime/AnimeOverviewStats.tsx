@@ -1,5 +1,6 @@
 import { formatDuration, formatNumber } from '../../lib/formatters';
 import { buildLookupRateDisplay } from '../../lib/yomitan-lookup';
+import { WORDS_SEEN_TOOLTIP } from '../../lib/session-word-count';
 import { Tooltip } from '../layout/Tooltip';
 import type { AnimeDetailData, StatsKnownWordsSummary } from '../../types/stats';
 
@@ -35,7 +36,7 @@ function Metric({ label, value, unit, color, tooltip, sub }: MetricProps) {
 }
 
 export function AnimeOverviewStats({ detail, knownWordsSummary }: AnimeOverviewStatsProps) {
-  const lookupRate = buildLookupRateDisplay(detail.totalYomitanLookupCount, detail.totalTokensSeen);
+  const lookupRate = buildLookupRateDisplay(detail.totalYomitanLookupCount, detail.totalWordsSeen);
 
   const known =
     knownWordsSummary && knownWordsSummary.totalUniqueWords > 0
@@ -76,7 +77,7 @@ export function AnimeOverviewStats({ detail, knownWordsSummary }: AnimeOverviewS
           label="Words Seen"
           value={formatNumber(detail.totalTokensSeen)}
           color="text-ctp-mauve"
-          tooltip="Total word occurrences across all sessions"
+          tooltip={WORDS_SEEN_TOOLTIP}
         />
       </div>
 
@@ -99,7 +100,7 @@ export function AnimeOverviewStats({ detail, knownWordsSummary }: AnimeOverviewS
             label="Lookup Rate"
             value={lookupRate.shortValue}
             color="text-ctp-sapphire"
-            tooltip="Yomitan lookups per 100 words seen"
+            tooltip="Yomitan lookups per 100 vocabulary words seen. Names and grammar don't count."
           />
         ) : (
           <Metric
@@ -113,7 +114,7 @@ export function AnimeOverviewStats({ detail, knownWordsSummary }: AnimeOverviewS
           <Metric
             label="Known Unique Words"
             value={`${known.uniquePercent}%`}
-            sub={`${known.seenPercent}% of words seen`}
+            sub={`${known.seenPercent}% of vocabulary seen`}
             color="text-ctp-green"
             tooltip={known.tooltip}
           />

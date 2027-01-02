@@ -1,5 +1,6 @@
 import type { OverviewSummary } from '../../lib/dashboard-data';
 import { formatNumber } from '../../lib/formatters';
+import { WORDS_SEEN_TOOLTIP } from '../../lib/session-word-count';
 import type { StatsKnownWordsSummary } from '../../types/stats';
 import { Tooltip } from '../layout/Tooltip';
 
@@ -86,7 +87,7 @@ export function TrackingSnapshot({
             </div>
           </div>
         </Tooltip>
-        <Tooltip text="Lifetime Yomitan lookups normalized by total words seen">
+        <Tooltip text="Lifetime Yomitan lookups per 100 vocabulary words seen. Names and grammar don't count.">
           <div className="h-full rounded-lg bg-ctp-surface1/60 p-3">
             <div className="text-xs uppercase tracking-wide text-ctp-overlay2">Lookup Rate</div>
             <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-ctp-flamingo">
@@ -94,7 +95,7 @@ export function TrackingSnapshot({
             </div>
           </div>
         </Tooltip>
-        <Tooltip text="Total word occurrences encountered in today's sessions">
+        <Tooltip text={WORDS_SEEN_TOOLTIP}>
           <div className="h-full rounded-lg bg-ctp-surface1/60 p-3">
             <div className="text-xs uppercase tracking-wide text-ctp-overlay2">Words Today</div>
             <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-ctp-sky">
@@ -119,14 +120,14 @@ export function TrackingSnapshot({
           </div>
         </Tooltip>
         {knownWordsSummary && knownWordsSummary.totalWordsSeen > 0 && (
-          <Tooltip text="How many of the words in your subtitles you have in Anki, counting every time a word appeared. Below it, how many different words that is. Names and grammar don't count.">
+          <Tooltip text="How much of the vocabulary in your subtitles you have in Anki, counting every time a word appeared. Below it, how many different words that is. Names and grammar don't count.">
             <div className="h-full rounded-lg bg-ctp-surface1/60 p-3">
               <div className="text-xs uppercase tracking-wide text-ctp-overlay2">Known Words</div>
               <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-ctp-green">
                 {Math.round(
                   (knownWordsSummary.knownWordsSeen / knownWordsSummary.totalWordsSeen) * 100,
                 )}
-                %<span className="text-sm text-ctp-overlay2 ml-1">of words seen</span>
+                %<span className="text-sm text-ctp-overlay2 ml-1">of vocabulary seen</span>
               </div>
               <div className="text-xs text-ctp-overlay2">
                 {formatNumber(knownWordsSummary.knownWordCount)} known words

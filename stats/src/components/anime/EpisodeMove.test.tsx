@@ -20,6 +20,7 @@ function episode(videoId: number, title: string): AnimeEpisode {
     totalActiveMs: 1000,
     totalCards: 0,
     totalTokensSeen: 0,
+    totalWordsSeen: 0,
     totalYomitanLookupCount: 0,
     lastWatchedMs: 1,
   };

@@ -62,7 +62,7 @@ function overview(sessions: SessionSummary[]): OverviewData {
       totalActiveMin: count,
       activeDays: count ? 1 : 0,
       totalCards: count * 2,
-      totalTokensSeen: count * 10,
+      totalWordsSeen: count * 10,
       totalLookupCount: 0,
       totalLookupHits: 0,
       totalYomitanLookupCount: 0,
@@ -136,7 +136,10 @@ for (const mode of ['session', 'day', 'anime', 'failed'] as const) {
       const count = sessions.length;
       assert.match(metric(container, 'Cards Mined Today'), new RegExp(`^${count * 2}`));
       assert.equal(metric(container, 'Words Today'), String(count * 5));
-      assert.match(metric(container, 'Known Words'), new RegExp(`^${40 + count}% ?of words seen`));
+      assert.match(
+        metric(container, 'Known Words'),
+        new RegExp(`^${40 + count}% ?of vocabulary seen`),
+      );
       assert.equal(container.querySelectorAll('.bg-ctp-green\\/30').length, 1);
       const prefix =
         mode === 'day'
@@ -166,7 +169,7 @@ for (const mode of ['session', 'day', 'anime', 'failed'] as const) {
         ]) {
           assert.equal(metric(container, label), '0', `${label} should reflect the deletion`);
         }
-        assert.match(metric(container, 'Known Words'), /^40% ?of words seen5 known words$/);
+        assert.match(metric(container, 'Known Words'), /^40% ?of vocabulary seen5 known words$/);
         assert.equal(container.querySelectorAll('.bg-ctp-green\\/30').length, 0);
         assert.match(container.textContent ?? '', /No sessions yet/);
         assert.deepEqual(reads, { overview: 2, sessions: 2, calendar: 2, words: 2 });

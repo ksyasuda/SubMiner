@@ -299,7 +299,7 @@ export function TrendsTab({
         </div>
         <div className="xl:col-span-2">
           <TrendChart
-            title="Lookups / 100 Words"
+            title="Lookups / 100 Vocabulary Words"
             data={data.ratios.lookupsPerHundred}
             color={LOOKUPS_COLOR}
             type="line"

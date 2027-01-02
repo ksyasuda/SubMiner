@@ -9,8 +9,8 @@ import { buildLookupRateDisplay, getYomitanLookupEvents } from './yomitan-lookup
 
 test('buildLookupRateDisplay formats lookups per 100 words in short and long forms', () => {
   assert.deepEqual(buildLookupRateDisplay(23, 1000), {
-    shortValue: '2.3 / 100 words',
-    longValue: '2.3 lookups per 100 words',
+    shortValue: '2.3 / 100 vocab',
+    longValue: '2.3 lookups per 100 vocabulary words',
   });
   assert.equal(buildLookupRateDisplay(0, 0), null);
 });
@@ -28,7 +28,7 @@ test('getYomitanLookupEvents keeps only Yomitan lookup events', () => {
   );
 });
 
-test('MediaHeader distinguishes word occurrences from known unique words', () => {
+test('MediaHeader shows every word but bases its rates on vocabulary words', () => {
   const markup = renderToStaticMarkup(
     <MediaHeader
       detail={{
@@ -38,11 +38,12 @@ test('MediaHeader distinguishes word occurrences from known unique words', () =>
         totalSessions: 4,
         totalActiveMs: 90_000,
         totalCards: 12,
-        totalTokensSeen: 30,
+        totalTokensSeen: 230,
+        totalWordsSeen: 100,
         totalLinesSeen: 120,
         totalLookupCount: 30,
         totalLookupHits: 21,
-        totalYomitanLookupCount: 0,
+        totalYomitanLookupCount: 4,
       }}
       initialKnownWordsSummary={{
         knownWordCount: 17,
@@ -53,10 +54,11 @@ test('MediaHeader distinguishes word occurrences from known unique words', () =>
     />,
   );
 
-  assert.match(markup, /word occurrences/);
+  assert.match(markup, />230<\/div><div[^>]*>words seen/);
+  assert.match(markup, /4\.0 lookups per 100 vocabulary words/);
   assert.match(markup, /known unique words \(50%\)/);
   assert.match(markup, /17 \/ 34/);
-  assert.match(markup, /62%<\/div><div[^>]*>of words seen are known/);
+  assert.match(markup, /62%<\/div><div[^>]*>of vocabulary seen is known \(62 of 100\)/);
 });
 
 test('EpisodeList renders per-episode Yomitan lookup rate', () => {
@@ -74,7 +76,8 @@ test('EpisodeList renders per-episode Yomitan lookup rate', () => {
           totalSessions: 1,
           totalActiveMs: 90,
           totalCards: 1,
-          totalTokensSeen: 350,
+          totalTokensSeen: 900,
+          totalWordsSeen: 350,
           totalYomitanLookupCount: 7,
           lastWatchedMs: 0,
         },
@@ -83,12 +86,12 @@ test('EpisodeList renders per-episode Yomitan lookup rate', () => {
   );
 
   assert.match(markup, /Lookup Rate/);
-  assert.match(markup, /2\.0 \/ 100 words/);
+  assert.match(markup, /2\.0 \/ 100 vocab/);
   assert.match(markup, /6%/);
   assert.doesNotMatch(markup, /90%/);
 });
 
-test('SessionRow shows countable words, not raw tokens', () => {
+test('SessionRow shows every word and the share of vocabulary known', () => {
   const markup = renderToStaticMarkup(
     <SessionRow
       session={{
@@ -108,8 +111,8 @@ test('SessionRow shows countable words, not raw tokens', () => {
         lookupCount: 0,
         lookupHits: 0,
         yomitanLookupCount: 0,
-        knownWordsSeen: 0,
-        knownWordRate: 0,
+        knownWordsSeen: 21,
+        knownWordRate: 50,
       }}
       isExpanded={false}
       detailsId="session-7"
@@ -118,6 +121,6 @@ test('SessionRow shows countable words, not raw tokens', () => {
     />,
   );
 
-  assert.match(markup, />42</);
-  assert.doesNotMatch(markup, />(12|90)</);
+  assert.match(markup, />90<\/div><div[^>]*>words</);
+  assert.match(markup, />50%<\/div><div[^>]*>vocab known</);
 });

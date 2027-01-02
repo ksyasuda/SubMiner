@@ -34,7 +34,6 @@ test('buildSessionDensity converts cumulative samples into per-bucket known/unkn
       { eventType: EventType.CARD_MINED, tsMs: 24_000, payload: '{"cardsMined":2}' },
       { eventType: EventType.PAUSE_START, tsMs: 24_500, payload: null },
     ],
-    32,
   );
 
   assert.equal(density.bucketMs, 10_000);
@@ -49,12 +48,14 @@ test('buildSessionDensity converts cumulative samples into per-bucket known/unkn
   );
 });
 
-test('buildSessionDensity falls back to raw token counts when the lines are gone', () => {
+test('buildSessionDensity counts every word when none can be split into known and unknown', () => {
   const density = buildSessionDensity(
     [sample(0, 0, 0), sample(9_000, 1, 7), sample(15_000, 2, 12)],
+    [
+      { linesSeen: 1, knownWordsSeen: null, totalWordsSeen: 3 },
+      { linesSeen: 2, knownWordsSeen: null, totalWordsSeen: 5 },
+    ],
     [],
-    [],
-    12,
   );
 
   assert.equal(density.hasKnownWords, false);
@@ -67,36 +68,12 @@ test('buildSessionDensity falls back to raw token counts when the lines are gone
   );
 });
 
-test('buildSessionDensity counts the same words as the session without known-word data', () => {
-  const timeline = [sample(0, 0, 0), sample(9_000, 1, 7), sample(15_000, 2, 12)];
-  const counted = buildSessionDensity(
-    timeline,
-    [
-      { linesSeen: 1, knownWordsSeen: null, totalWordsSeen: 3 },
-      { linesSeen: 2, knownWordsSeen: null, totalWordsSeen: 5 },
-    ],
-    [],
-    5,
-  );
-  assert.equal(counted.hasKnownWords, false);
-  assert.deepEqual(
-    counted.buckets.map((b) => b.words),
-    [3, 2],
-  );
-
-  const onlyGrammar = buildSessionDensity(timeline, [], [], 0);
-  assert.deepEqual(
-    onlyGrammar.buckets.map((b) => b.words),
-    [0, 0],
-  );
-});
-
 test('buildSessionDensity returns no buckets for an empty timeline', () => {
-  assert.deepEqual(buildSessionDensity([], [], [], 0).buckets, []);
+  assert.deepEqual(buildSessionDensity([], [], []).buckets, []);
 });
 
 test('buildSessionDensity keeps the final sample when the span ends exactly on a bucket edge', () => {
-  const density = buildSessionDensity([sample(0, 0, 0), sample(300_000, 1, 42)], [], [], 42);
+  const density = buildSessionDensity([sample(0, 0, 0), sample(300_000, 1, 42)], [], []);
 
   assert.equal(density.bucketMs, 10_000);
   assert.equal(density.buckets.length, 30);

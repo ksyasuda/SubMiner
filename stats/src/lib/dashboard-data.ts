@@ -184,7 +184,7 @@ export function buildOverviewSummary(
     totalSessions: overview.hints.totalSessions ?? overview.sessions.length,
     lookupRate: buildLookupRateDisplay(
       overview.hints.totalYomitanLookupCount,
-      overview.hints.totalTokensSeen,
+      overview.hints.totalWordsSeen,
     ),
     wordsToday: overview.hints.wordsToday ?? 0,
     newWordsToday: overview.hints.newWordsToday ?? 0,
