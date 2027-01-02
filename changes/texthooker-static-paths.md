@@ -1,4 +1,4 @@
 type: fixed
 area: texthooker
 
-- The local texthooker server only serves files from its own folder.
+- The local texthooker server now serves only files inside its own folder.
